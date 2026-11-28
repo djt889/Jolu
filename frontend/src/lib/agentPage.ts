@@ -53,6 +53,8 @@ export interface AgentRow {
   tone: "normal" | "warn" | "danger"
   /** 开关：已接入为开、可接入为关，暂时不能接入时不显示 */
   toggle: "on" | "off" | null
+  /** 配置文件展示路径（内置工具取 wiring.config_path，自定义工具取 config_path） */
+  configPath?: string | null
   wiring: WiringStatusDto | null
   discovery: AgentDiscoveryDto | null
 }
@@ -87,25 +89,25 @@ export function agentRow(agent: string, wiring: WiringStatusDto | null, discover
     const tone = wiring.drift === "model_changed" || restart ? "warn" : wiring.drift ? "danger" : "normal"
     const subtitle = drift ?? (model || (restart ? "重开后生效" : "已接入"))
     const status = drift ?? (restart ? "重开后生效" : "已接入 · 配置一致")
-    return { agent, name, group: "wired", supported, subtitle, status, tone, toggle: wiring.wired ? "on" : null, wiring, discovery }
+    return { agent, name, group: "wired", supported, subtitle, status, tone, toggle: wiring.wired ? "on" : null, configPath: wiring.config_path, wiring, discovery }
   }
   if (discovery && discovery.state === "not_found") {
-    return { agent, name, group: "blocked", supported, subtitle: "本机没有检测到", status: "暂不能接入", tone: "normal", toggle: null, wiring, discovery }
+    return { agent, name, group: "blocked", supported, subtitle: "本机没有检测到", status: "暂不能接入", tone: "normal", toggle: null, configPath: wiring?.config_path ?? null, wiring, discovery }
   }
   // 对齐 magpie：配置在就算已装、可接入——Jolu 的接线只写配置文件，不调用 CLI。
   // CLI 不在 PATH 只作提示（OpenCode / Kimi / Continue 用 bun 或独立安装器装，命令不在
   // PATH 是常态）；真卸载的残留已由后端 agent_dir_has_content 过滤，不会走到这里。
   // 没有专用接线的仍标「暂不支持」，不给点了会失败的开关。
   if (discovery && discovery.state === "cli_missing") {
-    return { agent, name, group: "available", supported, subtitle: "检测到配置 · CLI 未在 PATH（不影响接入）", status: "可接入", tone: "warn", toggle: supported ? "off" : null, wiring, discovery }
+    return { agent, name, group: "available", supported, subtitle: "检测到配置 · CLI 未在 PATH（不影响接入）", status: "可接入", tone: "warn", toggle: supported ? "off" : null, configPath: wiring?.config_path ?? null, wiring, discovery }
   }
   if (wiring?.reason) {
-    return { agent, name, group: "blocked", supported, subtitle: wiring.reason, status: "暂不能接入", tone: "normal", toggle: null, wiring, discovery }
+    return { agent, name, group: "blocked", supported, subtitle: wiring.reason, status: "暂不能接入", tone: "normal", toggle: null, configPath: wiring.config_path, wiring, discovery }
   }
   // V8：探测到但 Jolu 没有专用接线的（Qoder / Trae 等 8 家）＝「暂不支持」卡——
   // 在栅格里、开关禁用、详细可点（走通用接入），不算「暂不能接入」（那是没装 / 残留）。
   const subtitle = supported ? AVAILABLE_SUBTITLES[agent] ?? "可以接入" : "已检测到 · 暂无专用接入"
-  return { agent, name, group: "available", supported, subtitle, status: supported ? "可接入" : "暂不支持", tone: "normal", toggle: supported ? "off" : null, wiring, discovery }
+  return { agent, name, group: "available", supported, subtitle, status: supported ? "可接入" : "暂不支持", tone: "normal", toggle: supported ? "off" : null, configPath: wiring?.config_path ?? null, wiring, discovery }
 }
 
 /** 后端状态按注册表返回可接入工具，发现结果补充尚未支持的工具。 */
@@ -178,7 +180,14 @@ export const AGENT_FILTERS: readonly { id: AgentFilter; label: string }[] = [
 /** 栅格里的工具：应用筛选 + 搜索 + 隐藏；顺序先已接入再可接入（画板示例的排列）。 */
 export function agentGridRows(rows: AgentRow[], filter: AgentFilter, search: string, hidden: readonly string[], showHidden: boolean): { rows: AgentRow[]; blocked: AgentRow[]; hiddenCount: number } {
   const query = search.trim().toLowerCase()
-  const matched = rows.filter((row) => !query || row.name.toLowerCase().includes(query) || row.agent.includes(query))
+  const matched = rows.filter((row) => (
+    !query
+    || row.name.toLowerCase().includes(query)
+    || row.agent.toLowerCase().includes(query)
+    || Boolean(row.configPath?.toLowerCase().includes(query))
+    || Boolean(row.wiring?.current_model?.toLowerCase().includes(query))
+    || Boolean(row.wiring?.current_resolved?.toLowerCase().includes(query))
+  ))
   const visible = showHidden ? matched : matched.filter((row) => !hidden.includes(row.agent))
   const inScope = visible.filter((row) => row.group !== "blocked")
   const byFilter = filter === "all" ? inScope : inScope.filter((row) => row.group === filter)
@@ -192,7 +201,7 @@ export function agentGridRows(rows: AgentRow[], filter: AgentFilter, search: str
 
 /** 通用接入的自定义工具在列表里的样子（P1-1） */
 export function customAgentRow(agent: CustomAgentDto): AgentRow {
-  const base = { agent: agent.id, name: agent.name, supported: true, wiring: null, discovery: null }
+  const base = { agent: agent.id, name: agent.name, supported: true, configPath: agent.config_path, wiring: null, discovery: null }
   if (agent.wired || agent.drift) {
     const drift = agent.drift === "removed" ? "配置文件被删除，未经路由" : agent.drift ? "配置被改动，未经路由" : null
     return { ...base, group: "wired", subtitle: drift ?? (agent.model || "已接入 · 自定义"), status: drift ?? "已接入 · 配置一致", tone: drift ? "danger" : "normal", toggle: agent.wired ? "on" : null }

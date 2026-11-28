@@ -24,13 +24,19 @@ pub(crate) async fn providers_import_apply(
     app: tauri::AppHandle,
     db: tauri::State<'_, Db>,
     references: Vec<String>,
+    serve: Option<bool>,
+    auto_serve: Option<bool>,
 ) -> Result<Vec<String>, String> {
     let pool = db.0.clone();
+    let should_serve = serve.or(auto_serve).unwrap_or(true);
     let created = with_database(pool, move |conn| {
-        crate::gateway::import_sources::apply(conn, &references)
+        crate::gateway::import_sources::apply(conn, &references, should_serve)
     })
     .await?;
     let _ = app.emit(crate::events::CONNECTIONS_CHANGED, ());
+    if should_serve {
+        crate::events::catalog_changed(&app);
+    }
     Ok(created)
 }
 
@@ -347,8 +353,27 @@ pub(crate) async fn update_connection(
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+pub(crate) struct AddConnectionInput {
+    #[serde(flatten)]
+    pub(crate) inner: connections::NewConnection,
+    #[serde(default)]
+    pub(crate) serve: Option<bool>,
+    #[serde(default)]
+    pub(crate) models: Option<Vec<String>>,
+}
+
 #[tauri::command]
-pub(crate) async fn add_connection(app: tauri::AppHandle, db: State<'_, Db>, input: connections::NewConnection) -> Result<String, String> {
+pub(crate) async fn add_connection(
+    app: tauri::AppHandle,
+    db: State<'_, Db>,
+    input: AddConnectionInput,
+    auto_serve: Option<bool>,
+    fetched_models: Option<Vec<String>>,
+) -> Result<String, String> {
+    let serve = input.serve.or(auto_serve) == Some(true);
+    let models = input.models.or(fetched_models);
+    let input = input.inner;
     if validation::isolated() && input.secret.as_deref().map_or(true, |s| s.trim().is_empty()) {
         return Err("隔离验收必须显式提供测试凭证".into());
     }
@@ -371,7 +396,7 @@ pub(crate) async fn add_connection(app: tauri::AppHandle, db: State<'_, Db>, inp
     }).await.map_err(|e| e.to_string())??;
     let id = with_database(db.0.clone(), move |conn| {
         let tx = conn.transaction().map_err(|e| e.to_string())?;
-        let id = connections::add(&tx, input)?;
+        let id = connections::add_with_options(&tx, input, serve, models.as_deref())?;
         if let Some(prepared) = &claude_prepared { prepared.sync(&tx, &id)?; }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(id)
@@ -379,6 +404,9 @@ pub(crate) async fn add_connection(app: tauri::AppHandle, db: State<'_, Db>, inp
     .await?;
     invalidate_network_cache(&id);
     let _ = app.emit(crate::events::CONNECTIONS_CHANGED, ());
+    if serve {
+        crate::events::catalog_changed(&app);
+    }
     Ok(id)
 }
 
@@ -571,22 +599,32 @@ pub(crate) async fn rename_connection(
 }
 
 #[tauri::command]
-pub(crate) async fn read_local_connections(app: tauri::AppHandle, db: State<'_, Db>, platform: String, kind: String, name: Option<String>, edition: Option<String>) -> Result<LocalReadSummary, String> {
+pub(crate) async fn read_local_connections(app: tauri::AppHandle, db: State<'_, Db>, platform: String, kind: String, name: Option<String>, edition: Option<String>, serve: Option<bool>, auto_serve: Option<bool>) -> Result<LocalReadSummary, String> {
     if validation::isolated() { return Err("隔离验收环境禁止读取真实凭证".into()); }
+    let should_serve = serve.or(auto_serve) == Some(true);
     if platforms::native(&platform) {
         if kind != "auth" { return Err("该平台请使用本机来源获取".into()); }
         let accounts=if matches!(platform.as_str(),"qoder"|"workbuddy"|"trae") {
             let (selected,region)=(platform.clone(),edition.clone());
             Some(tauri::async_runtime::spawn_blocking(move || login_detect::native_accounts_for(&selected,region.as_deref())).await.map_err(|_|"本地登录检测异常")??)
         } else {None};
+        let selected_platform = platform.clone();
         let result=with_database(db.0.clone(), move |conn| {
             let result=match accounts {
                 Some(accounts)=>native_sources::register_accounts(conn,&platform,name.as_deref(),accounts),
                 None=>native_sources::register(conn,&platform,name.as_deref()),
             };
-            result.map(|(added,existing,warnings)|LocalReadSummary {added,existing,warnings})
+            let out = result.map(|(added,existing,warnings)|LocalReadSummary {added,existing,warnings})?;
+            if should_serve {
+                if let Ok(mut stmt) = conn.prepare("SELECT id FROM connections WHERE platform = ?1 AND kind = 'auth'") {
+                    let ids: Vec<String> = stmt.query_map([&selected_platform], |r| r.get(0)).map(|rows| rows.flatten().collect()).unwrap_or_default();
+                    for id in ids { let _ = connections::set_serve(conn, &id, true); }
+                }
+            }
+            Ok(out)
         }).await?;
         let _=app.emit(crate::events::CONNECTIONS_CHANGED,());
+        if should_serve { crate::events::catalog_changed(&app); }
         return Ok(result);
     }
     let (inputs, claude_prepared) = tauri::async_runtime::spawn_blocking(move || {
@@ -606,12 +644,14 @@ pub(crate) async fn read_local_connections(app: tauri::AppHandle, db: State<'_, 
         for input in inputs {
             let (id, added) = connections::register_local(&tx, input)?;
             if let Some(prepared) = &claude_prepared { prepared.sync(&tx, &id)?; }
+            if should_serve { let _ = connections::set_serve(&tx, &id, true); }
             if added { summary.added += 1; } else { summary.existing += 1; }
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(summary)
     }).await?;
     let _ = app.emit(crate::events::CONNECTIONS_CHANGED, ());
+    if should_serve { crate::events::catalog_changed(&app); }
     Ok(result)
 }
 

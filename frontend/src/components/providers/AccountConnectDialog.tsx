@@ -1,4 +1,5 @@
 import { api } from "@/lib/api"
+import { gatewayApi } from "@/lib/gatewayApi"
 import type { ProviderId } from "@/lib/providerCatalog"
 import { useConnections } from "@/hooks/useConnections"
 import { ConnectDialog } from "./ConnectDialog"
@@ -10,11 +11,14 @@ export function AccountConnectDialog({ platform, onClose, onSaved }: {
   onSaved?: () => void
 }) {
   const conn = useConnections()
-  const readLocal = async (provider: string, kind: "auth" | "api", name?: string, edition?: string) => {
+  const readLocal = async (provider: string, kind: "auth" | "api", name?: string, edition?: string, serve = true) => {
     const before = new Set((await api.listConnections()).map(c => c.id))
-    const summary = await conn.readLocal(provider, kind, name, edition)
+    const summary = await conn.readLocal(provider, kind, name, edition, serve)
     const added = (await api.listConnections()).filter(c => !before.has(c.id) && c.platform === provider && c.kind === kind && (!edition || c.edition === edition))
     await Promise.all(added.map(c => api.setConnectionPaused(c.id, false)))
+    if (serve && added.length) {
+      await gatewayApi.setServeMany(added.map(c => c.id), true).catch(() => {})
+    }
     if (added.length) await conn.reload()
     return summary
   }

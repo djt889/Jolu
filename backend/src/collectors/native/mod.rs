@@ -202,8 +202,9 @@ pub(crate) fn register_accounts(conn:&Connection,platform:&str,_name:Option<&str
             let display=crate::connections::validate_name(&official.unwrap_or(account.name).chars().take(80).collect::<String>())?;
             let id=format!("monitor:{}",account.source_id);
             let slug=crate::gateway::identity::allocate_slug(conn,&id,platform,&display,None).map_err(|_|"分配本机账号标识失败")?;
-            let changed=conn.execute("INSERT OR IGNORE INTO connections(id,platform,kind,name,label,masked,status,created_ms,account_email,slug) VALUES(?1,?2,'auth',?3,'本机来源','','connected',?4,?5,?6)",
-                params![id,platform,display,chrono::Utc::now().timestamp_millis(),official,slug]).map_err(|_|"保存本机账号失败")?;
+            let pool_slug=crate::gateway::identity::pool_slug_for(platform,None,Some(&slug));
+            let changed=conn.execute("INSERT OR IGNORE INTO connections(id,platform,kind,name,label,masked,status,created_ms,account_email,slug,pool_slug) VALUES(?1,?2,'auth',?3,'本机来源','','connected',?4,?5,?6,?7)",
+                params![id,platform,display,chrono::Utc::now().timestamp_millis(),official,slug,pool_slug]).map_err(|_|"保存本机账号失败")?;
             added+=changed;
             existing+=usize::from(changed==0);
         }
@@ -219,7 +220,7 @@ pub fn register(conn:&Connection,platform:&str,_name:Option<&str>) -> Result<(us
         let id="monitor:native:ollama:account";
         let slug=crate::gateway::identity::allocate_slug(conn,id,platform,&display,None).map_err(|e|e.to_string())?;
         let label=user.plan().map(|plan|format!("Ollama · {plan}")).unwrap_or_else(||"本机登录".into());
-        let n=conn.execute("INSERT OR IGNORE INTO connections(id,platform,kind,name,label,masked,status,created_ms,account_email,slug) VALUES(?1,'ollama','auth',?2,?3,'','connected',?4,?5,?6)",params![id,display,label,chrono::Utc::now().timestamp_millis(),official,slug]).map_err(|e|e.to_string())?;
+        let n=conn.execute("INSERT OR IGNORE INTO connections(id,platform,kind,name,label,masked,status,created_ms,account_email,slug,pool_slug) VALUES(?1,'ollama','auth',?2,?3,'','connected',?4,?5,?6,'ollama')",params![id,display,label,chrono::Utc::now().timestamp_millis(),official,slug]).map_err(|e|e.to_string())?;
         return Ok((n,usize::from(n==0),vec!["只读关联 Ollama 本机登录；不复制或刷新认证信息".into()]));
     }
     if matches!(platform,"qoder"|"workbuddy"|"trae") { return Err("请先在数据库锁外读取对应区域的本地登录".into()); }
@@ -228,7 +229,7 @@ pub fn register(conn:&Connection,platform:&str,_name:Option<&str>) -> Result<(us
         let name=crate::connections::validate_name("OpenCode · OpenAI")?;
         let id="monitor:native:opencode:openai";
         let slug=crate::gateway::identity::allocate_slug(conn,id,"opencode",&name,None).map_err(|e|e.to_string())?;
-        let n=conn.execute("INSERT OR IGNORE INTO connections(id,platform,kind,name,label,masked,status,created_ms,service,slug) VALUES(?1,'opencode','auth',?2,'OpenAI 订阅','','connected',?3,'openai',?4)",params![id,name,chrono::Utc::now().timestamp_millis(),slug]).map_err(|e|e.to_string())?;
+        let n=conn.execute("INSERT OR IGNORE INTO connections(id,platform,kind,name,label,masked,status,created_ms,service,slug,pool_slug) VALUES(?1,'opencode','auth',?2,'OpenAI 订阅','','connected',?3,'openai',?4,'opencode')",params![id,name,chrono::Utc::now().timestamp_millis(),slug]).map_err(|e|e.to_string())?;
         return Ok((n,usize::from(n==0),vec!["只读关联本机登录；不复制或刷新 OAuth 凭证".into()]));
     }
     if !crate::platforms::native(platform) {
@@ -262,9 +263,10 @@ pub(crate) fn register_sources(
         let id = format!("monitor:{}", s.id);
         let display = name.map(str::trim).unwrap_or(&s.name);
         let slug = crate::gateway::identity::allocate_slug(conn, &id, &s.platform, display, None).map_err(|e| e.to_string())?;
-        let changed=conn.execute("INSERT OR IGNORE INTO connections(id,platform,kind,name,label,secret,masked,status,created_ms,slug)
-            VALUES(?1,?2,'auth',?3,'本机来源',NULL,'','paused',?4,?5)",
-            params![id,s.platform,display,chrono::Utc::now().timestamp_millis(),slug]).map_err(|e|e.to_string())?;
+        let pool_slug = crate::gateway::identity::pool_slug_for(&s.platform, None, Some(&slug));
+        let changed=conn.execute("INSERT OR IGNORE INTO connections(id,platform,kind,name,label,secret,masked,status,created_ms,slug,pool_slug)
+            VALUES(?1,?2,'auth',?3,'本机来源',NULL,'','paused',?4,?5,?6)",
+            params![id,s.platform,display,chrono::Utc::now().timestamp_millis(),slug,pool_slug]).map_err(|e|e.to_string())?;
         if changed > 0 {
             added += 1;
         } else {

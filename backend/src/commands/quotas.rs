@@ -437,9 +437,46 @@ pub(crate) async fn connection_balance(app: tauri::AppHandle, db: State<'_, Db>,
             reason: "官方订阅与直连 API Key 不提供钱包余额；填写 sub2api 部署地址后可查询".into(),
         });
     };
-    // 编程套餐供应商（智谱/Kimi/MiniMax 等）没有钱包余额接口；硬打 sub2api 端点
-    // 只会得到 404，让用户误以为是配置错误。额度窗口请看订阅额度查询。
-    if coding_plan::detect_provider(&base).is_some() {
+    // 编程套餐供应商（Kimi/MiniMax/Ollama 等）走订阅额度窗口；
+    // 智谱（bigmodel.cn / api.z.ai）同域名兼有 Coding Plan 与普通按量付费，仅在无 Coding Plan 时回落余额查询。
+    let detected_plan = coding_plan::detect_provider(&base);
+    if matches!(detected_plan, Some(coding_plan::PlanProvider::ZhipuCn | coding_plan::PlanProvider::ZhipuEn)) {
+        let quota_id = id.clone();
+        let quota_base = base.clone();
+        let quota_secret = secret.clone();
+        let quota_state = tauri::async_runtime::spawn_blocking(move || {
+            cached_query(&QUOTA_CACHE, quota_id, force, quota_cache_outcome, || {
+                coding_plan::coding_plan_quota(&quota_base, &quota_secret)
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if !matches!(quota_state, quota::QuotaState::Unsupported { .. }) {
+            return Ok(match quota_state {
+                quota::QuotaState::Unauthorized { reason } => quota::BalanceState::Unauthorized { reason },
+                _ => quota::BalanceState::Unsupported {
+                    reason: "当前账号为智谱 Coding Plan 订阅，额度请看套餐窗口".into(),
+                },
+            });
+        }
+        let cache_id = id.clone();
+        let state = tauri::async_runtime::spawn_blocking(move || {
+            cached_query(&BALANCE_CACHE, cache_id, force, balance_cache_outcome, || {
+                service_balance::query_zhipu_balance(&base, &secret)
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        let success = matches!(state, quota::BalanceState::Ok { .. });
+        let unauthorized = matches!(state, quota::BalanceState::Unauthorized { .. });
+        let outcome = (success || unauthorized).then_some(success);
+        let update_id = id.clone();
+        let changed = with_database(pool, move |conn| connections::record_query_result(conn, &update_id, &expected, outcome)).await?;
+        if changed { let _ = app.emit(crate::events::CONNECTIONS_CHANGED, ()); }
+        if let quota::BalanceState::Ok { balance, currency, .. } = &state { notify::check_balance(&app, &id, &c.name, &c.platform, *balance, currency); }
+        return Ok(state);
+    }
+    if detected_plan.is_some() {
         return Ok(quota::BalanceState::Unsupported {
             reason: "该编程套餐供应商未提供钱包余额接口，请看订阅额度窗口".into(),
         });

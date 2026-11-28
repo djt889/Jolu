@@ -17,6 +17,7 @@ export {
 export {
   animate,
   AnimatedNumber,
+  CardFlip,
   Collapse,
   DialogBackdrop,
   DialogPanel,
@@ -28,6 +29,7 @@ export {
   SpringThumb,
   Stagger,
   StaggerItem,
+  StampDrop,
   TactileBox,
   TactileButton,
   useEffectiveReducedMotion,

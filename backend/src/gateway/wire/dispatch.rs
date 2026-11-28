@@ -40,6 +40,23 @@ fn bind_session_affinity(deps: &Arc<ProxyDeps>, session: &str, entry: &route::Po
     }
 }
 
+fn current_session_affinity(deps: &Arc<ProxyDeps>, session: &str) -> Option<String> {
+    deps.affinity
+        .as_ref()?
+        .lock()
+        .ok()?
+        .get(session)
+        .map(str::to_string)
+}
+
+fn restore_session_affinity(deps: &Arc<ProxyDeps>, session: &str, connection_id: &str) {
+    if let Some(affinity) = deps.affinity.as_ref() {
+        if let Ok(mut guard) = affinity.lock() {
+            guard.bind(session, connection_id, now_ms());
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn forward_api(
     deps: &Arc<ProxyDeps>,
@@ -219,6 +236,8 @@ pub(super) async fn execute_with_failover(
     plan: CandidatePlan,
     path_and_query: &str,
 ) -> Response {
+    let prior_bound = current_session_affinity(deps, &prepared.session);
+    let mut keep_transient_bound: Option<String> = None;
     let total = plan.candidates.len();
     for (index, (entry, upstream_model)) in plan.candidates.into_iter().enumerate() {
         let last = index + 1 == total;
@@ -335,7 +354,29 @@ pub(super) async fn execute_with_failover(
             .await
         };
         if !is_retryable_status(response.status()) || last {
+            if response.status().is_success() {
+                if let Some(orig) = keep_transient_bound.as_deref() {
+                    restore_session_affinity(deps, &prepared.session, orig);
+                }
+            }
             return response;
+        }
+        if prior_bound.as_deref() == Some(entry.connection_id.as_str()) {
+            if response.status().is_server_error() || response.status() == StatusCode::REQUEST_TIMEOUT {
+                keep_transient_bound = prior_bound.clone();
+            } else {
+                keep_transient_bound = None;
+            }
+        }
+        if response.status() == StatusCode::TOO_MANY_REQUESTS {
+            if let Some(cooldowns) = deps.cooldowns.as_ref() {
+                if let Ok(mut guard) = cooldowns.lock() {
+                    let now = now_ms();
+                    if guard.remaining_ms(&entry.cred_key(), now) == 0 {
+                        guard.cool(&entry.cred_key(), now + 30_000);
+                    }
+                }
+            }
         }
         if let Some(group_slug) = prepared.model.strip_prefix("group/") {
             let member_model = match member_effort.as_deref() {

@@ -393,3 +393,109 @@ export const TactileBox = forwardRef<HTMLDivElement, TactileBoxProps>(function T
     </m.div>
   )
 })
+
+/**
+ * B-CardFlip-M 原地 3D 翻面容器：正反面等高同位，减少动效开启时退化为 120ms 交叉淡切。
+ * 非激活面标记 inert + pointer-events-none，键盘 Tab 不会落到背面隐藏按钮上。
+ */
+export function CardFlip({
+  flipped,
+  front,
+  back,
+  className,
+}: {
+  flipped: boolean
+  front: ReactNode
+  back: ReactNode
+  className?: string
+}) {
+  const reduced = useEffectiveReducedMotion()
+  if (reduced) {
+    return (
+      <div className={cn("relative", className)}>
+        <m.div
+          animate={{ opacity: flipped ? 0 : 1 }}
+          transition={{ duration: DURATION.feedback }}
+          inert={flipped || undefined}
+          className={cn("h-full w-full", flipped && "pointer-events-none absolute inset-0")}
+        >
+          {front}
+        </m.div>
+        <m.div
+          animate={{ opacity: flipped ? 1 : 0 }}
+          transition={{ duration: DURATION.feedback }}
+          inert={!flipped || undefined}
+          className={cn("h-full w-full", !flipped && "pointer-events-none absolute inset-0")}
+        >
+          {back}
+        </m.div>
+      </div>
+    )
+  }
+
+  return (
+    <div style={{ perspective: 1100 }} className={cn("relative", className)}>
+      <m.div
+        initial={false}
+        animate={{ rotateY: flipped ? 180 : 0 }}
+        transition={SPRING.soft}
+        style={{ transformStyle: "preserve-3d" }}
+        className="relative h-full w-full"
+      >
+        <div
+          inert={flipped || undefined}
+          style={{ backfaceVisibility: "hidden" }}
+          className={cn("h-full w-full", flipped && "pointer-events-none")}
+        >
+          {front}
+        </div>
+        <div
+          inert={!flipped || undefined}
+          style={{ backfaceVisibility: "hidden", transform: "rotateY(180deg)" }}
+          className={cn("absolute inset-0 h-full w-full", !flipped && "pointer-events-none")}
+        >
+          {back}
+        </div>
+      </m.div>
+    </div>
+  )
+}
+
+/**
+ * I-Fusion-M 双圈圆章落印物理：本次新盖章时从 1.85x 弹簧落印至 -8deg，
+ * 存量已盖章或减少动效开启时直接静态淡入，不重复播放砸印。
+ */
+export function StampDrop({
+  fresh = false,
+  children,
+  className,
+}: {
+  fresh?: boolean
+  children: ReactNode
+  className?: string
+}) {
+  const reduced = useEffectiveReducedMotion()
+  if (reduced || !fresh) {
+    return (
+      <m.div
+        initial={{ opacity: 0, rotate: -8 }}
+        animate={{ opacity: 1, rotate: -8 }}
+        transition={{ duration: DURATION.feedback }}
+        className={className}
+      >
+        {children}
+      </m.div>
+    )
+  }
+  return (
+    <m.div
+      initial={{ opacity: 0, scale: 1.85, rotate: -18 }}
+      animate={{ opacity: 1, scale: 1, rotate: -8 }}
+      transition={SPRING.tactile}
+      className={className}
+    >
+      {children}
+    </m.div>
+  )
+}
+

@@ -36,6 +36,8 @@ pub(crate) async fn save_browser_connection(
     window: WebviewWindow,
     id: String,
     name: Option<String>,
+    serve: Option<bool>,
+    auto_serve: Option<bool>,
 ) -> Result<String, String> {
-    provider_browser_auth::save_browser_connection(app, window, id, name).await
+    provider_browser_auth::save_browser_connection(app, window, id, name, serve.or(auto_serve)).await
 }

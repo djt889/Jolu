@@ -28,13 +28,13 @@ import {
 import { PlatformLogo } from "@/components/brand/PlatformLogo"
 import { useToast } from "@/components/ui/Toast"
 import { Icon } from "@/icons"
-import { Button, Dialog as UiDialog, Tabs, Tag } from "@/ui"
+import { Button, Checkbox, Dialog as UiDialog, Tabs, Tag } from "@/ui"
 import type { Connection, PlatformId } from "@/types"
 
 export interface ConnectActions {
   connections: readonly Connection[]
-  readLocal: (platform: string, kind: "auth" | "api", name?: string, edition?: string) => Promise<{ added: number; existing: number; warnings?: string[] }>
-  add: (input: { platform: string; kind: "auth" | "api"; name: string; secret?: string | null; base_url?: string | null; model?: string | null; service?: string | null; protocol?: ApiProtocol | null }) => Promise<void>
+  readLocal: (platform: string, kind: "auth" | "api", name?: string, edition?: string, serve?: boolean) => Promise<{ added: number; existing: number; warnings?: string[] }>
+  add: (input: { platform: string; kind: "auth" | "api"; name: string; secret?: string | null; base_url?: string | null; model?: string | null; service?: string | null; protocol?: ApiProtocol | null; serve?: boolean; models?: string[] | null }) => Promise<void>
 }
 
 /**
@@ -85,6 +85,7 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
   const verifyingRef = useRef(false)
   const [verifyResult, setVerifyResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [autoServe, setAutoServe] = useState(true)
 
   // 对话框卸载后，正在返回的获取 / 验证结果不再写入草稿。
   useEffect(() => () => { modelRequest.current++ }, [])
@@ -216,28 +217,49 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
     : Boolean(baseUrl.trim() && !urlError && secret.trim() && model.trim())
       && (platform !== "zcode" || (!fetching && !verifying && (!manualModel || verifyResult?.ok === true))))
 
+  const canPool = kind === "api" || ["claude", "codex", "gemini", "grok", "opencode", "workbuddy", "qoder", "trae", "zcode"].includes(platform)
+  const peerCount = actions.connections.filter((c) => {
+    if (!c.serve_enabled) return false
+    if (provider === "custom") return Boolean(baseUrl.trim() && c.baseUrl && c.baseUrl.replace(/\/+$/, "") === baseUrl.trim().replace(/\/+$/, ""))
+    return c.platformId === platform
+  }).length
+
   const save = async () => {
     if (!canSave || savingRef.current) return
     savingRef.current = true
     setSaving(true)
     setError(null)
+    const shouldServe = canPool && autoServe
     try {
       if (mode === "subscription") {
         if (browser.detection?.found) {
-          await browser.save("")
+          await browser.save("", shouldServe)
           onSaved?.()
-          toast.success(`已连接 ${entry.name}`, "已保存账号，可继续添加同一供应商的其他账号")
+          toast.success(`已连接 ${entry.name}`, shouldServe ? "已自动加入模型池参与轮替" : "已保存账号，可继续添加同一供应商的其他账号")
           onClose()
           return
         }
-        const summary = await actions.readLocal(platform, "auth", undefined, entry.edition)
+        const summary = await actions.readLocal(platform, "auth", undefined, entry.edition, shouldServe)
         if (!summary.added && !summary.existing) throw new Error("未读取到可保存的登录，请重新检测")
         toast.success(summary.added ? `已连接 ${entry.name}` : "该账号已连接，无需重复添加", summary.warnings?.join("；"))
       } else {
-        await actions.add({ platform, service:platform==="opencode"?service:null, kind: "api", name: name.trim(), secret: secret.trim(), base_url: baseUrl.trim(), model: model.trim(), protocol: custom || platform === "zcode" ? protocol : null })
-        toast.success(`已连接 ${entry.name}`, custom
-          ? (manualModel ? "模型 ID 为手动填写，未经模型接口验证；余额将在账号管理中独立查询" : "已通过模型接口验证；余额将在账号管理中独立查询")
-          : "接口可达已验证；模型调用权限与额度分别展示")
+        await actions.add({
+          platform,
+          service: platform === "opencode" ? service : null,
+          kind: "api",
+          name: name.trim(),
+          secret: secret.trim(),
+          base_url: baseUrl.trim(),
+          model: model.trim(),
+          protocol: custom || platform === "zcode" ? protocol : null,
+          serve: shouldServe,
+          models: models.length ? models : (model.trim() ? [model.trim()] : null),
+        })
+        toast.success(`已连接 ${entry.name}`, shouldServe
+          ? `已加入模型池${peerCount > 0 ? `（与已有 ${peerCount} 个${entry.name}连接自动轮替）` : ""}`
+          : custom
+            ? (manualModel ? "模型 ID 为手动填写，未经模型接口验证；余额将在账号管理中独立查询" : "已通过模型接口验证；余额将在账号管理中独立查询")
+            : "接口可达已验证；模型调用权限与额度分别展示")
       }
       onSaved?.()
       onClose()
@@ -469,6 +491,26 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
                 </div>
               </>
             )}
+          {canPool && (
+            <div
+              onClick={() => { if (!saving) setAutoServe((v) => !v) }}
+              className="jn-interactive flex cursor-pointer items-center gap-2.5 rounded-[12px] bg-jn-primary-wash px-3 py-2.5"
+            >
+              <span onClick={(e) => e.stopPropagation()}>
+                <Checkbox
+                  checked={autoServe}
+                  disabled={saving}
+                  aria-label="保存后加入模型池"
+                  onChange={setAutoServe}
+                />
+              </span>
+              <span className="min-w-0 flex-1 text-[12px] font-semibold text-jn-primary-ink">
+                {peerCount > 0
+                  ? `保存后加入模型池（与现有 ${peerCount} 个 ${entry.name} 账号/Key 自动合并轮替）`
+                  : "保存后自动加入模型池（同厂商多账号自动合并轮替）"}
+              </span>
+            </div>
+          )}
           {(error || browser.error) && <p role="alert" className="text-xs text-jn-danger">{error || browser.error}</p>}
       </fieldset>
       {confirmDiscard && (

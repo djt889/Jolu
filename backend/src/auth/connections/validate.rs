@@ -10,47 +10,157 @@ pub fn upstream_message(body: &str) -> Option<String> {
     (!message.is_empty() && message.chars().count() <= 120).then(|| message.to_string())
 }
 
+/// new-api 系中转站的非对话接口类型：生图、视频、向量、重排模型混进代码模型池只会报错。
+const NON_CHAT_ENDPOINT_TYPES: &[&str] = &[
+    "image-generation",
+    "openai-video",
+    "embeddings",
+    "jina-rerank",
+];
+
+/// 常见的 Anthropic / 编程套餐兼容子路径；主地址 `/v1/models` 返回 404/405 时按长度降序剥离重试。
+const KNOWN_COMPAT_SUFFIXES: &[&str] = &[
+    "/api/claudecode",
+    "/api/anthropic",
+    "/apps/anthropic",
+    "/api/coding",
+    "/claudecode",
+    "/anthropic",
+    "/step_plan",
+    "/coding",
+    "/claude",
+];
+
+fn is_non_chat_model(entry: &serde_json::Value) -> bool {
+    entry
+        .get("supported_endpoint_types")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|v| v.as_str())
+        .is_some_and(|kind| NON_CHAT_ENDPOINT_TYPES.contains(&kind))
+}
+
+fn push_unique_model(ids: &mut Vec<String>, id: &str) {
+    let trimmed = id.trim();
+    if !trimmed.is_empty() && !ids.iter().any(|existing| existing == trimmed) {
+        ids.push(trimmed.to_string());
+    }
+}
+
+/// 从 `/v1/models` 或目录响应中提取模型 ID（去重、保序、滤除非对话模型）。
+/// 优先读 `data[].id`（OpenAI / Anthropic / new-api），若无则兼容 `models[].slug|id|name`（Gemini / Codex）。
+pub fn extract_model_ids(body: &serde_json::Value) -> Vec<String> {
+    let mut ids = Vec::new();
+    if let Some(items) = body.get("data").and_then(|d| d.as_array()) {
+        for item in items {
+            if is_non_chat_model(item) {
+                continue;
+            }
+            if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                push_unique_model(&mut ids, id);
+            }
+        }
+    }
+    if !ids.is_empty() {
+        return ids;
+    }
+    if let Some(items) = body.get("models").and_then(|m| m.as_array()) {
+        for item in items {
+            let candidate = ["slug", "id"]
+                .iter()
+                .find_map(|k| item.get(*k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()))
+                .or_else(|| {
+                    item.get("name")
+                        .and_then(|v| v.as_str())
+                        .and_then(|s| s.strip_prefix("models/"))
+                        .filter(|s| !s.trim().is_empty())
+                });
+            if let Some(id) = candidate {
+                push_unique_model(&mut ids, id);
+            }
+        }
+    }
+    ids
+}
+
+/// 构造模型列表候选地址：首选标准 `models_endpoint`，遇到兼容子路径（如 `/api/anthropic`、`/coding`）
+/// 时追加剥离后缀后的 `/v1/models` 与 `/models`，仅在 404/405 时顺序回退（同源、不跟随重定向）。
+pub fn models_url_candidates(base_url: &str, protocol: &str) -> Result<Vec<String>, String> {
+    let primary = models_endpoint(base_url, protocol, None)?;
+    let mut out = vec![primary];
+    let mut push = |url: String| {
+        if !out.contains(&url) {
+            out.push(url);
+        }
+    };
+    let trimmed = base_url.trim().trim_end_matches('/');
+    let lower = trimmed.to_ascii_lowercase();
+    for suffix in KNOWN_COMPAT_SUFFIXES {
+        if lower.ends_with(suffix) {
+            let stripped = trimmed[..trimmed.len() - suffix.len()].trim_end_matches('/');
+            if let Ok(url) = api_endpoint(stripped, "openai", "/models") {
+                push(url);
+            }
+            if !stripped.ends_with("/models") {
+                push(format!("{stripped}/models"));
+            }
+            break;
+        }
+    }
+    if !trimmed.ends_with("/models") {
+        push(format!("{trimmed}/models"));
+    }
+    Ok(out)
+}
+
 /// 「获取模型」（画布 18）：从网关拉取可用模型列表。
 /// Claude 与 Anthropic 兼容的自定义供应商走 x-api-key + anthropic-version，OpenAI 兼容网关走 Bearer；
-/// 两家的 /v1/models 响应同为 {"data": [{"id": ...}]}，取 id 即可。
+/// 主地址返回 404/405 时按兼容候选列表顺序回退。
 pub fn fetch_models(platform: &str, protocol: Option<&str>, base_url: &str, secret: &str) -> Result<Vec<String>, String> {
     let protocol = auth_protocol(platform, protocol);
-    let url = models_endpoint(base_url, protocol, None)?;
-    let resp = apply_auth(keyed_client(10)?.get(&url), protocol, secret)
-        .send()
-        .map_err(|e| format!("无法连接网关：{}", e.without_url()))?;
-    let status = resp.status();
-    if status.is_redirection() {
-        return Err(redirect_error(status));
+    let candidates = models_url_candidates(base_url, protocol)?;
+    let client = keyed_client(10)?;
+    let mut last_err: Option<String> = None;
+
+    for (idx, url) in candidates.iter().enumerate() {
+        let resp = apply_auth(client.get(url), protocol, secret)
+            .send()
+            .map_err(|e| format!("无法连接网关：{}", e.without_url()))?;
+        let status = resp.status();
+        if status.is_redirection() {
+            return Err(redirect_error(status));
+        }
+        if !status.is_success() {
+            let detail = upstream_message(&resp.text().unwrap_or_default());
+            let err = match detail {
+                Some(message) => format!("获取模型失败：HTTP {status}（{message}），请检查 Key 与地址"),
+                None => format!("获取模型失败：HTTP {status}，请检查 Key 与地址"),
+            };
+            if matches!(status.as_u16(), 404 | 405) && idx + 1 < candidates.len() {
+                last_err = Some(err);
+                continue;
+            }
+            return Err(err);
+        }
+        let Ok(body) = resp.json::<serde_json::Value>() else {
+            if idx + 1 < candidates.len() {
+                last_err = Some("响应解析失败：返回的不是有效 JSON".into());
+                continue;
+            }
+            return Err("响应解析失败：网关返回的不是有效 JSON".into());
+        };
+        let ids = extract_model_ids(&body);
+        if !ids.is_empty() {
+            return Ok(ids);
+        }
+        if idx + 1 < candidates.len() {
+            last_err = Some("网关返回了空模型列表".into());
+            continue;
+        }
+        return Err("网关返回了空模型列表".into());
     }
-    if !status.is_success() {
-        // 上游的错误体（`{"code":"GROUP_DISABLED","message":"…"}`）比状态码有用得多：
-        // 403 可能是 Key 无效、也可能是这把 Key 被上游停用了，用户据此才能判断该找谁。
-        // 只在能解析出短文本时附加，且不含任何凭证。
-        let detail = upstream_message(&resp.text().unwrap_or_default());
-        return Err(match detail {
-            Some(message) => format!("获取模型失败：HTTP {status}（{message}），请检查 Key 与地址"),
-            None => format!("获取模型失败：HTTP {status}，请检查 Key 与地址"),
-        });
-    }
-    let body: serde_json::Value = resp.json().map_err(|e| format!("响应解析失败：{}", e.without_url()))?;
-    let ids = body
-        .get("data")
-        .and_then(|d| d.as_array())
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|m| m.get("id").and_then(|v| v.as_str()).map(str::to_string))
-                .fold(Vec::new(), |mut ids, id| {
-                    // 模型 ID 去重（Jolu.pen 画板 29），保留服务端返回的顺序
-                    if !ids.contains(&id) { ids.push(id); }
-                    ids
-                })
-        });
-    match ids {
-        Some(ids) if !ids.is_empty() => Ok(ids),
-        _ => Err("网关返回了空模型列表".into()),
-    }
+
+    Err(last_err.unwrap_or_else(|| "网关返回了空模型列表".into()))
 }
 
 /// 「获取强度」已移除：思考强度没有网关端点，由用户按模型直接选择

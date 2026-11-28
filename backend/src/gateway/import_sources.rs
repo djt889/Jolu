@@ -65,7 +65,7 @@ pub(crate) fn scan() -> Result<Value, String> {
 /// - **导入后顺带拉一次模型清单**：这里只有 Key 与地址、没有模型，不拉的话这个来源在
 ///   模型路由里永远是「0 个模型」。拉取失败**不阻断导入**——用户至少先拿到连接，可以
 ///   在账号卡上再点拉取；失败原因随返回值带出，由调用方决定怎么提示。
-pub(crate) fn apply(conn: &rusqlite::Connection, references: &[String]) -> Result<Vec<String>, String> {
+pub(crate) fn apply(conn: &rusqlite::Connection, references: &[String], auto_serve: bool) -> Result<Vec<String>, String> {
     let mut created = Vec::new();
     for reference in references {
         let draft = match reference.as_str() {
@@ -75,7 +75,7 @@ pub(crate) fn apply(conn: &rusqlite::Connection, references: &[String]) -> Resul
             other => return Err(format!("不认识的导入引用：{other}")),
         };
         let name = format!("{} · {}", source_label(&draft.source), draft.name);
-        let id = crate::connections::add(
+        let id = crate::connections::add_with_options(
             conn,
             crate::connections::NewConnection {
                 service: None,
@@ -91,6 +91,8 @@ pub(crate) fn apply(conn: &rusqlite::Connection, references: &[String]) -> Resul
                 // 「Claude Code 上游」→ `claude-code-upstream`；纯中文名仍按兜底规则走
                 slug_base: Some(draft.name.clone()),
             },
+            auto_serve,
+            None,
         )?;
         // 清单落库：成功就把模型一次带出来，失败只记原因、不回滚这次导入
         let models = crate::connections::fetch_models("custom", Some(draft.protocol), &draft.base_url, &draft.key)

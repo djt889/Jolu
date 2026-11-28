@@ -196,19 +196,21 @@ export function CapsuleIsland({
 }) {
   const warnAt = linkage.quota_warn_percent ?? 80
   const unregisteredLocal = data.unregisteredLocal ?? null
+  const localOnlyMode = data.localOnlyMode ?? null
+  const suppressQuotas = Boolean(unregisteredLocal || localOnlyMode)
   const approvalAlert = data.approvalAlert ?? null
   const approvalUrgent = Boolean(
     approvalAlert && (approvalAlert.kind === "waiting_approval" || approvalAlert.kind === "waiting_input"),
   )
-  const showQuotas = data.kind === "auth" && !data.unavailable && !unregisteredLocal
+  const showQuotas = data.kind === "auth" && !data.unavailable && !suppressQuotas
   const quotaRows = useMemo(() => quotaRowsFor(data.platform, data.quotas).slice(0, 2), [data.platform, data.quotas])
   const follow = data.relayQuota ?? null
   const ringPlatform = follow?.platform ?? data.platform
   const ringWindows = useMemo(
-    () => (unregisteredLocal ? []
+    () => (suppressQuotas ? []
       : follow ? quotaRings(follow.platform, follow.windows)
       : data.kind === "auth" && !data.unavailable ? quotaRings(data.platform, data.quotas) : []),
-    [unregisteredLocal, follow, data.kind, data.unavailable, data.platform, data.quotas],
+    [suppressQuotas, follow, data.kind, data.unavailable, data.platform, data.quotas],
   )
   const ringsFor = (aria: boolean): BotRing[] => ringWindows.map((ring) => {
     const q = ring.window
@@ -289,7 +291,7 @@ export function CapsuleIsland({
   const [focusRing, setFocusRing] = useState<number | null>(null)
   const [pinRing, setPinRing] = useState<number | null>(null)
   const derived = botExpression({
-    connected: unregisteredLocal ? true : (data.connected ?? data.status?.tone === "success"),
+    connected: suppressQuotas ? true : (data.connected ?? data.status?.tone === "success"),
     queryFailed: showQuotas && Boolean(data.queryFailed),
     quotaUsed: quotaRows.map((q) => q.usedPercent),
     dragging, waiting: Boolean(data.automationWaiting || approvalUrgent), refreshing, working: writing && !approvalUrgent, shot, inactiveMs: relayRaw ? 0 : inactiveMs,
@@ -536,7 +538,6 @@ export function CapsuleIsland({
       </>
     )
     : null
-  const dashOnly = <span className="cap-num cap-t3 text-[13px]">—</span>
 
   const dynamicCue = data.dynamicCue ?? null
   const showTheaterPill = Boolean(theaterCue && !theaterCue.quiet && !open && !previewExpr && !approvalUrgent && !dynamicCue)
@@ -570,7 +571,7 @@ export function CapsuleIsland({
         <PlatformLogo platform={data.platform} size={13} />
         {unregisteredLocal.sourceAgent ?? data.platformName}
       </span>
-      <span className="cap-chip-unreg" title="当前生效凭证尚未收录到 Jolu，双击展开可一键收录">
+      <span className="cap-chip-unreg" title="当前生效凭证尚未收录到 Jolu，双击展开可一键收录或选择暂不收录">
         未收录 {unregisteredLocal.masked}
       </span>
     </>
@@ -593,10 +594,12 @@ export function CapsuleIsland({
       <span className="cap-plat cap-dim"><PlatformLogo platform={data.platform} size={13} />{data.platformName}</span>
       <span className="cap-wdot" /><span className="cap-t2">{data.unavailable.title} · 双击查看</span>
     </>
+  ) : localOnlyMode ? (
+    plat
   ) : data.queryFailed && showQuotas ? (
     <>{plat}<span className="cap-r text-xs font-semibold">查询失败 · 双击查看</span></>
   ) : showQuotas ? (
-    <>{plat}{quotaChipList.length > 0 ? quotaChips : dashOnly}</>
+    <>{plat}{quotaChipList.length > 0 ? quotaChips : null}</>
   ) : data.localMetrics ? (
     <>{plat}<span className="cap-q"><i>本机今日</i><b className="cap-num">{data.localMetrics.token ?? "—"}</b></span></>
   ) : (
@@ -637,6 +640,16 @@ export function CapsuleIsland({
               {data.enrollingLocal ? "正在收录…" : "一键收录到账号管理"}
             </button>
           )}
+          {data.onDismissUnregistered && (
+            <button
+              type="button"
+              className="cap-pill text-[var(--pn-capsule-t3)] hover:text-[var(--pn-capsule-t1)]"
+              title="忽略当前未收录凭证并隐藏此提示（本机切换新凭证时会自动恢复提醒）"
+              onClick={() => data.onDismissUnregistered?.()}
+            >
+              暂不收录
+            </button>
+          )}
           <button
             type="button"
             className="cap-pill"
@@ -646,6 +659,34 @@ export function CapsuleIsland({
           </button>
         </div>
       )}
+    </div>
+  ) : localOnlyMode ? (
+    <div className="flex flex-col gap-1.5">
+      <p className="cap-note">
+        {localOnlyMode === "external_proxy"
+          ? "检测到当前由外部本机代理托管，已隐藏旧账号额度，仅展示本机实时统计。"
+          : "已忽略当前未收录凭证，仅展示本机实时统计（本机切换新凭证后会自动恢复提醒）。"}
+      </p>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {localOnlyMode === "ignored_unregistered" && data.onRestoreIgnoredUnregistered && (
+          <button
+            type="button"
+            className="cap-pill text-[var(--pn-capsule-cyan)]"
+            onClick={() => data.onRestoreIgnoredUnregistered?.()}
+          >
+            恢复收录提醒
+          </button>
+        )}
+        {isTauri && (
+          <button
+            type="button"
+            className="cap-pill"
+            onClick={() => void api.openMainSection("connections").catch(() => {})}
+          >
+            供应商页 →
+          </button>
+        )}
+      </div>
     </div>
   ) : data.unavailable ? (
     <p className="cap-note">{data.unavailable.hint}</p>

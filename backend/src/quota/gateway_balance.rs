@@ -246,6 +246,8 @@ mod tests {
             crate::coding_plan::PlanProvider::MiniMaxEn => "minimax_en",
             crate::coding_plan::PlanProvider::ZenMux => "zenmux",
             crate::coding_plan::PlanProvider::OpencodeGo => "opencode_go",
+            crate::coding_plan::PlanProvider::OllamaCloud => "ollama_cloud",
+            crate::coding_plan::PlanProvider::MimoTokenPlan => "mimo_token_plan",
             crate::coding_plan::PlanProvider::Volcengine => "volcengine",
         };
         println!("Claude coding plan: provider_class={provider}");

@@ -6,6 +6,7 @@ import {
   FOCUS_END_HOLD_MS,
   stepDynamicFollow,
   TURN_QUOTA_REFRESH_COOLDOWN_MS,
+  unregisteredCredentialKey,
 } from "./islandDynamicFollow.ts"
 
 const PLATFORM_PLATFORM = { connection_id: null, name: null, confidence: "platform" }
@@ -304,3 +305,103 @@ test("4B: waiting_approval hook alert takes highest priority and guides idle isl
   assert.equal(out.approvalAlert?.platform, "claude")
   assert.equal(out.targetPlatform, "claude")
 })
+
+test("3A: dismissing an unregistered credential suppresses prompt while keeping stale-quota protection, and re-alerts on a new key", () => {
+  const ignoredKey = unregisteredCredentialKey({
+    platform: "claude",
+    kind: "api",
+    masked: "sk-ant-****9999",
+    baseUrl: "https://relay.example.test",
+  })
+  const ignoredSet = new Set([ignoredKey])
+
+  // 忽略后：不再弹未收录提示，也不回落显示旧连接额度
+  let out = stepDynamicFollow(emptyDynamicFollowState(), {
+    enabled: true,
+    strictWriting: false,
+    configuredPlatform: "claude",
+    overview: [brief("claude", { running_count: 1, running_tokens: 5000 })],
+    activeAccounts: [
+      {
+        platform: "claude",
+        kind: "api",
+        state: "unregistered",
+        connection_id: null,
+        connection_name: null,
+        masked: "sk-ant-****9999",
+        account_email: null,
+        base_url: "https://relay.example.test/",
+        source_agent: "Claude Code",
+        updated_ms: 1000,
+      },
+    ],
+    hookAlerts: [],
+    currentConnectionId: "c-old",
+    ignoredUnregistered: ignoredSet,
+    nowMs: 1000,
+  })
+  assert.equal(out.unregisteredLocal, null)
+  assert.equal(out.localOnlyMode, "ignored_unregistered")
+  assert.equal(out.ignoredCredentialKey, ignoredKey)
+  assert.equal(out.targetConnectionId, null)
+  assert.equal(out.activeCue, null)
+
+  // 本机换成一把新 Key 时，指纹不同自动恢复提醒
+  out = stepDynamicFollow(out.state, {
+    enabled: true,
+    strictWriting: false,
+    configuredPlatform: "claude",
+    overview: [brief("claude", { running_count: 1, running_tokens: 6000 })],
+    activeAccounts: [
+      {
+        platform: "claude",
+        kind: "api",
+        state: "unregistered",
+        connection_id: null,
+        connection_name: null,
+        masked: "sk-ant-****8888",
+        account_email: null,
+        base_url: "https://relay.example.test/",
+        source_agent: "Claude Code",
+        updated_ms: 2000,
+      },
+    ],
+    hookAlerts: [],
+    currentConnectionId: null,
+    ignoredUnregistered: ignoredSet,
+    nowMs: 2000,
+  })
+  assert.equal(out.unregisteredLocal?.masked, "sk-ant-****8888")
+  assert.equal(out.localOnlyMode, null)
+  assert.equal(out.activeCue?.kind, "unregistered")
+})
+
+test("3A: external_proxy placeholder (e.g. PROXY_MANAGED) degrades quietly to localOnlyMode without unregistered prompt", () => {
+  const out = stepDynamicFollow(emptyDynamicFollowState(), {
+    enabled: true,
+    strictWriting: false,
+    configuredPlatform: "claude",
+    overview: [brief("claude", { running_count: 1, running_tokens: 12000 })],
+    activeAccounts: [
+      {
+        platform: "claude",
+        kind: "api",
+        state: "external_proxy",
+        connection_id: null,
+        connection_name: null,
+        masked: "PROX****AGED",
+        account_email: null,
+        base_url: "http://127.0.0.1:15721",
+        source_agent: "Claude Code",
+        updated_ms: 1000,
+      },
+    ],
+    hookAlerts: [],
+    currentConnectionId: "c-old",
+    nowMs: 1000,
+  })
+  assert.equal(out.unregisteredLocal, null)
+  assert.equal(out.localOnlyMode, "external_proxy")
+  assert.equal(out.targetConnectionId, null)
+})
+

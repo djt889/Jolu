@@ -5,6 +5,7 @@ import { listenEvent } from "@/lib/api"
 import { gatewayApi, type RouteLogDto, type RouteLogPageDto } from "@/lib/gatewayApi"
 import { agentLabel, attemptLabels } from "@/lib/gatewayPage"
 import { modelPart, routeTypeTag } from "@/lib/gatewaySessions"
+import { connectionProviderEntry } from "@/lib/providerCatalog"
 import { useToast } from "@/components/ui/Toast"
 import { AgentBadge } from "@/components/agents/AgentBadge"
 import { Icon } from "@/icons"
@@ -177,7 +178,12 @@ function duration(ms: number | null): string {
 
 function RouteRow({ row, connection, attempt, striped }: { row: RouteLogDto; connection: Connection | undefined; attempt?: string; striped: boolean }) {
   const model = row.upstream_model ?? (row.source ? modelPart(row.requested_model, row.source) : null)
-  const name = connection?.baseName ?? row.source
+  const providerTitle = connection ? connectionProviderEntry(connection).name : null
+  const name = connection
+    ? (providerTitle && !connection.baseName.toLowerCase().includes(providerTitle.toLowerCase())
+        ? `${providerTitle} · ${connection.baseName}`
+        : connection.baseName)
+    : row.source
   // P2-4：把「模型名怎么解析的」与「为什么选这个成员」合成一个 tooltip
   const modelTitle = [
     row.resolved_from === "bare"

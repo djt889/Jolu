@@ -22,61 +22,127 @@ pub struct CatalogModel {
     pub max_output: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// 提供该模型的同厂商通道数（单通道为 1）。
+    #[serde(default)]
+    pub channel_count: usize,
+}
+
+pub(crate) fn connection_models(
+    conn: &Connection,
+    id: &str,
+    platform: &str,
+    kind: &str,
+    default_model: Option<String>,
+    models_json: Option<&str>,
+) -> Vec<String> {
+    if kind == "api" {
+        let cached = models_json
+            .and_then(|text| serde_json::from_str::<Vec<String>>(text).ok())
+            .unwrap_or_default();
+        if cached.is_empty() {
+            default_model.into_iter().collect()
+        } else {
+            cached
+        }
+    } else if platform == "workbuddy" {
+        crate::gateway::adapter::workbuddy::cached_models(conn, id).unwrap_or_default()
+    } else if platform == "qoder" {
+        crate::gateway::adapter::qoder::cached_models(conn, id).unwrap_or_default()
+    } else if platform == "trae" {
+        crate::gateway::adapter::trae_models::cached_models(conn, id).unwrap_or_default()
+    } else if platform == "zcode" || platform == "grok" || platform == "gemini" {
+        models_json
+            .and_then(|text| serde_json::from_str::<Vec<String>>(text).ok())
+            .unwrap_or_default()
+    } else {
+        crate::gateway::server::builtin_subscription_models(platform)
+            .iter()
+            .map(|model| model.to_string())
+            .collect()
+    }
 }
 
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<CatalogModel>> {
     let order = crate::gateway::groups::source_order(conn);
+    let pool_configs = crate::gateway::pools::load_configs(conn);
     let mut stmt = conn.prepare(
-        "SELECT id, slug, name, platform, kind, model, status, models_json
+        "SELECT id, slug, pool_slug, name, platform, kind, model, status, models_json
          FROM connections WHERE serve_enabled = 1 AND slug IS NOT NULL AND slug != ''
-         ORDER BY created_ms ASC",
+         ORDER BY COALESCE(pool_rank, 0) ASC, created_ms ASC",
     )?;
-    let mut rows: Vec<(String, String, String, String, String, Option<String>, String, Option<String>)> = stmt
+    let mut rows: Vec<(
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        Option<String>,
+    )> = stmt
         .query_map([], |r| {
             Ok((
-                r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?,
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.sort_by_key(|row| order.get(&row.0).copied().unwrap_or((i64::MAX, i64::MAX)));
-    let mut out = Vec::new();
-    for (id, slug, source, platform, kind, default_model, status, models_json) in rows {
-        let models: Vec<String> = if kind == "api" {
-            let cached = models_json
-                .as_deref()
-                .and_then(|text| serde_json::from_str::<Vec<String>>(text).ok())
-                .unwrap_or_default();
-            if cached.is_empty() {
-                default_model.into_iter().collect()
-            } else {
-                cached
-            }
-        } else if platform == "workbuddy" {
-            crate::gateway::adapter::workbuddy::cached_models(conn, &id).unwrap_or_default()
-        } else if platform == "qoder" {
-            crate::gateway::adapter::qoder::cached_models(conn, &id).unwrap_or_default()
-        } else if platform == "trae" {
-            crate::gateway::adapter::trae_models::cached_models(conn, &id).unwrap_or_default()
-        } else if platform == "zcode" || platform == "grok" || platform == "gemini" {
-            // 这三个订阅平台的清单由「拉取模型清单 / 上游 /v1/models」写成纯数组
-            // （刷新命令与各自适配器都不自管缓存形状）；没有就如实为空，不拿内置清单冒充
-            models_json
-                .as_deref()
-                .and_then(|text| serde_json::from_str::<Vec<String>>(text).ok())
-                .unwrap_or_default()
+
+    let mut pool_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (_, slug, pool_slug, _, _, _, _, _, _) in &rows {
+        let eff = pool_slug.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(slug.as_str());
+        *pool_counts.entry(eff.to_string()).or_insert(0) += 1;
+    }
+
+    let mut out: Vec<CatalogModel> = Vec::new();
+    let mut index_by_id: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut seen_pools: Vec<(String, String, String, String)> = Vec::new();
+
+    for (id, slug, pool_slug, source, platform, kind, default_model, status, models_json) in rows {
+        let has_pool = pool_slug.as_deref().is_some_and(|s| !s.trim().is_empty());
+        let effective_slug = pool_slug
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(slug.as_str())
+            .to_string();
+        let multi = pool_counts.get(&effective_slug).copied().unwrap_or(1) > 1;
+        let display_source = if has_pool && multi {
+            crate::gateway::pools::vendor_display_name(&effective_slug, &platform, &source)
         } else {
-            crate::gateway::server::builtin_subscription_models(&platform)
-                .iter()
-                .map(|model| model.to_string())
-                .collect()
+            source.clone()
         };
-        // Qoder 的对外模型 id 就是官方 `display_name`（`cached_models` 已返回人读名），
-        // 转发层把 display_name 归一回内部 key——catalog 不再需要 key→名字的 label 映射。
+        if !seen_pools.iter().any(|(ps, _, _, _)| ps == &effective_slug) {
+            seen_pools.push((effective_slug.clone(), display_source.clone(), platform.clone(), kind.clone()));
+        }
+        let cfg = pool_configs.get(&effective_slug);
+        let models = connection_models(conn, &id, &platform, &kind, default_model, models_json.as_deref());
         for model in models {
+            if cfg.is_some_and(|c| c.disabled_models.contains(&model)) {
+                continue;
+            }
+            let full_id = format!("{effective_slug}/{model}");
+            if let Some(&idx) = index_by_id.get(&full_id) {
+                out[idx].channel_count += 1;
+                if out[idx].status != "connected" && status == "connected" {
+                    out[idx].status = "connected".into();
+                }
+                continue;
+            }
+            index_by_id.insert(full_id.clone(), out.len());
             out.push(CatalogModel {
-                id: format!("{slug}/{model}"),
-                source: source.clone(),
-                slug: slug.clone(),
+                id: full_id,
+                source: display_source.clone(),
+                slug: effective_slug.clone(),
                 model,
                 kind: kind.clone(),
                 platform: Some(platform.clone()),
@@ -84,6 +150,35 @@ pub fn list(conn: &Connection) -> rusqlite::Result<Vec<CatalogModel>> {
                 context_window: None,
                 max_output: None,
                 label: None,
+                channel_count: 1,
+            });
+        }
+    }
+
+    for (pslug, display_source, platform, kind) in seen_pools {
+        let Some(cfg) = pool_configs.get(&pslug) else { continue };
+        let count = pool_counts.get(&pslug).copied().unwrap_or(1);
+        for manual in &cfg.manual_models {
+            if cfg.disabled_models.contains(manual) {
+                continue;
+            }
+            let full_id = format!("{pslug}/{manual}");
+            if index_by_id.contains_key(&full_id) {
+                continue;
+            }
+            index_by_id.insert(full_id.clone(), out.len());
+            out.push(CatalogModel {
+                id: full_id,
+                source: display_source.clone(),
+                slug: pslug.clone(),
+                model: manual.clone(),
+                kind: kind.clone(),
+                platform: Some(platform.clone()),
+                status: "connected".into(),
+                context_window: None,
+                max_output: None,
+                label: None,
+                channel_count: count,
             });
         }
     }
@@ -152,6 +247,21 @@ pub type MetaLookup<'a> = dyn Fn(&str) -> Option<crate::gateway::models_dev::Mod
 pub fn list_with_meta(conn: &Connection, meta: &MetaLookup<'_>) -> Result<Vec<CatalogModel>, String> {
     let mut out = list(conn).map_err(|error| error.to_string())?;
     if let Ok(groups) = crate::gateway::routing_groups::list(conn) {
+        let mut hidden: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for group in &groups {
+            if !group.hide_members {
+                continue;
+            }
+            for member in &group.members {
+                if member.slug != "group" && !member.slug.starts_with("group/") {
+                    let (base_model, _) = crate::gateway::member_effort::split(&member.model);
+                    hidden.insert(format!("{}/{base_model}", member.slug));
+                }
+            }
+        }
+        if !hidden.is_empty() {
+            out.retain(|entry| !hidden.contains(&entry.id));
+        }
         for group in groups {
             out.push(CatalogModel {
                 id: format!("group/{}", group.slug),
@@ -164,6 +274,7 @@ pub fn list_with_meta(conn: &Connection, meta: &MetaLookup<'_>) -> Result<Vec<Ca
                 context_window: None,
                 max_output: None,
                 label: None,
+                channel_count: group.members.len(),
             });
         }
     }
@@ -222,6 +333,7 @@ mod meta_merge_tests {
             context_window: None,
             max_output: None,
             label: None,
+            channel_count: 1,
         };
         let meta = ModelMeta {
             context_window: 0,
@@ -249,6 +361,7 @@ mod meta_merge_tests {
             context_window: None,
             max_output: None,
             label: None,
+            channel_count: 1,
         };
         let meta = ModelMeta {
             context_window: 128_000,

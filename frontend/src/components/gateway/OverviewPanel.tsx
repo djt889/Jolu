@@ -79,7 +79,7 @@ export function OverviewPanel(props: {
   onToggleRunning: () => void
   onOpenQuota: (connectionId: string | null) => void
   onOpenMiddleware: () => void
-  onOpenGroups: () => void
+  onOpenGroups: (slug?: string) => void
   onRefresh: () => void
   onOpenLog: () => void
   onOpenContext: (platform: string, sessionId: string) => void
@@ -232,7 +232,7 @@ export function OverviewPanel(props: {
 
       <footer className="flex items-center justify-between gap-4 text-[11px] text-jn-text-3">
         <span>上下文取最近一次请求，非会话累计用量；趋势与响应头分位来自路由流水（只保留最近约 1,000 行）</span>
-        <span className="shrink-0">{props.sources} 个来源 · {props.models} 个模型 · {props.groups} 个分组</span>
+        <span className="shrink-0">{props.sources} 个入池账号 · {props.models} 个模型 · {props.groups} 个模型组合</span>
       </footer>
     </div>
   )
@@ -283,7 +283,7 @@ function RouterCard({ status, running, wired, sharedLan, day, busy, handling, gr
           <div className="flex flex-wrap items-center gap-1.5">
             <Tag>{wired} 个工具已接入</Tag>
             <Tag>{sharedLan ? "局域网共享" : "仅本机访问"}</Tag>
-            <Tag>{groups} 个分组</Tag>
+            <Tag>{groups} 个模型组合</Tag>
           </div>
         </div>
         <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
@@ -389,10 +389,10 @@ function StrategyQuickCard({ group, busy, onSelect, onOpenGroups }: {
         <TactileButton
           variant="button"
           type="button"
-          onClick={onOpenGroups}
+          onClick={() => onOpenGroups()}
           className="jn-interactive ml-auto flex h-9 items-center gap-1.5 rounded-full bg-jn-well px-3.5 text-xs font-medium text-jn-text-2 hover:bg-jn-track hover:text-jn-text"
         >
-          <span>去新建路由分组</span>
+          <span>去新建模型组合</span>
           <Icon name="next" size="xs" />
         </TactileButton>
       )}
@@ -743,19 +743,19 @@ function SessionsCard({ rows, shown, running, total, failed, search, onSearch, f
   )
 }
 
-/** 路由分组（R1-01 第 4 行右 300px）：名称、策略 + 当前首成员（或已暂停灰态）、成员数。 */
-function GroupsCard({ groups, onOpen }: { groups: RoutingGroupDto[]; onOpen: () => void }) {
+/** 模型组合（R1-01 第 4 行右 300px）：名称、策略 + 当前首成员（或已暂停灰态）、成员数。 */
+function GroupsCard({ groups, onOpen }: { groups: RoutingGroupDto[]; onOpen: (slug?: string) => void }) {
   const now = Date.now()
   return (
     <section className="flex flex-col gap-2.5 rounded-jn-card border border-jn-line bg-jn-surface px-4 pt-[18px] pb-4 shadow-jn-surface">
       <div className="flex items-center gap-1.5">
-        <Icon name="blocks" size="sm" className="text-jn-text-2" />
-        <span className="text-[14px] font-semibold text-jn-text">路由分组</span>
+        <Icon name="layers" size="sm" className="text-jn-text-2" />
+        <span className="text-[14px] font-semibold text-jn-text">模型组合</span>
         <span className="flex h-5 items-center rounded-full bg-jn-well px-2 text-[11px] font-bold text-jn-text-2">{groups.length}</span>
         <span className="min-w-0 flex-1" />
-        <IconButton icon="next" label="打开路由分组" kind="ghost" size="sm" onClick={onOpen} />
+        <IconButton icon="next" label="打开模型池查看组合" kind="ghost" size="sm" onClick={() => onOpen()} />
       </div>
-      {groups.length === 0 && <p className="py-2 text-[12px] text-jn-text-3">还没有路由分组。</p>}
+      {groups.length === 0 && <p className="py-2 text-[12px] text-jn-text-3">还没有模型组合。</p>}
       {groups.map((group) => {
         const activeMember = group.members.find((m) => !isMemberPaused(m, now))
         const allPaused = group.members.length > 0 && !activeMember
@@ -769,7 +769,7 @@ function GroupsCard({ groups, onOpen }: { groups: RoutingGroupDto[]; onOpen: () 
             key={group.slug}
             variant="tile"
             type="button"
-            onClick={onOpen}
+            onClick={() => onOpen(group.slug)}
             className="jn-interactive flex items-center gap-3 rounded-[18px] bg-jn-well p-3 text-left hover:bg-jn-primary-wash/60"
           >
             <span className={cn(

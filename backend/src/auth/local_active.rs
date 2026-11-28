@@ -18,7 +18,7 @@ pub struct LocalActiveAccount {
     pub platform: String,
     /// `"auth"` | `"api"`
     pub kind: String,
-    /// `"matched"`（命中已存连接）| `"unregistered"`（本机生效但未录入 Jolu）| `"gateway_wired"`（已接入 Jolu 网关）
+    /// `"matched"`（命中已存连接）| `"unregistered"`（本机生效但未录入 Jolu）| `"gateway_wired"`（已接入 Jolu 网关）| `"external_proxy"`（外部本机代理占位凭证）
     pub state: String,
     pub connection_id: Option<String>,
     pub connection_name: Option<String>,
@@ -188,6 +188,35 @@ fn find_unique_auth_by_email(conn: &Connection, platform: &str, email: &str) -> 
     }
 }
 
+fn is_loopback_base_url(base_url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(base_url.trim()) else {
+        return false;
+    };
+    matches!(
+        url.host_str().map(|h| h.to_ascii_lowercase()).as_deref(),
+        Some("127.0.0.1" | "localhost" | "[::1]" | "::1" | "0.0.0.0")
+    )
+}
+
+/// 识别第三方本机代理接管时写入的占位令牌（如 CC Switch 的 `PROXY_MANAGED`），
+/// 这类值并非真实上游 API Key，不应触发「未收录凭证 → 一键收录」打扰用户。
+fn is_external_proxy_placeholder(secret: &str, base_url: Option<&str>) -> bool {
+    let normalized = secret.trim().to_ascii_lowercase();
+    if matches!(
+        normalized.as_str(),
+        "proxy_managed" | "proxy-managed" | "cc-switch-proxy" | "cc_switch_proxy"
+    ) {
+        return true;
+    }
+    if base_url.is_some_and(is_loopback_base_url) {
+        return matches!(
+            normalized.as_str(),
+            "dummy" | "placeholder" | "none" | "not-needed" | "no-key" | "local" | "sk-dummy" | "sk-local" | "sk-proxy"
+        );
+    }
+    false
+}
+
 /// 纯解析函数：输入本机读取到的凭证列表与邮箱提取器，返回脱敏后的生效状态列表。
 pub(crate) fn resolve_with_lookup(
     conn: &Connection,
@@ -209,6 +238,27 @@ pub(crate) fn resolve_with_lookup(
             .map(|v| v.trim().trim_end_matches('/').to_string())
             .filter(|v| !v.is_empty());
         let normalized_base = crate::connections::normalized_base(&local.platform, &local.kind, cleaned_base.clone());
+
+        let is_jolu_token = local.secret.trim().starts_with("jolu-");
+        if local.kind == "api"
+            && !is_jolu_token
+            && is_external_proxy_placeholder(&local.secret, cleaned_base.as_deref())
+        {
+            out.push(LocalActiveAccount {
+                platform: local.platform,
+                kind: local.kind,
+                state: "external_proxy".into(),
+                connection_id: None,
+                connection_name: None,
+                masked,
+                account_email: None,
+                base_url: cleaned_base,
+                source_agent: local.source_agent,
+                identity_tag: None,
+                updated_ms: now_ms,
+            });
+            continue;
+        }
 
         let wired = crate::gateway::wiring::is_gateway_value(&local.secret)
             || cleaned_base
@@ -538,5 +588,50 @@ mod tests {
         );
         assert_eq!(resolved[0].state, "matched");
         assert_eq!(resolved[0].connection_id.as_deref(), Some(saved_id.as_str()));
+    }
+
+    #[test]
+    fn external_proxy_placeholders_are_not_reported_as_unregistered() {
+        let conn = mem_db();
+        let resolved = resolve_with_lookup(
+            &conn,
+            vec![
+                LocalConnection {
+                    platform: "claude".into(),
+                    kind: "api".into(),
+                    secret: "PROXY_MANAGED".into(),
+                    base_url: Some("http://127.0.0.1:15721".into()),
+                    protocol: Some("anthropic".into()),
+                    source_agent: Some("Claude Code".into()),
+                    masked_override: None,
+                    detected_email: None,
+                },
+                LocalConnection {
+                    platform: "codex".into(),
+                    kind: "api".into(),
+                    secret: "dummy".into(),
+                    base_url: Some("http://localhost:8787/v1".into()),
+                    protocol: Some("openai".into()),
+                    source_agent: Some("Codex".into()),
+                    masked_override: None,
+                    detected_email: None,
+                },
+                LocalConnection {
+                    platform: "gemini".into(),
+                    kind: "api".into(),
+                    secret: "AIzaSyRealExternalKey12345".into(),
+                    base_url: None,
+                    protocol: None,
+                    source_agent: Some("Gemini CLI".into()),
+                    masked_override: None,
+                    detected_email: None,
+                },
+            ],
+            100,
+            |_, _| None,
+        );
+        assert_eq!(resolved[0].state, "external_proxy");
+        assert_eq!(resolved[1].state, "external_proxy");
+        assert_eq!(resolved[2].state, "unregistered");
     }
 }

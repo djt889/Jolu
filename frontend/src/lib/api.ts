@@ -55,7 +55,7 @@ export type AttributionConfidence = "exact" | "active_config" | "mapped" | "plat
 export interface LocalActiveAccountDto {
   platform: string
   kind: "auth" | "api"
-  state: "matched" | "unregistered" | "gateway_wired"
+  state: "matched" | "unregistered" | "gateway_wired" | "external_proxy"
   connection_id: string | null
   connection_name: string | null
   masked: string
@@ -180,6 +180,12 @@ export interface ConnectionDto {
   serve_enabled?: boolean
   /** 模型入口的持久化菜单 id 前缀（`<slug>/<model>`）；改名不变 */
   slug?: string | null
+  /** 同厂商自动归并的厂商池标识 */
+  pool_slug?: string | null
+  /** 厂商池内先后顺位（越小越优先） */
+  pool_rank?: number
+  /** 单账号自动签到开关 */
+  auto_checkin?: boolean
   /** ZCode 订阅通道手动锁定（待确认，无画板）：start-plan / coding-plan；null = 自动双通道 */
   start_channel?: "start-plan" | "coding-plan" | null
   billing_mode?: "auto" | "api" | "subscription" | "free"
@@ -596,6 +602,8 @@ export interface AppSettings {
   warmup_last_date?: string | null
   /** OTLP 用量导出端点；为空表示不导出 */
   otlp_endpoint?: string | null
+  /** 自动签到全局开关（启动补签 + 每日 00:05 / 10:05 双档巡检） */
+  auto_checkin_enabled?: boolean
 }
 
 export interface ProxyStatusDto {
@@ -726,7 +734,7 @@ export const api = {
   setRetentionDays: (days: number | null) => invoke<AppSettings>("set_retention_days", { days }),
   cleanupPreview: (days: number) => invoke<CleanupPreviewDto>("cleanup_preview", { days }),
   cleanupHistory: (days: number) => invoke<CleanupPreviewDto>("cleanup_history", { days }),
-  readLocalConnections: (platform: string, kind: "auth" | "api", name?: string | null, edition?: string) => invoke<{ added: number; existing: number; warnings?: string[] }>("read_local_connections", { platform, kind, name: name ?? null, edition:edition ?? null }),
+  readLocalConnections: (platform: string, kind: "auth" | "api", name?: string | null, edition?: string, serve?: boolean) => invoke<{ added: number; existing: number; warnings?: string[] }>("read_local_connections", { platform, kind, name: name ?? null, edition: edition ?? null, serve: serve ?? null }),
   /** 选择备份文件并预览；用户取消选择时为 null */
   previewImportFile: () => invoke<ImportPreviewDto | null>("preview_import_file"),
   confirmImport: (token: string) => invoke<ImportSummaryDto>("confirm_import", { token }),
@@ -805,6 +813,10 @@ export const api = {
     context_1m?: boolean | null
     /** 自定义供应商必填：openai / anthropic */
     protocol?: "openai" | "anthropic" | null
+    /** 保存后直接加入模型池并入同厂商自动轮替 */
+    serve?: boolean
+    /** 新建时已拉取的模型清单，直接随保存落库 */
+    models?: string[] | null
   }) => invoke<string>("add_connection", { input }),
   /** 「获取模型」：用用户填写的地址与 Key 拉取网关模型列表（画布 18）。Tauri 参数走 camelCase；protocol 只对自定义供应商有意义 */
   fetchRemoteModels: (platform: string, base_url: string, secret: string, protocol: "openai" | "anthropic" | null = null) =>
@@ -837,7 +849,7 @@ export const api = {
   /** 本机导入（P4.3）：扫描 CC Switch / Claude Code / Codex 的现有上游为草稿；Jolu 自己接线的地址被后端跳过 */
   providersImportScan: () => invoke<ImportScanDto>("providers_import_scan"),
   /** 按引用落库为自定义连接；键由后端重读原文，返回创建的连接名列表并广播 connections-changed */
-  providersImportApply: (references: string[]) => invoke<string[]>("providers_import_apply", { references }),
+  providersImportApply: (references: string[], serve = true) => invoke<string[]>("providers_import_apply", { references, serve }),
   fetchCredentials: (id: string) => invoke<FetchResult>("fetch_credentials", { id }),
   replaceApiKey: (id: string, secret: string) => invoke<void>("replace_api_key", { id, secret }),
   renameConnection: (id: string, name: string) => invoke<void>("rename_connection", { id, name }),
@@ -847,7 +859,7 @@ export const api = {
   startBrowserAuthorization: (platform: string, edition: string) => invoke<string>("start_browser_authorization", { platform, edition }),
   browserAuthorizationStatus: (id: string) => invoke<{state: "waiting" | "ready" | "failed" | "saved"; detection: LoginDetectionDto | null; message: string | null}>("browser_authorization_status", { id }),
   cancelBrowserAuthorization: (id: string) => invoke<void>("cancel_browser_authorization", { id }),
-  saveBrowserConnection: (id: string, name: string) => invoke<string>("save_browser_connection", { id, name }),
+  saveBrowserConnection: (id: string, name: string, serve = true) => invoke<string>("save_browser_connection", { id, name, serve }),
   /** 本机 CLI 当前在用的连接 id（每个平台至多一条） */
   currentConnections: () => invoke<string[]>("current_connections"),
   connectionKind: (platform: string) =>
@@ -887,6 +899,12 @@ export const api = {
   pricingSaveBudgets: (input: SaveBudgetsInputDto) => invoke<BudgetStatusDto>("pricing_save_budgets", { input }),
   connectionUpdateBilling: (id: string, billingMode: "auto" | "api" | "subscription" | "free", priceMultiplier: number) =>
     invoke<void>("connection_update_billing", { id, billingMode, priceMultiplier }),
+  connectionSyncUpstreamPricing: (id: string, group?: string | null, discountMultiplier?: number | null) =>
+    invoke<UpstreamPricingSyncResultDto>("connection_sync_upstream_pricing", {
+      id,
+      group: group ?? null,
+      discountMultiplier: discountMultiplier ?? null,
+    }),
   /** 按当前筛选导出 CSV；取消保存返回 null */
   exportCallsCsv: (filter: StatsFilterDto) => invoke<{ path: string; count: number } | null>("export_calls_csv", { filter }),
   /** 会话线程（模块 D） */
@@ -896,6 +914,17 @@ export const api = {
   sessionContinueCheck: (platform: string, sessionId: string) =>
     invoke<ContinueCheckDto>("session_continue_check", { platform, sessionId }),
   sessionContinue: (platform: string, sessionId: string) => invoke<void>("session_continue", { platform, sessionId }),
+}
+
+export interface UpstreamPricingSyncResultDto {
+  source: string
+  group_used: string | null
+  group_ratio: number | null
+  available_groups: { name: string; ratio: number }[]
+  synced: number
+  skipped_per_call: number
+  discount_applied: number
+  note: string
 }
 
 export interface SessionFilterDto {

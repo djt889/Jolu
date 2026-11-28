@@ -26,6 +26,8 @@ export interface RoutingGroupDto {
   created_ms: number
   /** 「按意图」的判定配置；其他策略缺省 */
   intent?: IntentConfig | null
+  /** 是否在 Agent 模型列表中收起组内单个成员模型 */
+  hide_members?: boolean
 }
 
 /** 「按意图」判定配置（与后端 `IntentConfig` 一致）。 */
@@ -207,3 +209,47 @@ export function routingSlugError(slug: string): string | null {
   if (slug.startsWith("-")) return "不能以连字符开头。"
   return null
 }
+
+/** S-03 面向普通用户的三种切换方式（兼容既有后端全部策略） */
+export type SimpleGroupMode = "order" | "pace" | "intent"
+
+export const SIMPLE_GROUP_MODES: readonly {
+  key: SimpleGroupMode
+  title: string
+  description: string
+}[] = [
+  { key: "order", title: "按顺序兜底", description: "一直用排第 1 的模型，没额度或限流自动换下一个" },
+  { key: "pace", title: "余量多先用", description: "自动挑剩余额度多、或快到期重置的模型先用" },
+  { key: "intent", title: "按难易自动省钱", description: "简单问题走轻量模型，复杂编程走主力强模型" },
+]
+
+export function toSimpleGroupMode(strategy: string): SimpleGroupMode {
+  if (strategy === "intent") return "intent"
+  if (strategy === "pace" || strategy === "smart" || strategy === "usage") return "pace"
+  return "order"
+}
+
+export function simpleModeLabel(strategy: string): string {
+  const mode = toSimpleGroupMode(strategy)
+  if (mode === "intent") return "按难易省钱"
+  if (mode === "pace") return "余量多先用"
+  if (strategy === "rotate") return "轮流分摊"
+  return "按顺序兜底"
+}
+
+/** 根据用户填写的组合名称自动生成合法的调用 slug（纯中文名兜底为 combo-N） */
+export function autoGroupSlug(name: string, existingSlugs: readonly string[]): string {
+  const cleaned = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32)
+  const base = cleaned || "combo"
+  const taken = new Set(existingSlugs)
+  if (!taken.has(base)) return base
+  let n = 2
+  while (taken.has(`${base}-${n}`)) n += 1
+  return `${base}-${n}`
+}
+

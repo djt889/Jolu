@@ -20,6 +20,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   const [scanError, setScanError] = useState<string | null>(null)
   const [groups, setGroups] = useState<readonly ImportGroup[]>([])
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [autoServe, setAutoServe] = useState(true)
   const [applying, setApplying] = useState(false)
   const scan = useRef(0)
 
@@ -51,10 +52,10 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   const apply = () => {
     if (applying || selected.size === 0) return
     setApplying(true)
-    api.providersImportApply([...selected])
+    api.providersImportApply([...selected], autoServe)
       .then((created) => {
         onClose()
-        toast.success(importToastTitle(created), importToastDetail(created))
+        toast.success(importToastTitle(created), autoServe ? `已自动加入模型池并拉取模型 · ${importToastDetail(created)}` : importToastDetail(created))
       })
       .catch((reason) => toast.danger("导入未完成", String(reason)))
       .finally(() => setApplying(false))
@@ -128,6 +129,23 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
                 onToggle={(reference) => setSelected((current) => toggleReference(current, reference))}
               />
             ))}
+          </div>
+
+          <div
+            onClick={() => { if (!applying) setAutoServe((v) => !v) }}
+            className="jn-interactive flex cursor-pointer items-center gap-2.5 rounded-[12px] bg-jn-well px-3 py-2.5"
+          >
+            <span onClick={(e) => e.stopPropagation()}>
+              <Checkbox
+                checked={autoServe}
+                disabled={applying}
+                aria-label="导入后直接加入模型池"
+                onChange={setAutoServe}
+              />
+            </span>
+            <span className="min-w-0 flex-1 text-[12px] font-semibold text-jn-text">
+              导入后直接加入模型池并拉取模型（同厂商自动合并）
+            </span>
           </div>
 
           <p className="text-[11.5px] text-jn-text-3">

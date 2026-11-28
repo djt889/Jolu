@@ -177,13 +177,15 @@ fn enroll_native_local_oauth(
     let saved_name = connections::validate_name(&display.chars().take(80).collect::<String>())?;
     let slug = crate::gateway::identity::allocate_slug(conn, id, &local.platform, &saved_name, None)
         .map_err(|e| e.to_string())?;
+    let pool_slug = crate::gateway::identity::pool_slug_for(&local.platform, None, Some(&slug));
     conn.execute(
-        "INSERT INTO connections(id, platform, kind, name, label, masked, status, created_ms, account_email, service, slug)
-         VALUES(?1, ?2, 'auth', ?3, ?4, '', 'connected', ?5, ?6, ?7, ?8)
+        "INSERT INTO connections(id, platform, kind, name, label, masked, status, created_ms, account_email, service, slug, pool_slug)
+         VALUES(?1, ?2, 'auth', ?3, ?4, '', 'connected', ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(id) DO UPDATE SET
            status = 'connected',
+           pool_slug = COALESCE(connections.pool_slug, excluded.pool_slug),
            account_email = COALESCE(excluded.account_email, connections.account_email)",
-        rusqlite::params![id, local.platform, saved_name, label, now_ms, local.detected_email, service, slug],
+        rusqlite::params![id, local.platform, saved_name, label, now_ms, local.detected_email, service, slug, pool_slug],
     )
     .map_err(|e| e.to_string())?;
     let _ = crate::db::stamp_active_config_attribution(conn, &local.platform, now_ms - 90_000, id);

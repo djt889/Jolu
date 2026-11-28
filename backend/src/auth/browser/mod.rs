@@ -181,8 +181,9 @@ fn save(conn: &Connection, id: &str, _name: &str, credential: &Credential, detec
         let fp = credential.fingerprint();
         let slug = crate::gateway::identity::allocate_slug(conn, id, platform, &name, fp.as_deref())
             .map_err(|_| "分配浏览器账号标识失败")?;
-        conn.execute("INSERT INTO connections(id,platform,kind,name,label,secret,masked,status,created_ms,account_email,slug,account_fp) VALUES(?1,?2,'auth',?3,'浏览器授权',?4,'已加密保存','connected',?5,?6,?7,?8)",
-            params![id,platform,name,sealed,chrono::Utc::now().timestamp_millis(),account,slug,fp]).map_err(|_| "保存浏览器账号失败")?;
+        let pool_slug = crate::gateway::identity::pool_slug_for(platform, None, Some(&slug));
+        conn.execute("INSERT INTO connections(id,platform,kind,name,label,secret,masked,status,created_ms,account_email,slug,pool_slug,account_fp) VALUES(?1,?2,'auth',?3,'浏览器授权',?4,'已加密保存','connected',?5,?6,?7,?8,?9)",
+            params![id,platform,name,sealed,chrono::Utc::now().timestamp_millis(),account,slug,pool_slug,fp]).map_err(|_| "保存浏览器账号失败")?;
     }
     Ok(id.into())
 }
@@ -377,7 +378,7 @@ pub(crate) async fn cancel_browser_authorization(window: WebviewWindow, id: Stri
     Ok(())
 }
 
-pub(crate) async fn save_browser_connection(app: tauri::AppHandle, window: WebviewWindow, id: String, name: Option<String>) -> Result<String, String> {
+pub(crate) async fn save_browser_connection(app: tauri::AppHandle, window: WebviewWindow, id: String, name: Option<String>, auto_serve: Option<bool>) -> Result<String, String> {
     require_main(&window)?;
     let shared = attempt(&id)?;
     let connection_id = format!("browser:{id}");
@@ -388,6 +389,9 @@ pub(crate) async fn save_browser_connection(app: tauri::AppHandle, window: Webvi
         let credential = state.credential.as_ref().ok_or("未获取有效授权")?;
         let detection = state.status.detection.as_ref().ok_or("未获取账号状态")?;
         let output = save(conn,&connection_id,name.as_deref().unwrap_or_default(),credential,detection)?;
+        if auto_serve == Some(true) {
+            let _ = crate::connections::set_serve(conn, &output, true);
+        }
         state.credential = None;
         state.status.state = "saved";
         Ok(output)
@@ -395,6 +399,9 @@ pub(crate) async fn save_browser_connection(app: tauri::AppHandle, window: Webvi
     ATTEMPTS.lock().map_err(|_| "授权状态不可用")?.remove(&id);
     crate::invalidate_network_cache(&output);
     let _ = app.emit(crate::events::CONNECTIONS_CHANGED,());
+    if auto_serve == Some(true) {
+        crate::events::catalog_changed(&app);
+    }
     Ok(output)
 }
 

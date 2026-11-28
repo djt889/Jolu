@@ -14,10 +14,11 @@ const DAY = 86_400_000
 /* ─────────────────────────── 一键签到 ─────────────────────────── */
 
 const CHECKIN_ACCOUNTS = [
+  { id: "checkin-trae-cn", platform: "trae", edition: "cn", name: "Trae", account: "dev_k***@163.com", state: "ready", reward: 50, unit: "积分", week: 4, month: 16, all: 41 },
+  { id: "checkin-qoder-global", platform: "qoder", edition: "global", name: "Qoder", account: "alex@example.com", state: "claimed", reward: 100, unit: "Credits", week: 5, month: 23, all: 33 },
   { id: "checkin-workbuddy-cn", platform: "workbuddy", edition: "cn", name: "WorkBuddy", account: "user@example.com", state: "claimed", reward: 100, unit: "积分", week: 3, month: 12, all: 26 },
-  { id: "checkin-qoder-cn", platform: "qoder", edition: "cn", name: "Qoder CN", account: "momo@example.com", state: "ready", reward: 100, unit: "Credits", week: 2, month: 9, all: 18 },
-  { id: "checkin-trae-cn", platform: "trae", edition: "cn", name: "Trae CN", account: "个人账号", state: "ready", reward: 50, unit: "积分", week: 4, month: 15, all: 41 },
-  { id: "checkin-qoder-global", platform: "qoder", edition: "global", name: "Qoder", account: "alex@example.com", state: "claimed", reward: 100, unit: "Credits", week: 5, month: 20, all: 33 },
+  { id: "checkin-qoder-cn", platform: "qoder", edition: "cn", name: "Qoder CN", account: "momo@example.com", state: "unauthorized", reward: 100, unit: "Credits", week: 2, month: 9, all: 18 },
+  { id: "checkin-zcode-main", platform: "zcode", edition: "main", name: "ZCode", account: "kai@example.com", state: "unsupported", reward: 300_000_000, unit: "tokens", week: 0, month: 0, all: 1 },
 ] as const
 
 type CheckinSeed = (typeof CHECKIN_ACCOUNTS)[number]
@@ -25,10 +26,18 @@ type CheckinSeed = (typeof CHECKIN_ACCOUNTS)[number]
 const claimedCheckins = new Set<string>(CHECKIN_ACCOUNTS.filter((a) => a.state === "claimed").map((a) => a.id))
 
 function checkinOutcome(a: CheckinSeed, claimed: boolean) {
-  const state: CheckinState = claimed ? "claimed" : "ready"
+  const state: CheckinState = claimed ? "claimed" : (a.state as CheckinState)
+  const message =
+    state === "claimed"
+      ? "今日奖励已领取"
+      : state === "unsupported"
+        ? "检测到新礼包批次，需在 ZCode 客户端完成人机验证领取"
+        : state === "unauthorized"
+          ? "登录已过期，重新登录后恢复自动签"
+          : "今日奖励可领取"
   return {
     state,
-    message: claimed ? "今日奖励已领取" : "今日奖励可领取",
+    message,
     reward: a.reward, unit: a.unit, period_key: null as string | null, reset_at: null as number | null,
   }
 }
@@ -43,16 +52,32 @@ function checkinUpdate(a: CheckinSeed): CheckinUpdate {
   }
 }
 
+let snapGlobalAutoCheckin = true
+const snapAutoCheckinByAccount = new Map<string, boolean>(CHECKIN_ACCOUNTS.map((a) => [a.id, true]))
+
 export function demoCheckinOverview(): CheckinOverview {
   return {
+    auto_checkin_enabled: snapGlobalAutoCheckin,
     accounts: CHECKIN_ACCOUNTS.map((a) => ({
       id: a.id, platform: a.platform, edition: a.edition, name: a.name, account: a.account, connection_status: "active",
+      auto_checkin: snapAutoCheckinByAccount.get(a.id) ?? true,
     })),
     records: CHECKIN_ACCOUNTS.filter((a) => claimedCheckins.has(a.id)).map((a, index) => ({
       id: index + 1, connection_id: a.id, name: a.account, platform: a.platform, edition: a.edition,
       outcome: checkinOutcome(a, true), created_ms: NOW - (index + 1) * 47 * MIN,
+      source: index % 2 === 0 ? "auto" : "manual",
     })),
   }
+}
+
+export function demoCheckinSetAutoEnabled(enabled: boolean): boolean {
+  snapGlobalAutoCheckin = enabled
+  return snapGlobalAutoCheckin
+}
+
+export function demoCheckinSetAccountAuto(id: string, enabled: boolean): null {
+  snapAutoCheckinByAccount.set(id, enabled)
+  return null
 }
 
 export function demoCheckinStatus(id: string): CheckinUpdate {

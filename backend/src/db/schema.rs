@@ -139,6 +139,11 @@ pub(crate) fn ensure_gateway_tables(conn: &Connection) -> rusqlite::Result<()> {
             members_json TEXT NOT NULL DEFAULT '[]',
             created_ms   INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS vendor_pools (
+            pool_slug            TEXT PRIMARY KEY,
+            disabled_models_json TEXT NOT NULL DEFAULT '[]',
+            manual_models_json   TEXT NOT NULL DEFAULT '[]'
+        );
         CREATE TABLE IF NOT EXISTS agent_group_members (
             agent_id TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
             group_id TEXT NOT NULL REFERENCES agent_groups(id) ON DELETE CASCADE,
@@ -326,11 +331,14 @@ pub(crate) fn ensure_daily_checkin_schema(conn: &Connection) -> rusqlite::Result
         "CREATE TABLE IF NOT EXISTS daily_checkin_records (
             id INTEGER PRIMARY KEY, connection_id TEXT NOT NULL, name TEXT NOT NULL,
             platform TEXT NOT NULL, edition TEXT NOT NULL, account_key TEXT NOT NULL,
-            outcome TEXT NOT NULL, created_ms INTEGER NOT NULL
+            outcome TEXT NOT NULL, created_ms INTEGER NOT NULL,
+            trigger_source TEXT NOT NULL DEFAULT 'manual'
         );
         CREATE INDEX IF NOT EXISTS idx_daily_checkin_records_time ON daily_checkin_records(created_ms DESC, id DESC);
         CREATE INDEX IF NOT EXISTS idx_daily_checkin_records_account_time ON daily_checkin_records(account_key,created_ms);",
-    )
+    )?;
+    let _ = conn.execute("ALTER TABLE daily_checkin_records ADD COLUMN trigger_source TEXT NOT NULL DEFAULT 'manual'", []);
+    Ok(())
 }
 
 pub(crate) fn ensure_pricing_tables(conn: &Connection) -> rusqlite::Result<()> {
@@ -458,6 +466,11 @@ pub(crate) fn run_column_migrations(conn: &Connection) -> rusqlite::Result<()> {
     let _ = conn.execute("ALTER TABLE connections ADD COLUMN budget_daily_usd REAL", []);
     let _ = conn.execute("ALTER TABLE connections ADD COLUMN budget_monthly_usd REAL", []);
     let _ = conn.execute("ALTER TABLE connections ADD COLUMN budget_action TEXT NOT NULL DEFAULT 'alert'", []);
+    let _ = conn.execute("ALTER TABLE connections ADD COLUMN pool_slug TEXT", []);
+    let _ = conn.execute("ALTER TABLE connections ADD COLUMN pool_rank INTEGER NOT NULL DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE connections ADD COLUMN auto_checkin INTEGER NOT NULL DEFAULT 1", []);
+    let _ = conn.execute("ALTER TABLE routing_groups ADD COLUMN hide_members INTEGER NOT NULL DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE daily_checkin_records ADD COLUMN trigger_source TEXT NOT NULL DEFAULT 'manual'", []);
     let _ = conn.execute("ALTER TABLE requests ADD COLUMN upstream_model TEXT", []);
     let _ = conn.execute("ALTER TABLE requests ADD COLUMN served_model TEXT", []);
     let _ = conn.execute("ALTER TABLE requests ADD COLUMN cache_write_1h_tokens INTEGER NOT NULL DEFAULT 0", []);

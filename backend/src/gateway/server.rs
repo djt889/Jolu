@@ -377,23 +377,13 @@ async fn models(State(deps): State<Arc<ProxyDeps>>) -> Response {
                 "owned_by": entry.slug,
                 "status": entry.status,
                 "display_name": display,
+                "_conn_id": entry.connection_id,
+                "_model": model,
+                "_platform": entry.platform,
             }));
         }
     }
-    // 路由分组也是可调用的 id（`group/<slug>`）：放在来源模型之后，agent 的模型菜单里能直接选到
-    if let Ok(conn) = deps.db.try_lock() {
-        if let Ok(groups) = crate::gateway::routing_groups::list(&conn) {
-            for group in groups {
-                data.push(serde_json::json!({
-                    "id": format!("group/{}", group.slug),
-                    "object": "model",
-                    "owned_by": "group",
-                    "status": "connected",
-                    "display_name": format!("分组 · {}（{} 个成员）", if group.name.trim().is_empty() { &group.slug } else { &group.name }, group.members.len()),
-                }));
-            }
-        }
-    }
+    finalize_models_data(&deps.db, &mut data);
     if data.is_empty() {
         if let Some(reason) = unavailable_reasons.values().next() {
             return error_json(StatusCode::BAD_GATEWAY, reason);
@@ -401,6 +391,117 @@ async fn models(State(deps): State<Arc<ProxyDeps>>) -> Response {
     }
     let body = serde_json::json!({"object": "list", "data": data, "unavailable": unavailable, "unavailable_reasons": unavailable_reasons});
     json_response(StatusCode::OK, body.to_string())
+}
+
+fn finalize_models_data(
+    db: &std::sync::Arc<std::sync::Mutex<rusqlite::Connection>>,
+    data: &mut Vec<serde_json::Value>,
+) {
+    let Ok(conn) = db.try_lock() else {
+        for item in data.iter_mut() {
+            if let Some(obj) = item.as_object_mut() {
+                obj.remove("_conn_id");
+                obj.remove("_model");
+                obj.remove("_platform");
+            }
+        }
+        return;
+    };
+    let pool_slugs = crate::gateway::route::load_pool_slugs(&conn);
+    let pool_configs = crate::gateway::pools::load_configs(&conn);
+    let groups = crate::gateway::routing_groups::list(&conn).unwrap_or_default();
+    let mut hidden: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for group in &groups {
+        if !group.hide_members {
+            continue;
+        }
+        for member in &group.members {
+            if member.slug != "group" && !member.slug.starts_with("group/") {
+                let (base_model, _) = crate::gateway::member_effort::split(&member.model);
+                hidden.insert(format!("{}/{base_model}", member.slug));
+            }
+        }
+    }
+
+    let mut pool_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for ps in pool_slugs.values() {
+        *pool_counts.entry(ps.clone()).or_insert(0) += 1;
+    }
+
+    let mut deduped: Vec<serde_json::Value> = Vec::new();
+    let mut seen_ids: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut seen_pools: Vec<(String, String)> = Vec::new();
+
+    for mut item in data.drain(..) {
+        let conn_id = item.get("_conn_id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let model = item.get("_model").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let platform = item.get("_platform").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let orig_slug = item.get("owned_by").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let status = item.get("status").and_then(|v| v.as_str()).unwrap_or("connected").to_string();
+        let pslug = pool_slugs.get(&conn_id).cloned().unwrap_or(orig_slug.clone());
+        if !seen_pools.iter().any(|(p, _)| p == &pslug) {
+            seen_pools.push((pslug.clone(), platform.clone()));
+        }
+        if pool_configs.get(&pslug).is_some_and(|cfg| cfg.disabled_models.contains(&model)) {
+            continue;
+        }
+        let full_id = format!("{pslug}/{model}");
+        if hidden.contains(&full_id) {
+            continue;
+        }
+        if let Some(&idx) = seen_ids.get(&full_id) {
+            if deduped[idx].get("status").and_then(|v| v.as_str()) != Some("connected") && status == "connected" {
+                deduped[idx]["status"] = serde_json::Value::String("connected".into());
+            }
+            continue;
+        }
+        if let Some(obj) = item.as_object_mut() {
+            obj.remove("_conn_id");
+            obj.remove("_model");
+            obj.remove("_platform");
+            obj.insert("id".into(), serde_json::Value::String(full_id.clone()));
+            obj.insert("owned_by".into(), serde_json::Value::String(pslug.clone()));
+            if pslug != orig_slug || pool_counts.get(&pslug).copied().unwrap_or(1) > 1 {
+                let vendor = crate::gateway::pools::vendor_display_name(&pslug, &platform, &pslug);
+                obj.insert("display_name".into(), serde_json::Value::String(format!("{vendor} · {model}")));
+            }
+        }
+        seen_ids.insert(full_id, deduped.len());
+        deduped.push(item);
+    }
+
+    for (pslug, platform) in seen_pools {
+        let Some(cfg) = pool_configs.get(&pslug) else { continue };
+        let vendor = crate::gateway::pools::vendor_display_name(&pslug, &platform, &pslug);
+        for manual in &cfg.manual_models {
+            if cfg.disabled_models.contains(manual) {
+                continue;
+            }
+            let full_id = format!("{pslug}/{manual}");
+            if hidden.contains(&full_id) || seen_ids.contains_key(&full_id) {
+                continue;
+            }
+            seen_ids.insert(full_id.clone(), deduped.len());
+            deduped.push(serde_json::json!({
+                "id": full_id,
+                "object": "model",
+                "owned_by": pslug,
+                "status": "connected",
+                "display_name": format!("{vendor} · {manual}"),
+            }));
+        }
+    }
+
+    for group in groups {
+        deduped.push(serde_json::json!({
+            "id": format!("group/{}", group.slug),
+            "object": "model",
+            "owned_by": "group",
+            "status": "connected",
+            "display_name": format!("组合 · {}（{} 个模型）", if group.name.trim().is_empty() { &group.slug } else { &group.name }, group.members.len()),
+        }));
+    }
+    *data = deduped;
 }
 
 fn status_label(status: &str) -> Option<&'static str> {

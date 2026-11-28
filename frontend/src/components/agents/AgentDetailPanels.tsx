@@ -85,7 +85,7 @@ export function AdvancedBody(props: AgentDetailProps) {
             title="子代理模型"
             description="Claude Code 派生子代理时使用；留空由 Claude Code 自己挑选"
             control={
-              <div className="w-[320px]">
+              <div className="w-[232px] max-w-full">
                 <Select width="full" label="子代理模型" value={subagent || null} disabled={busy}
                   onChange={(value) => onApplyTiers(draft, mainModel, value)}
                   placeholder="由 Claude Code 自己挑选"
@@ -96,7 +96,7 @@ export function AdvancedBody(props: AgentDetailProps) {
             title="自动模式模型"
             description="自动模式下 Claude Code 选用的模型"
             control={
-              <div className="w-[320px]">
+              <div className="w-[232px] max-w-full">
                 <Select width="full" label="自动模式模型" value={autoValue} disabled={busy} onChange={setAuto}
                   options={[
                     { value: "default", label: "默认（Claude Code 自己挑）" },
@@ -109,13 +109,13 @@ export function AdvancedBody(props: AgentDetailProps) {
             title="长对话压缩"
             description="只对窗口大于 200K 的模型生效，窗口未知的模型不写"
             control={
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <Tabs style="segment" value={segmentValue}
                   onChange={(value) => onLongContext(value === "default" ? "" : "full")}
                   items={[{ key: "default", label: "272K 时压缩" }, { key: "full", label: "完整窗口" }]} />
                 <form className="flex items-center gap-1.5" onSubmit={(event) => { event.preventDefault(); if (customValid) onLongContext(custom.trim()) }}>
-                  <Input size="md" value={custom} onChange={(event) => setCustom(event.target.value)} placeholder="自定义，如 400k"
-                    aria-label="自定义压缩大小" invalid={Boolean(custom) && !customValid} className="h-8 w-[120px]" />
+                  <Input size="md" value={custom} onChange={(event) => setCustom(event.target.value)} placeholder="如 400k"
+                    aria-label="自定义压缩大小" invalid={Boolean(custom) && !customValid} className="h-8 w-[104px]" />
                   <Button kind="ghost" size="sm" type="submit" disabled={busy || !customValid}>应用</Button>
                 </form>
               </div>
@@ -125,7 +125,7 @@ export function AdvancedBody(props: AgentDetailProps) {
             description="新会话默认思考强度"
             control={
               <div className="flex items-center gap-2">
-                <div className="w-[200px]">
+                <div className="w-[140px]">
                   <Select width="full" label="新会话强度" value="default" disabled onChange={() => undefined}
                     options={[{ value: "default", label: "默认" }]} />
                 </div>

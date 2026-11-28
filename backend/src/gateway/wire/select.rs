@@ -56,6 +56,7 @@ async fn expand_routing_group(
     deps: &Arc<ProxyDeps>,
     prepared: &PreparedRequest,
     pool: &[route::PoolEntry],
+    pool_slugs: &std::collections::HashMap<String, String>,
     state: &GatewayState<'_>,
     group_slug: &str,
     meta: &mut RouteMeta,
@@ -84,33 +85,45 @@ async fn expand_routing_group(
     } else {
         None
     };
-    let bound = state.affinity.lock().ok().and_then(|affinity| {
-        let connection_id = affinity.get(&prepared.session)?;
-        pool.iter().find(|e| e.connection_id == connection_id).map(|e| e.slug.clone())
+    let matches_member = |entry: &route::PoolEntry, slug: &str| -> bool {
+        entry.slug == slug || pool_slugs.get(&entry.connection_id).is_some_and(|ps| ps == slug)
+    };
+    let bound_conn_id = state.affinity.lock().ok().and_then(|affinity| affinity.get(&prepared.session).map(str::to_string));
+    let bound = bound_conn_id.as_deref().and_then(|connection_id| {
+        let entry = pool.iter().find(|e| e.connection_id == connection_id)?;
+        pool_slugs.get(&entry.connection_id).cloned().or_else(|| Some(entry.slug.clone()))
     });
     let usage_of = |slug: &str| -> i64 {
         deps.db
             .try_lock()
             .ok()
-            .and_then(|conn| route::member_usage(&conn, slug).ok())
+            .map(|conn| {
+                pool.iter()
+                    .filter(|e| matches_member(e, slug))
+                    .filter_map(|e| route::member_usage(&conn, &e.slug).ok())
+                    .sum()
+            })
             .unwrap_or(0)
     };
     let (mut ordered, note) = {
         let resets_of = |slug: &str| -> Option<i64> {
-            let connection_id = pool.iter().find(|e| e.slug == slug)?.connection_id.clone();
-            crate::gateway::quota_snapshot::resets_of(&connection_id)
+            pool.iter()
+                .filter(|e| matches_member(e, slug))
+                .filter_map(|e| crate::gateway::quota_snapshot::resets_of(&e.connection_id))
+                .min()
         };
         let remaining_of = |slug: &str| -> Option<f64> {
-            let connection_id = pool.iter().find(|e| e.slug == slug)?.connection_id.clone();
-            crate::gateway::quota_snapshot::remaining_percent(&connection_id)
+            pool.iter()
+                .filter(|e| matches_member(e, slug))
+                .filter_map(|e| crate::gateway::quota_snapshot::remaining_percent(&e.connection_id))
+                .max_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
         };
         let mut rotate = crate::gateway::routing_groups::rotate_state();
         let now_ms = chrono::Utc::now().timestamp_millis();
         let exhausted_of = |slug: &str| -> bool {
-            pool.iter()
-                .find(|e| e.slug == slug)
-                .map(|e| e.connection_id.as_str())
-                .is_some_and(|id| crate::gateway::quota_snapshot::is_exhausted(id, now_ms))
+            let mut matched = pool.iter().filter(|e| matches_member(e, slug)).peekable();
+            matched.peek().is_some()
+                && matched.all(|e| crate::gateway::quota_snapshot::is_exhausted(&e.connection_id, now_ms))
         };
         let ordered = crate::gateway::routing_groups::ordered_members(
             &group,
@@ -126,14 +139,15 @@ async fn expand_routing_group(
             let candidates: Vec<(&str, bool, Option<f64>)> = group
                 .members
                 .iter()
-                .filter_map(|member| {
-                    let entry = pool.iter().find(|e| e.slug == member.slug)?;
-                    let supports = crate::platforms::supports(&entry.platform, "subscription_quota");
-                    Some((
-                        entry.connection_id.as_str(),
-                        supports,
-                        crate::gateway::quota_snapshot::remaining_percent(&entry.connection_id),
-                    ))
+                .flat_map(|member| {
+                    pool.iter().filter(move |e| matches_member(e, &member.slug)).map(|entry| {
+                        let supports = crate::platforms::supports(&entry.platform, "subscription_quota");
+                        (
+                            entry.connection_id.as_str(),
+                            supports,
+                            crate::gateway::quota_snapshot::remaining_percent(&entry.connection_id),
+                        )
+                    })
                 })
                 .collect();
             let stale = crate::gateway::quota_snapshot::connections_needing_refresh(
@@ -169,11 +183,31 @@ async fn expand_routing_group(
     for reason in &skipped {
         eprintln!("[路由分组] 跳过成员：{reason}");
     }
+    let now_for_group = chrono::Utc::now().timestamp_millis();
     let list = expanded
         .into_iter()
-        .filter_map(|member| {
-            let entry = pool.iter().find(|e| e.slug == member.slug)?.clone();
-            Some((entry, member.model))
+        .flat_map(|member| {
+            let model_name = member.model;
+            let entries: Vec<route::PoolEntry> = if let Ok(cooldowns) = state.cooldowns.lock() {
+                let (ready, cooling) = route::select_pool_candidates(
+                    pool,
+                    &pool_slugs,
+                    &member.slug,
+                    bound_conn_id.as_deref(),
+                    &cooldowns,
+                    now_for_group,
+                );
+                if !ready.is_empty() {
+                    ready.into_iter().cloned().collect()
+                } else if !cooling.is_empty() {
+                    cooling.into_iter().map(|(e, _)| e.clone()).collect()
+                } else {
+                    pool.iter().filter(|e| matches_member(e, &member.slug)).cloned().collect()
+                }
+            } else {
+                pool.iter().filter(|e| matches_member(e, &member.slug)).cloned().collect()
+            };
+            entries.into_iter().map(move |entry| (entry, model_name.clone())).collect::<Vec<_>>()
         })
         .collect();
     Ok((list, group_note))
@@ -183,10 +217,74 @@ fn resolve_single_model(
     deps: &Arc<ProxyDeps>,
     prepared: &PreparedRequest,
     pool: &[route::PoolEntry],
+    pool_slugs: &std::collections::HashMap<String, String>,
     state: &GatewayState<'_>,
     meta: &RouteMeta,
 ) -> Result<Vec<(route::PoolEntry, String)>, Response> {
     let settings_default = deps.gateway_default_connection();
+
+    let canonical = route::canonical_model(&prepared.model);
+    if !canonical.contains('/') || route::split_model_id(canonical).is_some() {
+        let target = if let Some((slug, model_name)) = route::split_model_id(canonical) {
+            Some((slug.to_string(), model_name.to_string()))
+        } else {
+            let bare_hit = deps.db.lock().ok().and_then(|conn| {
+                let catalog = crate::gateway::catalog::list(&conn).ok()?;
+                route::pick_bare(
+                    catalog.iter().map(|entry| {
+                        (entry.slug.as_str(), entry.platform.as_deref(), entry.kind.as_str(), entry.model.as_str())
+                    }),
+                    canonical,
+                    meta.agent.as_deref(),
+                )
+            });
+            bare_hit
+                .or_else(|| {
+                    let def_id = settings_default.as_deref()?;
+                    let entry = pool.iter().find(|e| e.connection_id == def_id)?;
+                    Some(pool_slugs.get(&entry.connection_id).cloned().unwrap_or_else(|| entry.slug.clone()))
+                })
+                .map(|slug| (slug, canonical.trim().to_string()))
+        };
+
+        if let Some((target_slug, bare_model)) = target {
+            let matching_count = pool
+                .iter()
+                .filter(|e| e.slug == target_slug || pool_slugs.get(&e.connection_id).is_some_and(|ps| ps == &target_slug))
+                .count();
+            if matching_count > 0 {
+                let now = chrono::Utc::now().timestamp_millis();
+                let bound_id = state.affinity.lock().ok().and_then(|a| a.get(&prepared.session).map(str::to_string));
+                if let Ok(cooldowns) = state.cooldowns.lock() {
+                    let (ready, _) = route::select_pool_candidates(
+                        pool,
+                        pool_slugs,
+                        &target_slug,
+                        bound_id.as_deref(),
+                        &cooldowns,
+                        now,
+                    );
+                    if !ready.is_empty() {
+                        let primary = ready[0];
+                        let mut out: Vec<(route::PoolEntry, String)> = ready
+                            .into_iter()
+                            .map(|entry| {
+                                let up = if entry.kind == "api" { bare_model.clone() } else { String::new() };
+                                (entry.clone(), up)
+                            })
+                            .collect();
+                        for alt in alternates_for(deps, pool, primary, &bare_model) {
+                            if !out.iter().any(|(e, _)| e.connection_id == alt.connection_id) {
+                                out.push((alt, bare_model.clone()));
+                            }
+                        }
+                        return Ok(out);
+                    }
+                }
+            }
+        }
+    }
+
     let decision = {
         let history = |slug: &str| -> Option<String> {
             deps.db
@@ -269,12 +367,12 @@ pub(super) async fn resolve_candidates(
     prepared: &PreparedRequest,
 ) -> Result<CandidatePlan, Response> {
     let mut meta = prepared.meta.clone();
-    let pool = {
+    let (pool, pool_slugs) = {
         let guard = match deps.pool_index() {
             Ok(g) => g,
             Err(_) => return Err(error_response(StatusCode::SERVICE_UNAVAILABLE, "网关状态暂不可用，请稍后重试")),
         };
-        route::pool_snapshot(&deps.db, guard)
+        route::pool_snapshot_with_slugs(&deps.db, guard)
     };
     let state = match (deps.affinity.as_ref(), deps.cooldowns.as_ref()) {
         (Some(a), Some(c)) => GatewayState { affinity: a, cooldowns: c },
@@ -282,9 +380,9 @@ pub(super) async fn resolve_candidates(
     };
 
     let (candidates, group_note) = if let Some(group_slug) = prepared.model.strip_prefix("group/") {
-        expand_routing_group(deps, prepared, &pool, &state, group_slug, &mut meta).await?
+        expand_routing_group(deps, prepared, &pool, &pool_slugs, &state, group_slug, &mut meta).await?
     } else {
-        (resolve_single_model(deps, prepared, &pool, &state, &meta)?, None)
+        (resolve_single_model(deps, prepared, &pool, &pool_slugs, &state, &meta)?, None)
     };
 
     if candidates.is_empty() {

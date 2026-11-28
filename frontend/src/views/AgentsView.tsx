@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { invoke, isTauri, listenEvent } from "@/lib/api"
 import { EVENTS } from "@/lib/events"
 import { useLatestGate } from "@/hooks/useLatestGate"
 import { gatewayApi, type AgentDiscoveryDto, type CatalogModelDto, type CustomAgentDto, type CustomAgentInputDto, type GatewayStatusDto, type ProfileDto, type WiringPreviewDto } from "@/lib/gatewayApi"
 import type { RoutingGroupDto } from "@/components/gateway/routingGroups"
 import { settingsApi, type AgentVersionRow } from "@/lib/settingsApi"
-import { buildAgentRows, customAgentRow, isCustomAgent, readHidden, writeHidden, type AgentRow } from "@/lib/agentPage"
+import { buildAgentRows, customAgentRow, isCustomAgent, readHidden, writeHidden, type AgentFilter, type AgentRow } from "@/lib/agentPage"
 import { emptyTierDraft, tierDraftFrom, tierModelsFrom, type TierDraft } from "@/lib/tierModels"
 import type { MainPage } from "@/lib/mainNavigation"
 import { useToast } from "@/components/ui/Toast"
-import { useContentMotion } from "@/lib/motion"
-import { Button, ConfirmDialog, PageActions } from "@/ui"
+import { DURATION, EASE, m, Presence, useEffectiveReducedMotion } from "@/motion"
+import { Button, ConfirmDialog, PageActions, Tabs } from "@/ui"
 import { AgentDirectory } from "@/components/agents/AgentList"
 import { AgentDetail } from "@/components/agents/AgentDetail"
 import { CustomAgentDialog, CustomAgentPanel } from "@/components/agents/CustomAgentPanel"
+import {
+  DEFAULT_AGENT_VIEW_ID, listAgentViewExtensions, type AgentSceneProps, type AgentSwitchOption,
+} from "@/components/agents/agentScene"
 
 /**
  * Agent 页（设计稿 jolu-new.pen R1-08 列表 / R1-09 详情 / R1-32 高级 / R1-33 写入改动）。
@@ -38,7 +42,7 @@ let lastStatus: GatewayStatusDto | null = null
 let lastDiscovery: AgentDiscoveryDto[] | null = null
 let lastVersions: AgentVersionRow[] = []
 
-export function AgentsView({ onNavigate }: { onNavigate: (page: MainPage) => void }) {
+export function AgentsView({ onNavigate, onOpenPool }: { onNavigate: (page: MainPage) => void; onOpenPool?: () => void }) {
   const toast = useToast()
   const [status, setStatus] = useState<GatewayStatusDto | null>(() => lastStatus)
   const [discovery, setDiscovery] = useState<AgentDiscoveryDto[] | null>(() => lastDiscovery)
@@ -49,7 +53,9 @@ export function AgentsView({ onNavigate }: { onNavigate: (page: MainPage) => voi
   const [routesByAgent, setRoutesByAgent] = useState<Record<string, number> | null>(null)
   const [longContext, setLongContext] = useState("")
   const [selected, setSelected] = useState<string | null>(null)
+  const [filter, setFilter] = useState<AgentFilter>("all")
   const [search, setSearch] = useState("")
+  const [activeViewId, setActiveViewId] = useState<string>(DEFAULT_AGENT_VIEW_ID)
   const [hidden, setHidden] = useState<string[]>(() => readHidden())
   const [showHidden, setShowHidden] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -135,21 +141,25 @@ export function AgentsView({ onNavigate }: { onNavigate: (page: MainPage) => voi
   }, [status, discovery, applied, customs])
   const row = rows.find((entry) => entry.agent === selected) ?? null
   const wiredState = row?.group === "wired"
-  /** 详情是整页切换：选中自定义工具走通用接入面板，其余走内置工具详情 */
+  /** 详情以右侧上层悬浮弹窗打开（S-07）：底层 3 列分组卡片网格始终保持原位、零挤压 */
   const detailCustom = selected && isCustomAgent(selected) ? customs.find((entry) => entry.id === selected) ?? null : null
   const detailRow = selected && !detailCustom ? row : null
   const detailReady = Boolean(detailCustom || detailRow)
-  /** 列表 ↔ 详情的整页切换淡入（不位移，避免固定弹窗定位参照变化） */
-  const contentMotion = useContentMotion(selected ?? "list", 220)
+  const reducedMotion = useEffectiveReducedMotion()
 
-  /** 模型 id → 来源说明（画板 iTvRW「来源：工作账号 · 订阅连接」） */
+  /** 模型 id → 来源说明（S-06 ④ 多账号显示「DeepSeek · 3 把 Key 自动轮替」） */
   const sourceNotes = useMemo(() => {
     const notes: Record<string, string> = {}
     for (const model of catalog) {
-      if (!model.slug) continue
-      notes[`${model.slug}/${model.model}`] = `${model.source} · ${model.kind === "auth" ? "订阅连接" : "API Key"}`
+      if (!model.slug || model.slug === "group") continue
+      const count = model.channel_count ?? 1
+      if (count > 1) {
+        notes[`${model.slug}/${model.model}`] = `${model.source} · ${count} ${model.kind === "auth" ? "个订阅自动轮替" : "把 Key 自动轮替"}`
+      } else {
+        notes[`${model.slug}/${model.model}`] = `${model.source} · ${model.kind === "auth" ? "官方订阅" : "API Key"}`
+      }
     }
-    for (const group of groups) notes[`group/${group.slug}`] = `路由分组 · ${group.name}`
+    for (const group of groups) notes[`group/${group.slug}`] = `模型组合 · ${group.name}`
     return notes
   }, [catalog, groups])
 
@@ -189,11 +199,11 @@ export function AgentsView({ onNavigate }: { onNavigate: (page: MainPage) => voi
   useEffect(() => {
     if (!selected) return
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSelected(null)
+      if (event.key === "Escape" && !confirm) setSelected(null)
     }
     window.addEventListener("keydown", closeOnEscape)
     return () => window.removeEventListener("keydown", closeOnEscape)
-  }, [selected])
+  }, [selected, confirm])
 
   const run = async (work: () => Promise<unknown>, ok?: string, rethrow = false) => {
     if (lock.current) return false
@@ -286,13 +296,18 @@ export function AgentsView({ onNavigate }: { onNavigate: (page: MainPage) => voi
     void run(() => gatewayApi.setWiring("claude-code", true, model, subagent || null, tiersFor(draft, model, subagent)), "已按配置里的主模型更新跟随档位")
   }
 
-  const rewire = () => {
-    if (!row) return
-    const claude = row.agent === "claude-code"
+  const rewireAgent = (targetAgent?: string) => {
+    const target = targetAgent ? rows.find((entry) => entry.agent === targetAgent) ?? null : row
+    if (!target) return
+    if (isCustomAgent(target.agent)) {
+      customWire(target.agent)
+      return
+    }
+    const claude = target.agent === "claude-code"
     void run(async () => {
       await ensureRouting()
-      return gatewayApi.setWiring(row.agent, true, claude ? mainModel || null : null, claude ? subagent || null : null, claude ? tiersFor(draft, mainModel, subagent) : undefined)
-    }, `已重新接入 ${row.name}`)
+      return gatewayApi.setWiring(target.agent, true, claude ? mainModel || null : null, claude ? subagent || null : null, claude ? tiersFor(draft, mainModel, subagent) : undefined)
+    }, `已重新接入 ${target.name}`)
   }
 
   const accept = () => {
@@ -339,62 +354,166 @@ export function AgentsView({ onNavigate }: { onNavigate: (page: MainPage) => voi
   }
 
   const modelIds = modelsOf(catalog, groups)
-  /** 选中的工具在刷新后可能已经消失（自定义工具被删）：此时退回列表，不留空白页 */
-  const showList = !selected || !detailReady
+  const sheetOpen = Boolean(selected && detailReady)
+  const sheetTitle = detailCustom?.name ?? detailRow?.name ?? "工具详情"
+
+  const switchOptions = useMemo<AgentSwitchOption[]>(() => {
+    const inScope = rows.filter((entry) => entry.group !== "blocked")
+    const wired = inScope.filter((entry) => entry.group === "wired")
+    const available = inScope.filter((entry) => entry.group === "available")
+    return [...wired, ...available].map((entry) => ({
+      id: entry.agent,
+      name: entry.name,
+      group: entry.group,
+      status: entry.status,
+    }))
+  }, [rows])
+
+  const extensions = listAgentViewExtensions()
+  const activeExt = extensions.find((ext) => ext.id === activeViewId) ?? null
+  const SceneComponent = activeExt?.component ?? AgentDirectory
+  const sceneProps: AgentSceneProps = {
+    rows,
+    versions,
+    routesByAgent,
+    routing,
+    port: status?.port ?? null,
+    selected,
+    modelsCount: modelIds.length,
+    tierCount: 6,
+    busy,
+    filter,
+    onFilter: setFilter,
+    search,
+    onSearch: setSearch,
+    hidden,
+    showHidden,
+    onShowHidden: setShowHidden,
+    onSelect: setSelected,
+    onToggle: (target) => {
+      if (isCustomAgent(target.agent)) {
+        if (target.toggle === "on") customUnwire(target.agent)
+        else customWire(target.agent)
+      } else if (target.toggle === "on") {
+        unwire(target.agent)
+      } else {
+        wire(target.agent)
+      }
+    },
+    onRewire: (agent) => rewireAgent(agent),
+    onOpenAdd: () => setAdding(true),
+  }
+
+  const overlay = typeof document === "undefined" ? null : createPortal(
+    <Presence>
+      {sheetOpen && (
+        <div key="agent-detail-overlay" className="fixed inset-0 z-[120] flex justify-end p-4">
+          <m.div
+            aria-hidden
+            onClick={() => setSelected(null)}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reducedMotion ? DURATION.feedback : DURATION.dialog, ease: EASE.standard }}
+            className="fixed inset-0 bg-black/22 backdrop-blur-[1.5px] dark:bg-black/52"
+          />
+          <m.aside
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${sheetTitle} 详情设置`}
+            data-agent-detail-sheet
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 28, scale: 0.99 }}
+            animate={reducedMotion ? { opacity: 1 } : { opacity: 1, x: 0, scale: 1 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 22, scale: 0.99 }}
+            transition={{ duration: reducedMotion ? DURATION.feedback : DURATION.slide, ease: EASE.standard }}
+            className="relative z-10 flex h-full w-[min(580px,calc(100vw-32px))] flex-col overflow-hidden rounded-[24px] border border-jn-line bg-jn-surface shadow-[0_20px_56px_rgba(11,31,21,0.22),0_4px_14px_rgba(11,31,21,0.10)] dark:shadow-[0_24px_64px_rgba(0,0,0,0.62)]"
+          >
+            {detailCustom ? (
+              <CustomAgentPanel
+                agent={detailCustom}
+                models={modelIds}
+                routing={routing}
+                preview={preview}
+                previewError={previewError}
+                busy={busy}
+                model={customModel}
+                onModel={setCustomModel}
+                onBack={() => setSelected(null)}
+                onWire={() => customWire(detailCustom.id)}
+                onUnwire={() => customUnwire(detailCustom.id)}
+                onRemove={() => customRemove(detailCustom.id)}
+                switchOptions={switchOptions}
+                onSwitchAgent={setSelected}
+              />
+            ) : detailRow ? (
+              <AgentDetail
+                row={detailRow}
+                version={versions.find((entry) => entry.agent === detailRow.agent && entry.found) ?? null}
+                routing={routing}
+                preview={preview}
+                previewError={previewError}
+                todayRoutes={routesByAgent ? (routesByAgent[detailRow.agent] ?? 0) : null}
+                models={modelIds}
+                sourceNotes={sourceNotes}
+                mainModel={mainModel}
+                onMainModel={setMainModel}
+                subagent={subagent}
+                onSubagent={setSubagent}
+                draft={draft}
+                onDraft={setDraft}
+                longContext={longContext}
+                onLongContext={saveLongContext}
+                profiles={profiles}
+                hidden={hidden.includes(detailRow.agent)}
+                busy={busy}
+                onBack={() => setSelected(null)}
+                onWire={() => wire(detailRow.agent)}
+                onUnwire={() => unwire(detailRow.agent)}
+                onApplyTiers={applyTiers}
+                onAccept={accept}
+                onRewire={() => rewireAgent()}
+                onFollowConfig={followConfig}
+                onProfileApply={profileApply}
+                onProfileSave={profileSave}
+                onProfileDelete={profileDelete}
+                onToggleHidden={toggleHidden}
+                switchOptions={switchOptions}
+                onSwitchAgent={setSelected}
+                onOpenModels={() => {
+                  setSelected(null)
+                  if (onOpenPool) onOpenPool()
+                  else onNavigate("gateway")
+                }}
+              />
+            ) : null}
+          </m.aside>
+        </div>
+      )}
+    </Presence>,
+    document.body,
+  )
+
   return (
     <>
-      {/* 只在列表态显示页头操作：详情里页面操作换成了工具头（R1-09） */}
-      {showList && (
-        <PageActions>
-          <Button kind="ghost" size="sm" icon="refresh" disabled={busy} onClick={redetect}>重新检测</Button>
-          <Button kind="primary" size="sm" icon="add" disabled={busy} onClick={() => setAdding(true)}>添加工具</Button>
-        </PageActions>
-      )}
-      <div ref={contentMotion} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {showList ? (
-          <AgentDirectory rows={rows} selected={selected} modelsCount={modelIds.length} tierCount={6} busy={busy} search={search} onSearch={setSearch}
-            hidden={hidden} showHidden={showHidden} onShowHidden={setShowHidden} onSelect={setSelected}
-            onToggle={(target) => target.toggle === "on" ? unwire(target.agent) : wire(target.agent)} />
-        ) : detailCustom ? (
-          <CustomAgentPanel agent={detailCustom} models={modelIds} routing={routing} preview={preview} previewError={previewError} busy={busy}
-            model={customModel} onModel={setCustomModel} onBack={() => setSelected(null)}
-            onWire={() => customWire(detailCustom.id)} onUnwire={() => customUnwire(detailCustom.id)} onRemove={() => customRemove(detailCustom.id)} />
-        ) : detailReady && detailRow ? (
-          <AgentDetail
-            row={detailRow}
-            version={versions.find((entry) => entry.agent === detailRow.agent && entry.found) ?? null}
-            routing={routing}
-            preview={preview}
-            previewError={previewError}
-            todayRoutes={routesByAgent ? (routesByAgent[detailRow.agent] ?? 0) : null}
-            models={modelIds}
-            sourceNotes={sourceNotes}
-            mainModel={mainModel}
-            onMainModel={setMainModel}
-            subagent={subagent}
-            onSubagent={setSubagent}
-            draft={draft}
-            onDraft={setDraft}
-            longContext={longContext}
-            onLongContext={saveLongContext}
-            profiles={profiles}
-            hidden={hidden.includes(detailRow.agent)}
-            busy={busy}
-            onBack={() => setSelected(null)}
-            onWire={() => wire(detailRow.agent)}
-            onUnwire={() => unwire(detailRow.agent)}
-            onApplyTiers={applyTiers}
-            onAccept={accept}
-            onRewire={rewire}
-            onFollowConfig={followConfig}
-            onProfileApply={profileApply}
-            onProfileSave={profileSave}
-            onProfileDelete={profileDelete}
-            onToggleHidden={toggleHidden}
-            onOpenModels={() => onNavigate("gateway")}
+      <PageActions>
+        {extensions.length > 0 && (
+          <Tabs
+            style="segment"
+            value={activeExt?.id ?? DEFAULT_AGENT_VIEW_ID}
+            onChange={setActiveViewId}
+            items={[
+              { key: DEFAULT_AGENT_VIEW_ID, label: "卡片" },
+              ...extensions.map((ext) => ({ key: ext.id, label: ext.label })),
+            ]}
           />
-        ) : null}
+        )}
+        <Button kind="ghost" size="sm" icon="refresh" disabled={busy} onClick={redetect}>重新检测</Button>
+        <Button kind="primary" size="sm" icon="add" disabled={busy} onClick={() => setAdding(true)}>添加工具</Button>
+      </PageActions>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <SceneComponent {...sceneProps} />
       </div>
+      {overlay}
       {adding && <CustomAgentDialog busy={busy} onClose={() => setAdding(false)} onSave={customAdd} />}
       {confirm && (
         <ConfirmDialog

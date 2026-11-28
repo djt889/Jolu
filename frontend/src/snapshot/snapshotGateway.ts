@@ -8,7 +8,7 @@ import type {
   AgentDiscoveryDto, CatalogModelDto, ClientKeySummaryDto, ContextItemRowDto, ContextSessionRowDto,
   ContextSnapshotDetailDto, ContextSnapshotSummaryDto, ContextToolResultDto, DayOverviewDto, GatewayGroupsDto,
   GatewayStatusDto, MiddlewareDto, ProfileDto, RouteLogDto, RouteLogPageDto, SessionsOverviewDto,
-  SourceCapabilityDto, SourceUsageDto, WiringPreviewDto,
+  SourceCapabilityDto, SourceUsageDto, VendorPoolDto, WiringPreviewDto,
 } from "@/lib/gatewayApi"
 import type { RoutingGroupDto } from "@/components/gateway/routingGroups"
 import type { AgentVersionRow, WslProbeDto } from "@/lib/settingsApi"
@@ -166,41 +166,86 @@ function model(platform: string, slug: string, source: string, id: string, kind:
 
 export function demoCatalog(): CatalogModelDto[] {
   return [
-    model("claude", "claude-momo", "Momo", "claude-sonnet-4-5", "auth", 200_000),
-    model("claude", "claude-momo", "Momo", "claude-opus-4-1", "auth", 200_000),
-    model("claude", "claude-momo", "Momo", "claude-haiku-4-5", "auth", 200_000),
-    model("claude", "claude-team", "Team", "claude-sonnet-4-5", "auth", 200_000),
-    model("codex", "codex-alex", "Alex", "gpt-5", "auth", 272_000),
-    model("codex", "codex-alex", "Alex", "gpt-5-mini", "auth", 272_000),
-    model("codex", "codex-alex", "Alex", "gpt-5-codex", "auth", 272_000),
-    model("gemini", "gemini-work", "Gemini 工作 Key", "gemini-2.5-flash", "api", 1_000_000),
-    model("gemini", "gemini-work", "Gemini 工作 Key", "gemini-2.5-pro", "api", 1_000_000),
-    model("custom", "deepseek", "DeepSeek", "deepseek-v4.1", "api", 128_000),
-    model("zcode", "zcode-zai", "ZCode", "glm-5.3", "auth", 200_000),
-    model("zcode", "zcode-zai", "ZCode", "glm-5.3-air", "auth", 128_000),
-    model("qoder", "qoder-cn", "Qoder CN", "qoder-sonnet", "auth", 200_000),
+    { ...model("claude", "claude", "Claude", "claude-sonnet-4-5", "auth", 200_000), channel_count: 2 },
+    { ...model("claude", "claude", "Claude", "claude-opus-4-1", "auth", 200_000), channel_count: 2 },
+    { ...model("claude", "claude", "Claude", "claude-haiku-4-5", "auth", 200_000), channel_count: 2 },
+    { ...model("codex", "codex", "Codex", "gpt-5", "auth", 272_000), channel_count: 1 },
+    { ...model("codex", "codex", "Codex", "gpt-5-mini", "auth", 272_000), channel_count: 1 },
+    { ...model("codex", "codex", "Codex", "gpt-5-codex", "auth", 272_000), channel_count: 1 },
+    { ...model("gemini", "gemini", "Gemini", "gemini-2.5-flash", "api", 1_000_000), channel_count: 1 },
+    { ...model("gemini", "gemini", "Gemini", "gemini-2.5-pro", "api", 1_000_000), channel_count: 1 },
+    { ...model("custom", "deepseek", "DeepSeek", "deepseek-v4.1", "api", 128_000), channel_count: 3 },
+    { ...model("custom", "deepseek", "DeepSeek", "deepseek-chat", "api", 128_000), channel_count: 3 },
+    { ...model("zcode", "zcode", "ZCode", "glm-5.3", "auth", 200_000), channel_count: 1 },
+    { ...model("zcode", "zcode", "ZCode", "glm-5.3-air", "auth", 128_000), channel_count: 1 },
   ]
+}
+
+const DEMO_POOLS: VendorPoolDto[] = [
+  {
+    pool_slug: "deepseek",
+    vendor_name: "DeepSeek",
+    platform: "custom",
+    kind: "api",
+    is_default: false,
+    channels: [
+      { connection_id: "conn-custom-deepseek", name: "主用 Key", kind: "api", masked: "sk-ds••••9f2a", account_email: null, status: "connected", rank: 0, cooldown_remaining_ms: 0, is_default: false },
+      { connection_id: "conn-deepseek-backup", name: "备用 Key", kind: "api", masked: "sk-ds••••3c81", account_email: null, status: "connected", rank: 1, cooldown_remaining_ms: 0, is_default: false },
+      { connection_id: "conn-deepseek-free", name: "免费赠送 Key", kind: "api", masked: "sk-ds••••7e04", account_email: null, status: "connected", rank: 2, cooldown_remaining_ms: 720_000, is_default: false },
+    ],
+    models: [
+      { model: "deepseek-v4.1", label: "DeepSeek V4.1", context_window: 128_000, enabled: true, manual: false, avg_duration_ms: 720, channel_count: 3 },
+      { model: "deepseek-chat", label: "DeepSeek Chat", context_window: 128_000, enabled: true, manual: false, avg_duration_ms: 580, channel_count: 3 },
+      { model: "deepseek-r1-0528", label: null, context_window: 64_000, enabled: false, manual: false, avg_duration_ms: null, channel_count: 2 },
+      { model: "deepseek-coder-v2", label: null, context_window: 128_000, enabled: false, manual: false, avg_duration_ms: null, channel_count: 2 },
+    ],
+  },
+  {
+    pool_slug: "claude",
+    vendor_name: "Claude",
+    platform: "claude",
+    kind: "auth",
+    is_default: true,
+    channels: [
+      { connection_id: "conn-claude-momo", name: "Momo", kind: "auth", masked: "", account_email: "momo@example.com", status: "connected", rank: 0, cooldown_remaining_ms: 0, is_default: true },
+      { connection_id: "conn-claude-team", name: "Team", kind: "auth", masked: "", account_email: "team@example.com", status: "connected", rank: 1, cooldown_remaining_ms: 0, is_default: false },
+    ],
+    models: [
+      { model: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", context_window: 200_000, enabled: true, manual: false, avg_duration_ms: 890, channel_count: 2 },
+      { model: "claude-opus-4-1", label: "Claude Opus 4.1", context_window: 200_000, enabled: true, manual: false, avg_duration_ms: 1120, channel_count: 2 },
+      { model: "claude-haiku-4-5", label: "Claude Haiku 4.5", context_window: 200_000, enabled: true, manual: false, avg_duration_ms: 480, channel_count: 2 },
+    ],
+  },
+  {
+    pool_slug: "zcode",
+    vendor_name: "ZCode",
+    platform: "zcode",
+    kind: "auth",
+    is_default: false,
+    channels: [
+      { connection_id: "conn-zcode-zai", name: "ZCode 国际", kind: "auth", masked: "", account_email: "zcode@example.com", status: "connected", rank: 0, cooldown_remaining_ms: 0, is_default: false },
+    ],
+    models: [
+      { model: "glm-5.3", label: "GLM-5.3", context_window: 200_000, enabled: true, manual: false, avg_duration_ms: 640, channel_count: 1 },
+      { model: "glm-5.3-air", label: "GLM-5.3 Air", context_window: 128_000, enabled: true, manual: false, avg_duration_ms: 420, channel_count: 1 },
+    ],
+  },
+]
+
+export function demoPools(): VendorPoolDto[] {
+  return DEMO_POOLS
 }
 
 export function demoRoutingGroups(): RoutingGroupDto[] {
   return [
     {
-      id: "rg-daily", slug: "daily", name: "日常编码", strategy: "smart", created_ms: NOW - 12 * DAY,
+      id: "rg-coding", slug: "coding", name: "日常主力", strategy: "intent", created_ms: NOW - 12 * DAY, hide_members: true,
       members: [
-        { slug: "claude-momo", model: "claude-sonnet-4-5", weight: null, tier: null },
-        { slug: "codex-alex", model: "gpt-5", weight: null, tier: null },
-        { slug: "gemini-work", model: "gemini-2.5-flash", weight: 2, tier: "light" },
-      ],
-      intent: null,
-    },
-    {
-      id: "rg-light", slug: "light", name: "轻量问答", strategy: "intent", created_ms: NOW - 5 * DAY,
-      members: [
-        { slug: "claude-momo", model: "claude-haiku-4-5", weight: null, tier: "light" },
+        { slug: "claude", model: "claude-opus-4-1", weight: null, tier: null },
+        { slug: "codex", model: "gpt-5", weight: null, tier: null },
         { slug: "deepseek", model: "deepseek-v4.1", weight: null, tier: "light" },
-        { slug: "codex-alex", model: "gpt-5", weight: null, tier: null },
       ],
-      intent: { classifier: "zcode-zai/glm-5.3-air", timeout_ms: 4000 },
+      intent: { classifier: "deepseek/deepseek-chat", timeout_ms: 4000 },
     },
   ]
 }

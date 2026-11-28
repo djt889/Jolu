@@ -386,10 +386,15 @@ pub(crate) fn gateway_routing_group_create(
     strategy: String,
     members: Vec<crate::gateway::routing_groups::GroupMember>,
     intent: Option<crate::gateway::routing_groups::IntentConfig>,
+    hide_members: Option<bool>,
 ) -> Result<crate::gateway::routing_groups::RoutingGroup, String> {
     let state = app.state::<Db>();
     let conn = state.0.lock().map_err(|_| "数据库不可用".to_string())?;
-    let group = crate::gateway::routing_groups::create(&conn, &slug, &name, &strategy, &members, intent.as_ref())?;
+    let mut group = crate::gateway::routing_groups::create(&conn, &slug, &name, &strategy, &members, intent.as_ref())?;
+    if let Some(hide) = hide_members {
+        crate::gateway::routing_groups::set_hide_members(&conn, &slug, hide)?;
+        group.hide_members = hide;
+    }
     crate::events::catalog_changed(&app);
     Ok(group)
 }
@@ -402,6 +407,7 @@ pub(crate) fn gateway_routing_group_update(
     strategy: Option<String>,
     members: Option<Vec<crate::gateway::routing_groups::GroupMember>>,
     intent: Option<crate::gateway::routing_groups::IntentConfig>,
+    hide_members: Option<bool>,
 ) -> Result<(), String> {
     let state = app.state::<Db>();
     let conn = state.0.lock().map_err(|_| "数据库不可用".to_string())?;
@@ -413,6 +419,159 @@ pub(crate) fn gateway_routing_group_update(
         members.as_deref(),
         intent.as_ref(),
     )?;
+    if let Some(hide) = hide_members {
+        crate::gateway::routing_groups::set_hide_members(&conn, &slug, hide)?;
+    }
+    crate::events::catalog_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn gateway_routing_group_set_hide_members(
+    app: tauri::AppHandle,
+    slug: String,
+    hide_members: bool,
+) -> Result<(), String> {
+    let state = app.state::<Db>();
+    let conn = state.0.lock().map_err(|_| "数据库不可用".to_string())?;
+    crate::gateway::routing_groups::set_hide_members(&conn, &slug, hide_members)?;
+    drop(conn);
+    crate::events::catalog_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn gateway_pools(
+    app: tauri::AppHandle,
+) -> Result<Vec<crate::gateway::pools::VendorPoolView>, String> {
+    let default_conn = app.state::<Cfg>().0.get().gateway_default_connection;
+    crate::gateway::models_dev::refresh_if_stale(&app);
+    let meta_catalog = crate::gateway::models_dev::cached(&app);
+    let running = crate::proxy::running_deps();
+    let now = chrono::Utc::now().timestamp_millis();
+    let cooldown_ms_of = |cred_key: &str| -> u64 {
+        let Some(deps) = running.as_ref() else { return 0 };
+        let Some(cd) = deps.cooldowns.as_ref() else { return 0 };
+        let rem = cd.lock().ok().map(|g| g.remaining_ms(cred_key, now)).unwrap_or(0);
+        if rem <= 0 { 0 } else { rem as u64 }
+    };
+    let sessions_of = |connection_id: &str| -> usize {
+        let Some(deps) = running.as_ref() else { return 0 };
+        let Some(aff) = deps.affinity.as_ref() else { return 0 };
+        aff.lock().ok().map(|g| g.count_for(connection_id)).unwrap_or(0)
+    };
+    let state = app.state::<Db>();
+    let conn = state.0.lock().map_err(|_| "数据库不可用".to_string())?;
+    crate::gateway::pools::overview(
+        &conn,
+        default_conn.as_deref(),
+        &cooldown_ms_of,
+        &sessions_of,
+        &|model: &str| {
+            meta_catalog
+                .as_ref()
+                .and_then(|catalog| crate::gateway::models_dev::lookup_meta(catalog, model))
+        },
+    )
+}
+
+#[tauri::command]
+pub(crate) fn gateway_pool_prioritize(
+    app: tauri::AppHandle,
+    connection_id: String,
+) -> Result<(), String> {
+    let state = app.state::<Db>();
+    {
+        let conn = state.0.lock().map_err(|_| "数据库不可用".to_string())?;
+        crate::gateway::pools::prioritize_connection(&conn, &connection_id)?;
+    }
+    if let Some(deps) = crate::proxy::running_deps() {
+        if let Ok(idx) = deps.pool_index() {
+            if let Ok(mut guard) = idx.lock() {
+                guard.invalidate();
+            }
+        }
+    }
+    let _ = app.emit(crate::events::CONNECTIONS_CHANGED, ());
+    crate::events::catalog_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn gateway_pool_restore_cooldown(
+    app: tauri::AppHandle,
+    connection_id: String,
+) -> Result<(), String> {
+    let cred_key: String = {
+        let state = app.state::<Db>();
+        let conn = state.0.lock().map_err(|_| "数据库不可用".to_string())?;
+        let fp: Option<String> = conn
+            .query_row("SELECT account_fp FROM connections WHERE id = ?1", [&connection_id], |r| r.get(0))
+            .map_err(|_| "账号不存在".to_string())?;
+        let _ = conn.execute(
+            "UPDATE connections SET status = 'connected', exhausted_day = NULL WHERE id = ?1 AND status = 'exhausted'",
+            [&connection_id],
+        );
+        fp.unwrap_or_else(|| format!("id:{connection_id}"))
+    };
+    if let Some(deps) = crate::proxy::running_deps() {
+        if let Some(cd) = deps.cooldowns.as_ref() {
+            if let Ok(mut guard) = cd.lock() {
+                guard.clear(&cred_key);
+            }
+        }
+        if let Ok(idx) = deps.pool_index() {
+            if let Ok(mut guard) = idx.lock() {
+                guard.invalidate();
+            }
+        }
+    }
+    crate::events::catalog_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn gateway_pool_set_model_enabled(
+    app: tauri::AppHandle,
+    pool_slug: String,
+    model: String,
+    enabled: bool,
+) -> Result<(), String> {
+    let state = app.state::<Db>();
+    {
+        let conn = state.0.lock().map_err(|_| "数据库不可用".to_string())?;
+        crate::gateway::pools::set_model_enabled(&conn, &pool_slug, &model, enabled)?;
+    }
+    crate::events::catalog_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn gateway_pool_set_all_models(
+    app: tauri::AppHandle,
+    pool_slug: String,
+    enabled: bool,
+) -> Result<(), String> {
+    let state = app.state::<Db>();
+    {
+        let conn = state.0.lock().map_err(|_| "数据库不可用".to_string())?;
+        crate::gateway::pools::set_all_models(&conn, &pool_slug, enabled)?;
+    }
+    crate::events::catalog_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn gateway_pool_add_manual_model(
+    app: tauri::AppHandle,
+    pool_slug: String,
+    model: String,
+) -> Result<(), String> {
+    let state = app.state::<Db>();
+    {
+        let conn = state.0.lock().map_err(|_| "数据库不可用".to_string())?;
+        crate::gateway::pools::add_manual_model(&conn, &pool_slug, &model)?;
+    }
     crate::events::catalog_changed(&app);
     Ok(())
 }

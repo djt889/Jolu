@@ -58,20 +58,24 @@ export function ProvidersView({
   initialTab = "connect",
   accountTarget,
   onAccountTargetHandled,
+  onOpenPool,
 }: {
   initialTab?: ProvidersTab
-  accountTarget?: { connectionId: string | null; nonce: number } | null
+  accountTarget?: { connectionId: string | null; providerId?: ProviderId | null; nonce: number } | null
   onAccountTargetHandled?: () => void
+  onOpenPool?: (poolSlug: string | null) => void
 }) {
   const [tab, setTab] = useState<ProvidersTab>(accountTarget ? "accounts" : initialTab)
   const conn = useConnections()
   const [connecting, setConnecting] = useState<ProviderId | null>(null)
   const [importOpen, setImportOpen] = useState(false)
+  const [localTarget, setLocalTarget] = useState<{ connectionId: string | null; providerId?: ProviderId | null; nonce: number } | null>(null)
 
   useEffect(() => {
     if (!accountTarget) return
     setTab("accounts")
-    if (!accountTarget.connectionId) onAccountTargetHandled?.()
+    setLocalTarget(accountTarget)
+    if (!accountTarget.connectionId && !accountTarget.providerId) onAccountTargetHandled?.()
   }, [accountTarget, onAccountTargetHandled])
 
   // 4.2b：在账号管理里定位到某个账号时，告诉本体岛「主窗口在看这个连接」
@@ -107,15 +111,24 @@ export function ProvidersView({
             error={conn.error}
             onConnect={setConnecting}
             onImport={() => setImportOpen(true)}
-            onManageAccounts={() => setTab("accounts")}
+            onManageAccounts={(opts) => {
+              if (opts?.connectionId || opts?.providerId) {
+                setLocalTarget({ connectionId: opts.connectionId ?? null, providerId: opts.providerId ?? null, nonce: Date.now() })
+              }
+              setTab("accounts")
+            }}
             onRetry={() => void conn.reload()}
           />
         ) : (
           <AccountsPanel
             conn={conn}
             onConnect={setConnecting}
-            target={accountTarget?.connectionId ? { connectionId: accountTarget.connectionId, nonce: accountTarget.nonce } : null}
-            onTargetHandled={onAccountTargetHandled}
+            onOpenPool={onOpenPool}
+            target={localTarget}
+            onTargetHandled={() => {
+              setLocalTarget(null)
+              onAccountTargetHandled?.()
+            }}
           />
         )}
       </ContentTransition>
@@ -156,7 +169,7 @@ function ConnectDirectory({
   error: string | null
   onConnect: (platform: ProviderId) => void
   onImport: () => void
-  onManageAccounts: () => void
+  onManageAccounts: (opts?: { connectionId?: string; providerId?: ProviderId }) => void
   onRetry: () => void
 }) {
   const [connFilter, setConnFilter] = useState<ConnectedFilter>("all")
@@ -251,10 +264,10 @@ function ConnectDirectory({
         </div>
 
         <div className="relative flex flex-wrap items-center gap-5">
-          <HeroStat value={loading && !connections.length ? "—" : String(connections.length)} label="已连接账号" onClick={onManageAccounts} />
+          <HeroStat value={loading && !connections.length ? "—" : String(connections.length)} label="已连接账号" onClick={() => onManageAccounts()} />
           <HeroStat value={loading && !connections.length ? "—" : String(connectedSummaries.length)} label="家供应商" />
           {attentionTotal > 0 && (
-            <HeroStat value={String(attentionTotal)} label="需要处理" tone="warning" onClick={onManageAccounts} />
+            <HeroStat value={String(attentionTotal)} label="需要处理" tone="warning" onClick={() => onManageAccounts()} />
           )}
           {importButton}
         </div>
@@ -299,7 +312,7 @@ function ConnectDirectory({
                   key={summary.entry.id}
                   summary={summary}
                   onAdd={() => onConnect(summary.entry.id)}
-                  onManage={onManageAccounts}
+                  onManage={() => onManageAccounts({ providerId: summary.entry.id })}
                 />
               ))}
             </div>
@@ -400,7 +413,7 @@ function ConnectDirectory({
           <span className="flex-1" />
           <button
             type="button"
-            onClick={onManageAccounts}
+            onClick={() => onManageAccounts()}
             className="jn-interactive inline-flex items-center gap-1 self-start rounded-full px-1 py-0.5 text-xs font-semibold text-jn-primary-ink hover:underline"
           >
             前往账号管理核对
@@ -418,7 +431,7 @@ function RecentActivityCard({
   onManageAccounts,
 }: {
   connections: readonly Connection[]
-  onManageAccounts: () => void
+  onManageAccounts: (opts?: { connectionId?: string; providerId?: ProviderId }) => void
 }) {
   const items = useMemo(() => {
     const rank = (status: Connection["status"]) =>
@@ -470,7 +483,7 @@ function RecentActivityCard({
           {connections.length > 0 && (
             <button
               type="button"
-              onClick={onManageAccounts}
+              onClick={() => onManageAccounts()}
               className="jn-interactive inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-semibold text-jn-primary-ink hover:bg-jn-primary-wash"
             >
               全部账号
@@ -488,7 +501,7 @@ function RecentActivityCard({
             <button
               key={item.id}
               type="button"
-              onClick={onManageAccounts}
+              onClick={() => onManageAccounts({ connectionId: item.id })}
               className="jn-interactive flex items-center gap-3 rounded-[14px] px-2.5 py-2 text-left hover:bg-jn-well"
             >
               <span

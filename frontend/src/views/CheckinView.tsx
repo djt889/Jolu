@@ -1,28 +1,66 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { EVENTS } from "@/lib/events"
 import { api, invoke, isTauri, listenEvent } from "@/lib/api"
 import { checkinApi, type CheckinRecordDto, type CheckinUpdate } from "@/lib/checkinApi"
 import { demoCheckinApi } from "@/mock/checkin"
-import { CHECKIN_EDITIONS, STATE_LABELS, applyCheckinUpdate, checkinAccountLabel, checkinSummary, checkinTargets, currentOutcome, initialCheckinAccount, rewardLabel, uniqueCheckinAccounts, type CheckinAccount, type CheckinEdition } from "@/lib/dailyCheckin"
+import {
+  CHECKIN_EDITIONS, STATE_LABELS, applyCheckinUpdate, checkinAccountLabel, checkinSummary, checkinTargets,
+  currentOutcome, initialCheckinAccount, rewardLabel, uniqueCheckinAccounts, type CheckinAccount, type CheckinEdition,
+} from "@/lib/dailyCheckin"
+import { checkinPeriodDisplay } from "@/lib/checkinStats"
 import { localZone, zoneName } from "@/lib/usageStats"
 import { cn } from "@/lib/utils"
-import { Banner, Button, Card, CardTitle, Checkbox, EmptyState, IconButton, QuotaRing, SkeletonLines, Tabs, Tag } from "@/ui"
+import { Icon } from "@/icons"
+import { Collapse, StampDrop } from "@/motion"
+import {
+  Banner, Button, Card, Checkbox, Count, EmptyState, IconButton, PageActions, QuotaRing, SkeletonLines,
+  StatusPill, Switch, Tabs, type StatusTone,
+} from "@/ui"
 import { useToast } from "@/components/ui/Toast"
 import { AccountConnectDialog } from "@/components/providers/AccountConnectDialog"
 import { connectionProviderId, type ProviderId } from "@/lib/providerCatalog"
 import { CheckinProviderDialog, CheckinRemoveAccountDialog } from "@/components/checkin/CheckinDialogs"
+import { CheckinAccountDetailsDialog } from "@/components/checkin/CheckinAccountStats"
 import { PlatformLogo } from "@/components/brand/PlatformLogo"
-import { CheckinAccountStats } from "@/components/checkin/CheckinAccountStats"
 import { useAccountSelection, type AccountSelection } from "@/hooks/useAccountSelection"
 import { AccountBatchToolbar, BatchAccountDeleteDialog, type BatchAccountTarget } from "@/components/providers/AccountBatchControls"
 import { removeAccounts, type BatchAccountDeleteResult } from "@/lib/accountActions"
 
 type Activity = { kind: "refresh" | "claim"; done: number; total: number; name: string } | null
+type CouponFilter = "all" | "ready" | "claimed" | "auto"
+type LogFilter = "all" | "today" | "errors" | "history"
+
 const PRIVACY_KEY = "jolu:checkin:hideAccounts"
-// 浏览器预览使用示例数据；桌面端读取失败时不回落到示例。
 const checkinSource: typeof checkinApi = isTauri ? checkinApi : demoCheckinApi
 
-/** Jolu.pen 模块 I（133–160）：四列摘要、右侧详情、统一操作区及批量删除/领取。 */
+interface CouponItem {
+  key: string
+  entry: CheckinEdition
+  account: CheckinAccount | null
+  pausedCount: number
+}
+
+function compactNumber(n: number): string {
+  if (n >= 1_000_000_000) return `${+(n / 1_000_000_000).toFixed(1)}B`
+  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(0)}M`
+  if (n >= 10_000) return `${+(n / 1_000).toFixed(1)}K`
+  return n.toLocaleString("zh-CN", { maximumFractionDigits: 2 })
+}
+
+function failedUpdate(account: CheckinAccount, message: string, state: "failed" | "unknown" = "failed"): CheckinUpdate {
+  return {
+    id: account.id,
+    account_key: null,
+    account: null,
+    checked_at: Date.now(),
+    statistics: null,
+    outcome: { state, message, reward: null, unit: account.outcome.unit, period_key: null, reset_at: null },
+  }
+}
+
+/**
+ * 融合 I-Fusion · 一键签到：4×2 竖版光泽礼券、双圈圆章落印、自动签到双档巡检与可折叠日志舱。
+ */
 export function CheckinView({ active = true }: { active?: boolean }) {
   const [connecting, setConnecting] = useState<ProviderId | null>(null)
   const connectingRef = useRef<ProviderId | null>(null)
@@ -33,10 +71,7 @@ export function CheckinView({ active = true }: { active?: boolean }) {
     connectingRef.current = provider
     setConnecting(provider)
   }
-  /**
-   * ZCode 的礼包要在客户端里领（领取接口要求阿里云人机验证，Jolu 不代领）：
-   * 卡片上「去 ZCode 领取」直接打开客户端。
-   */
+
   const openZcodeClient = async () => {
     if (!isTauri) return
     try {
@@ -45,11 +80,16 @@ export function CheckinView({ active = true }: { active?: boolean }) {
       setError(String(error))
     }
   }
+
   const [accounts, setAccounts] = useState<CheckinAccount[]>([])
   const [records, setRecords] = useState<CheckinRecordDto[]>([])
+  const [autoEnabled, setAutoEnabled] = useState(false)
+  const [autoSaving, setAutoSaving] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [activity, setActivity] = useState<Activity>(null)
+  const [freshStamps, setFreshStamps] = useState<Set<string>>(() => new Set())
+  const [detailsAccount, setDetailsAccount] = useState<{ account: CheckinAccount; entry: CheckinEdition } | null>(null)
   const [removingAccount, setRemovingAccount] = useState<CheckinAccount | null>(null)
   const removingAccountRef = useRef<CheckinAccount | null>(null)
   const [removing, setRemoving] = useState(false)
@@ -58,8 +98,12 @@ export function CheckinView({ active = true }: { active?: boolean }) {
   const [batchTargets, setBatchTargets] = useState<BatchAccountTarget[] | null>(null)
   const batchTargetsRef = useRef<BatchAccountTarget[] | null>(null)
   const [batchDeleting, setBatchDeleting] = useState(false)
-  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(PRIVACY_KEY) === "1" } catch { return false } })
-  const [statusFilter, setStatusFilter] = useState<"all" | "ready" | "claimed" | "auto">("all")
+  const [hidden, setHidden] = useState(() => {
+    try { return localStorage.getItem(PRIVACY_KEY) === "1" } catch { return false }
+  })
+  const [statusFilter, setStatusFilter] = useState<CouponFilter>("all")
+  const [logFilter, setLogFilter] = useState<LogFilter>("all")
+  const [logOpen, setLogOpen] = useState(true)
   const [, tick] = useState(0)
   const alive = useRef(true)
   const operating = useRef(false)
@@ -70,30 +114,36 @@ export function CheckinView({ active = true }: { active?: boolean }) {
   const toast = useToast()
 
   const refresh = useCallback(async (notify = false) => {
-    if (connectingRef.current || choosingProviderRef.current || removingAccountRef.current || batchTargetsRef.current) { pendingRefresh.current = true; return }
+    if (connectingRef.current || choosingProviderRef.current || removingAccountRef.current || batchTargetsRef.current) {
+      pendingRefresh.current = true
+      return
+    }
     if (operating.current) return
     operating.current = true
     pendingRefresh.current = false
-    if (alive.current) { setError(null); setActivity({ kind: "refresh", done: 0, total: 0, name: "" }) }
+    if (alive.current) {
+      setError(null)
+      setActivity({ kind: "refresh", done: 0, total: 0, name: "" })
+    }
     try {
       const data = await checkinSource.overview()
       if (!alive.current) return
       let rows = data.accounts.map(initialCheckinAccount)
       setAccounts(rows)
       setRecords(data.records)
+      if (typeof data.auto_checkin_enabled === "boolean") setAutoEnabled(data.auto_checkin_enabled)
       setLoaded(true)
-      const targets = rows.filter(a => a.connection_status !== "paused" && CHECKIN_EDITIONS.some(e => e.manual && e.platform === a.platform && e.edition === a.edition))
-      let cursor = 0, done = 0
-      // 只读状态至多三个并行；任何账号失败都保留独立结果。
+      const targets = rows.filter((a) => a.connection_status !== "paused" && CHECKIN_EDITIONS.some((e) => e.manual && e.platform === a.platform && e.edition === a.edition))
+      let cursor = 0
+      let done = 0
       await Promise.all(Array.from({ length: Math.min(3, targets.length) }, async () => {
         while (alive.current && cursor < targets.length) {
           const account = targets[cursor++]
           let update: CheckinUpdate
           try { update = await checkinSource.status(account.id) }
           catch { update = failedUpdate(account, "签到状态读取失败，请重新查询") }
-          // 先刷新缓存再挂载该身份的额度区，末个完成的账号也能拿到本次手动查询结果。
           if (notify && alive.current && activeRef.current && update.account_key !== null) {
-            try { await api.connectionQuota(account.id, true) } catch { /* 额度区独立展示查询失败。 */ }
+            try { await api.connectionQuota(account.id, true) } catch { /* 额度区独立展示查询失败 */ }
           }
           if (!alive.current) return
           rows = applyCheckinUpdate(rows, update)
@@ -103,7 +153,7 @@ export function CheckinView({ active = true }: { active?: boolean }) {
       }))
       if (notify && alive.current) {
         const summary = checkinSummary(rows)
-        const detail = `${summary.ready} 个可签到 · ${summary.claimed} 个已签到${summary.errors ? ` · ${summary.errors} 个需处理，请查看对应账号状态` : ""}`
+        const detail = `${summary.ready} 个待盖章 · ${summary.claimed} 个已盖章${summary.errors ? ` · ${summary.errors} 个需处理` : ""}`
         if (summary.errors) toast.warn("签到状态已刷新", detail)
         else toast.success("签到状态已刷新", detail)
       }
@@ -125,27 +175,32 @@ export function CheckinView({ active = true }: { active?: boolean }) {
   useEffect(() => {
     alive.current = true
     void refresh()
-    let off: (() => void) | undefined
-    void listenEvent(EVENTS.CONNECTIONS_CHANGED, () => {
+    const offs: Array<() => void> = []
+    const onChanged = () => {
       if (!alive.current) return
       if (operating.current) pendingRefresh.current = true
       else if (activeRef.current) void refresh()
-    }).then(unlisten => { if (alive.current) off = unlisten; else unlisten() }).catch(() => {})
-    return () => { alive.current = false; off?.() }
+    }
+    void listenEvent(EVENTS.CONNECTIONS_CHANGED, onChanged).then((un) => { if (alive.current) offs.push(un); else un() }).catch(() => {})
+    void listenEvent(EVENTS.DAILY_CHECKIN_CHANGED, onChanged).then((un) => { if (alive.current) offs.push(un); else un() }).catch(() => {})
+    return () => { alive.current = false; offs.forEach((off) => off()) }
   }, [refresh])
 
   useEffect(() => {
     if (!active) return
     const onFocus = () => { if (document.visibilityState === "visible") void refresh() }
     const timer = window.setInterval(() => {
-      tick(value => value + 1)
+      tick((value) => value + 1)
       if (document.visibilityState === "visible") void refresh()
     }, 60_000)
     window.addEventListener("focus", onFocus)
     document.addEventListener("visibilitychange", onFocus)
     if (loaded && !operating.current) void refresh()
-    return () => { window.clearInterval(timer); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus) }
-    // 返回页面及每分钟只读刷新，避免跨日或原工具换账号后继续使用旧状态。
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener("focus", onFocus)
+      document.removeEventListener("visibilitychange", onFocus)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, refresh])
 
@@ -155,40 +210,49 @@ export function CheckinView({ active = true }: { active?: boolean }) {
     setActivity({ kind: "refresh", done: 0, total: 1, name: account.name })
     try {
       const result = await checkinSource.status(account.id)
-      if (alive.current) setAccounts(rows => applyCheckinUpdate(rows, result))
+      if (alive.current) setAccounts((rows) => applyCheckinUpdate(rows, result))
     } catch {
-      if (alive.current) setAccounts(rows => applyCheckinUpdate(rows, failedUpdate(account, "签到状态读取失败，请重新查询")))
+      if (alive.current) setAccounts((rows) => applyCheckinUpdate(rows, failedUpdate(account, "签到状态读取失败，请重新查询")))
     } finally {
       operating.current = false
       if (alive.current) { setActivity(null); if (pendingRefresh.current) void refresh() }
     }
   }
 
-  const run = async (selected?: CheckinAccount) => {
+  const runClaim = async (selected?: CheckinAccount) => {
     if (operating.current) return
-    const targets = checkinTargets(selected ? [selected] : accounts)
+    const targets = checkinTargets(selected ? [selected] : accounts).filter((a) => a.platform !== "zcode")
     if (!targets.length) return
     operating.current = true
-    let rows = accounts, finished = 0, claimed = 0, failures = 0
+    let rows = accounts
+    let finished = 0
+    let claimed = 0
+    let failures = 0
     setActivity({ kind: "claim", done: 0, total: targets.length, name: "" })
     try {
       for (const account of targets) {
         if (!alive.current) break
-        // 上一个结果已将重复连接同步为已领取时，不再提交相同身份。
-        if (!checkinTargets(rows).some(a => a.id === account.id)) { finished++; continue }
+        if (!checkinTargets(rows).some((a) => a.id === account.id)) { finished++; continue }
         setActivity({ kind: "claim", done: finished, total: targets.length, name: hidden ? "账号" : account.name })
         let update: CheckinUpdate
         try { update = await checkinSource.claim(account.id, account.account_key!) }
         catch { update = failedUpdate(account, "领取结果尚未确认，请先刷新状态核实", "unknown") }
         rows = applyCheckinUpdate(rows, update)
-        if (update.outcome.state === "claimed") claimed++
-        else failures++
+        if (update.outcome.state === "claimed") {
+          claimed++
+          if (alive.current) setFreshStamps((prev) => new Set(prev).add(account.id))
+        } else {
+          failures++
+        }
         finished++
-        if (alive.current) { setAccounts(rows); setActivity({ kind: "claim", done: finished, total: targets.length, name: "" }) }
+        if (alive.current) {
+          setAccounts(rows)
+          setActivity({ kind: "claim", done: finished, total: targets.length, name: "" })
+        }
       }
       if (alive.current) {
-        const title = failures ? `本次处理完成：${claimed} 个已签到，${failures} 个需处理` : `本次处理完成：${claimed} 个已签到`
-        if (failures) toast.warn(title, "请查看对应账号状态；未自动重试领取。")
+        const title = failures ? `本次盖章完成：${claimed} 个已盖章，${failures} 个需处理` : `本次盖章完成：${claimed} 个已盖章`
+        if (failures) toast.warn(title, "请查看对应礼券卡状态；未自动重试领取。")
         else toast.success(title)
         try { setRecords((await checkinSource.overview()).records) }
         catch { setError("签到操作已结束，但最新记录读取失败，请刷新状态。") }
@@ -199,10 +263,41 @@ export function CheckinView({ active = true }: { active?: boolean }) {
     }
   }
 
+  const toggleGlobalAuto = async (next: boolean) => {
+    if (autoSaving) return
+    setAutoSaving(true)
+    const prev = autoEnabled
+    setAutoEnabled(next)
+    try {
+      const saved = await checkinSource.setAutoEnabled(next)
+      setAutoEnabled(saved)
+      toast.success(saved ? "已开启自动签到" : "已关闭自动签到", saved ? "应用启动时自动补签，并在每日 00:05 / 10:05 自动巡检盖章" : undefined)
+    } catch (err) {
+      setAutoEnabled(prev)
+      toast.danger("保存自动签到设置失败", String(err))
+    } finally {
+      setAutoSaving(false)
+    }
+  }
+
+  const toggleAccountAuto = async (account: CheckinAccount) => {
+    const next = !(account.auto_checkin ?? true)
+    setAccounts((rows) => rows.map((r) => (r.id === account.id ? { ...r, auto_checkin: next } : r)))
+    try {
+      await checkinSource.setAccountAuto(account.id, next)
+      toast.success(next ? "已为此账号启用自动签" : "已暂停此账号的自动签")
+    } catch (err) {
+      setAccounts((rows) => rows.map((r) => (r.id === account.id ? { ...r, auto_checkin: !next } : r)))
+      toast.danger("更新失败", String(err))
+    }
+  }
+
   const summary = checkinSummary(accounts)
-  const unresolved = accounts.filter(a => !CHECKIN_EDITIONS.some(e => e.platform === a.platform && e.edition === a.edition))
+  const claimableReadyCount = checkinTargets(accounts).filter((a) => a.platform !== "zcode").length
+  const unresolved = accounts.filter((a) => !CHECKIN_EDITIONS.some((e) => e.platform === a.platform && e.edition === a.edition))
   const operationBusy = activity !== null || removingAccount !== null || batchTargets !== null || batchDeleting
   const busy = operationBusy || selection.active
+
   const closeRemove = () => {
     if (operating.current) return
     removingAccountRef.current = null
@@ -210,6 +305,7 @@ export function CheckinView({ active = true }: { active?: boolean }) {
     setRemoveError(null)
     if (pendingRefresh.current) void refresh()
   }
+
   const removeAccount = async () => {
     const account = removingAccountRef.current
     if (!account || operating.current) return
@@ -219,7 +315,7 @@ export function CheckinView({ active = true }: { active?: boolean }) {
     try {
       await api.removeConnection(account.id)
       if (!alive.current) return
-      setAccounts(rows => rows.filter(row => row.id !== account.id))
+      setAccounts((rows) => rows.filter((row) => row.id !== account.id))
       removingAccountRef.current = null
       setRemovingAccount(null)
       toast.success("账号已删除", "已移除 Jolu 中的连接，签到记录保留。")
@@ -234,23 +330,25 @@ export function CheckinView({ active = true }: { active?: boolean }) {
       }
     }
   }
+
   const closeBatch = () => {
     if (operating.current) return
     batchTargetsRef.current = null
     setBatchTargets(null)
     if (pendingRefresh.current) void refresh()
   }
+
   const removeSelected = async (ids: string[]): Promise<BatchAccountDeleteResult> => {
-    if (operating.current) return { deletedIds: [], failed: ids.map(id => ({ id, message: "当前操作尚未结束，请稍后重试" })) }
-    const confirmed = new Set(batchTargetsRef.current?.map(target => target.id))
-    const accepted = ids.filter(id => confirmed.has(id))
+    if (operating.current) return { deletedIds: [], failed: ids.map((id) => ({ id, message: "当前操作尚未结束，请稍后重试" })) }
+    const confirmed = new Set(batchTargetsRef.current?.map((target) => target.id))
+    const accepted = ids.filter((id) => confirmed.has(id))
     operating.current = true
     setBatchDeleting(true)
     try {
       const result = await removeAccounts(accepted, api.removeConnection)
       if (alive.current) {
         const deleted = new Set(result.deletedIds)
-        setAccounts(rows => rows.filter(row => !deleted.has(row.id)))
+        setAccounts((rows) => rows.filter((row) => !deleted.has(row.id)))
         selection.discard(result.deletedIds)
         if (result.failed.length) toast.warn(`已删除 ${result.deletedIds.length} 个账号，${result.failed.length} 个未删除`, "失败账号已保留，可在确认窗口重试。")
         else toast.success(`已删除 ${result.deletedIds.length} 个账号`, "签到记录保留，原工具登录不受影响。")
@@ -262,350 +360,820 @@ export function CheckinView({ active = true }: { active?: boolean }) {
       if (alive.current) setBatchDeleting(false)
     }
   }
-  const privacy = () => setHidden(value => {
-    try { localStorage.setItem(PRIVACY_KEY, value ? "0" : "1") } catch { /* 不影响本次隐私切换 */ }
+
+  const privacy = () => setHidden((value) => {
+    try { localStorage.setItem(PRIVACY_KEY, value ? "0" : "1") } catch { /* ignore */ }
     return !value
   })
 
-  const editionMatches = (entry: CheckinEdition, filter: "all" | "ready" | "claimed" | "auto") => {
+  // 仅展示实际已连接的账号礼券，未连接的平台不占空位，统一由末尾「添加签到账号」入口新增
+  const couponItems = useMemo<CouponItem[]>(() => {
+    const out: CouponItem[] = []
+    for (const entry of CHECKIN_EDITIONS) {
+      const allForEdition = accounts.filter((a) => a.platform === entry.platform && a.edition === entry.edition)
+      const displayed = selection.active
+        ? allForEdition
+        : uniqueCheckinAccounts(allForEdition.filter((a) => a.connection_status !== "paused"))
+      for (const acc of displayed) {
+        out.push({ key: `acc:${acc.id}`, entry, account: acc, pausedCount: 0 })
+      }
+    }
+    return out
+  }, [accounts, selection.active])
+
+  const matchesCouponFilter = (item: CouponItem, filter: CouponFilter): boolean => {
     if (filter === "all" || selection.active) return true
-    if (filter === "auto") return !entry.manual
-    const rows = uniqueCheckinAccounts(
-      accounts.filter(a => a.platform === entry.platform && a.edition === entry.edition && a.connection_status !== "paused"),
-    )
-    if (filter === "ready") return rows.some(a => currentOutcome(a).state === "ready")
-    if (filter === "claimed") return rows.some(a => currentOutcome(a).state === "claimed")
+    if (filter === "auto") {
+      if (!item.entry.manual) return true
+      return Boolean(item.account && item.entry.platform !== "zcode" && (item.account.auto_checkin ?? true))
+    }
+    if (!item.account) return false
+    const st = currentOutcome(item.account).state
+    if (filter === "ready") return st === "ready"
+    if (filter === "claimed") return st === "claimed"
     return true
   }
 
+  const visibleCoupons = useMemo(
+    () => couponItems.filter((item) => matchesCouponFilter(item, statusFilter)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [couponItems, statusFilter, selection.active],
+  )
+  const readyCount = couponItems.filter((item) => matchesCouponFilter(item, "ready")).length
+  const claimedCount = couponItems.filter((item) => matchesCouponFilter(item, "claimed")).length
+  const autoFilterCount = couponItems.filter((item) => matchesCouponFilter(item, "auto")).length
+
   const actionableTotal = summary.ready + summary.claimed
   const progressPercent = actionableTotal > 0 ? Math.round((summary.claimed / actionableTotal) * 100) : null
-  const autoCount = CHECKIN_EDITIONS.filter(e => !e.manual).length
-  const unconnectedCount = CHECKIN_EDITIONS.filter(
-    e => e.manual && !accounts.some(a => a.platform === e.platform && a.edition === e.edition && a.connection_status !== "paused"),
-  ).length
-  const visibleEditions = CHECKIN_EDITIONS.filter(entry => editionMatches(entry, statusFilter))
-  const readyEditionsCount = CHECKIN_EDITIONS.filter(entry => editionMatches(entry, "ready")).length
-  const claimedEditionsCount = CHECKIN_EDITIONS.filter(entry => editionMatches(entry, "claimed")).length
 
-  // 页头（标题 + 窗口按钮）由外壳统一渲染，页面不再重复 <h1>。
-  // `data-checkin-*` 是验收脚本的钩子，替换样式时必须保留。
-  return <section aria-label="每日签到" className="@container flex min-w-0 flex-col gap-4">
-    {/* R1-07 顶部大进度汇总卡 */}
-    <Card className="flex-row flex-wrap items-center gap-4 px-5 py-4">
-      <div data-checkin-toolbar className="flex min-w-0 flex-1 flex-wrap items-center gap-4">
-        <div className="flex items-center gap-3.5">
-          <QuotaRing size="md" usedPercent={progressPercent}>
-            {loaded && actionableTotal > 0 ? `${summary.claimed}/${actionableTotal}` : "?"}
-          </QuotaRing>
-          <div className="flex min-w-0 flex-col gap-1">
-            <span className="text-[16px] font-bold text-jn-text">
-              {activity?.kind === "refresh"
-                ? "正在查询账号签到状态…"
-                : error
-                  ? "账号状态可能已过期，请刷新核实"
-                  : !loaded
-                    ? "尚未读取账号状态"
-                    : summary.ready > 0
-                      ? `今天还有 ${summary.ready} 个账号可以签到`
-                      : actionableTotal > 0
-                        ? "今日可签到账号已全部完成"
-                        : "尚未连接可签到账号"}
-            </span>
-            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-jn-text-3">
-              {loaded && !error ? (
-                <>
-                  <span>{summary.claimed} 个已签到</span>
-                  {autoCount > 0 && <span>· {autoCount} 个无需签到（自动活跃奖励）</span>}
-                  {unconnectedCount > 0 && <span>· {unconnectedCount} 个尚未连接</span>}
-                  {summary.errors > 0 && <span className="font-medium text-jn-warning">· {summary.errors} 个需处理</span>}
-                </>
-              ) : (
-                <span>刷新状态以查看各平台今日签到进度</span>
-              )}
-            </span>
-          </div>
-        </div>
-        <span className="min-w-0 flex-1" />
-        <div className="flex flex-wrap items-center gap-2">
-          <IconButton
-            icon={hidden ? "eyeOff" : "eye"}
-            label={hidden ? "显示账号" : "隐藏账号"}
-            kind="surface"
-            onClick={privacy}
+  const todayMidnightMs = useMemo(() => {
+    const now = new Date()
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  }, [])
+
+  const todayClaimedRewardText = useMemo(() => {
+    const todayClaims = records.filter((r) => r.created_ms >= todayMidnightMs && r.outcome.state === "claimed" && r.outcome.reward !== null && r.platform !== "zcode")
+    if (todayClaims.length === 0) return null
+    const total = todayClaims.reduce((sum, r) => sum + (r.outcome.reward ?? 0), 0)
+    return total > 0 ? `已入账 +${compactNumber(total)}` : null
+  }, [records, todayMidnightMs])
+
+  const filteredRecords = useMemo(() => {
+    return records.filter((r) => {
+      if (logFilter === "today") return r.created_ms >= todayMidnightMs && r.outcome.state === "claimed"
+      if (logFilter === "errors") return r.outcome.state !== "claimed" && r.outcome.state !== "ready"
+      if (logFilter === "history") return r.created_ms < todayMidnightMs
+      return true
+    })
+  }, [records, logFilter, todayMidnightMs])
+
+  return (
+    <section aria-label="每日签到" className="@container flex min-w-0 flex-col gap-3.5">
+      {/* 页头操作槽（融合 I-Fusion：刷新 / 显隐 / 批量管理 / 添加账号） */}
+      <PageActions>
+        <IconButton
+          icon="refresh"
+          label="刷新签到状态"
+          kind="surface"
+          size="sm"
+          disabled={busy}
+          onClick={() => void refresh(true)}
+        />
+        <IconButton
+          icon={hidden ? "eyeOff" : "eye"}
+          label={hidden ? "显示账号" : "隐藏账号"}
+          kind="surface"
+          size="sm"
+          onClick={privacy}
+        />
+        {!selection.active && (
+          <AccountBatchToolbar
+            selection={selection}
+            total={accounts.length}
+            disabled={operationBusy || !loaded}
+            onDelete={() => undefined}
           />
-          <Button kind="ghost" icon="refresh" disabled={busy} loading={activity?.kind === "refresh"} onClick={() => void refresh(true)}>
-            刷新状态
-          </Button>
-          <Button kind="soft" icon="add" disabled={busy} onClick={() => { choosingProviderRef.current = true; setChoosingProvider(true) }}>
-            添加账号
-          </Button>
+        )}
+        <Button kind="soft" size="sm" icon="add" disabled={busy} onClick={() => { choosingProviderRef.current = true; setChoosingProvider(true) }}>
+          添加账号
+        </Button>
+      </PageActions>
+
+      {/* 批量选择展开条 */}
+      {selection.active && (
+        <div data-checkin-batch-toolbar>
+          <AccountBatchToolbar
+            selection={selection}
+            total={accounts.length}
+            disabled={operationBusy || !loaded}
+            onDelete={() => {
+              if (operating.current) return
+              const targets = accounts.filter((account) => selection.selected.has(account.id)).map((account) => {
+                const entry = CHECKIN_EDITIONS.find((item) => item.platform === account.platform && item.edition === account.edition)
+                return {
+                  id: account.id,
+                  label: checkinAccountLabel(account, hidden),
+                  provider: entry ? `${entry.name} ${entry.region}` : "版本未识别",
+                  current: account.id.startsWith("monitor:native:"),
+                }
+              })
+              if (!targets.length) return
+              batchTargetsRef.current = targets
+              setBatchTargets(targets)
+            }}
+          />
+        </div>
+      )}
+
+      {/* 顶部总览与自动签到控制条（融合 I-Fusion） */}
+      <Card className="flex-row flex-wrap items-center gap-3.5 px-4 py-3">
+        <div data-checkin-toolbar className="flex min-w-0 flex-1 flex-wrap items-center gap-3.5">
+          <div className="flex min-w-[230px] items-center gap-3">
+            <QuotaRing size="sm" usedPercent={progressPercent}>
+              {loaded && actionableTotal > 0 ? `${summary.claimed}/${actionableTotal}` : "—"}
+            </QuotaRing>
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[14.5px] font-bold text-jn-text">
+                  {activity?.kind === "refresh"
+                    ? "正在查询签到状态…"
+                    : error
+                      ? "状态可能已过期，请刷新核实"
+                      : !loaded
+                        ? "读取签到状态…"
+                        : claimableReadyCount > 0
+                          ? `今日 ${summary.claimed}/${actionableTotal} 已盖章 · ${claimableReadyCount} 个待签`
+                          : actionableTotal > 0
+                            ? `今日 ${summary.claimed}/${actionableTotal} 已全部盖章`
+                            : "尚未连接可签到账号"}
+                </span>
+                {todayClaimedRewardText && <StatusPill tone="success">{todayClaimedRewardText}</StatusPill>}
+              </div>
+              <span className="truncate text-[11px] text-jn-text-3">
+                {summary.errors > 0 ? `${summary.errors} 个登录异常阻断 · ` : ""}
+                今天 00:00 / 10:00 分档开启 · {zoneName(localZone())}时区
+              </span>
+            </div>
+          </div>
+
+          {/* 自动签到总开关胶囊 */}
+          <div
+            className={cn(
+              "flex h-9 items-center gap-2 rounded-full border px-3",
+              autoEnabled ? "border-jn-primary-soft bg-jn-primary-wash" : "border-jn-line bg-jn-well",
+            )}
+          >
+            <Icon name="spark" size="xs" className={autoEnabled ? "text-jn-primary" : "text-jn-text-3"} />
+            <span className="text-[12px] font-bold text-jn-text">自动签到</span>
+            <Switch
+              size="sm"
+              checked={autoEnabled}
+              disabled={autoSaving || busy}
+              label="自动签到总开关"
+              onChange={(next) => void toggleGlobalAuto(next)}
+            />
+            <span className="hidden text-[11px] text-jn-text-2 @[1080px]:inline">启动补签 + 00:05 / 10:05</span>
+          </div>
+
+          <span className="min-w-0 flex-1" />
+
+          <Tabs
+            style="segment"
+            value={selection.active ? "all" : statusFilter}
+            onChange={(next) => { if (!selection.active) setStatusFilter(next) }}
+            items={[
+              { key: "all" as const, label: `全部 ${couponItems.length}` },
+              { key: "ready" as const, label: `待签 ${readyCount}` },
+              { key: "claimed" as const, label: `已盖章 ${claimedCount}` },
+              { key: "auto" as const, label: `自动签 ${autoFilterCount}` },
+            ]}
+          />
+
           <Button
             kind="primary"
+            size="sm"
             icon="check"
-            disabled={busy || !summary.ready}
+            disabled={busy || claimableReadyCount === 0}
             loading={activity?.kind === "claim"}
-            onClick={() => void run()}
+            onClick={() => void runClaim()}
           >
-            {summary.ready > 0 ? `一键签到 ${summary.ready} 个` : "一键签到"}
+            {claimableReadyCount > 0 ? `一键盖章 (${claimableReadyCount})` : "一键盖章"}
           </Button>
         </div>
-      </div>
-    </Card>
+      </Card>
 
-    {/* R1-07 状态分段筛选条 + 重置时间 + 批量管理 */}
-    <div className="flex flex-wrap items-center gap-2.5">
-      <Tabs
-        style="segment"
-        value={selection.active ? "all" : statusFilter}
-        onChange={(next) => { if (!selection.active) setStatusFilter(next) }}
-        items={[
-          { key: "all" as const, label: `全部 ${CHECKIN_EDITIONS.length}` },
-          { key: "ready" as const, label: `可签到 ${readyEditionsCount}` },
-          { key: "claimed" as const, label: `已签到 ${claimedEditionsCount}` },
-          { key: "auto" as const, label: `无需签到 ${autoCount}` },
-        ]}
-      />
-      <span className="text-xs text-jn-text-3">今天 00:00 重置 · {zoneName(localZone())}时区</span>
-      <span className="min-w-0 flex-1" />
-      <div data-checkin-batch-toolbar className="flex flex-wrap items-center justify-end gap-2">
-        <AccountBatchToolbar selection={selection} total={accounts.length} disabled={operationBusy || !loaded} onDelete={() => {
-          if (operating.current) return
-          const targets = accounts.filter(account => selection.selected.has(account.id)).map(account => {
-            const entry = CHECKIN_EDITIONS.find(item => item.platform === account.platform && item.edition === account.edition)
-            return { id: account.id, label: checkinAccountLabel(account, hidden), provider: entry ? `${entry.name} ${entry.region}` : "版本未识别", current: account.id.startsWith("monitor:native:") }
-          })
-          if (!targets.length) return
-          batchTargetsRef.current = targets
-          setBatchTargets(targets)
-        }} />
-      </div>
-    </div>
+      {error && (
+        <Banner tone="warning" action={<Button size="sm" kind="danger" disabled={busy} onClick={() => void refresh()}>重新读取</Button>}>
+          {error}
+        </Banner>
+      )}
 
-    {error && (
-      <Banner tone="warning" action={<Button size="sm" kind="danger" disabled={busy} onClick={() => void refresh()}>重新读取</Button>}>
-        {error}
-      </Banner>
-    )}
-
-    {!loaded && busy ? (
-      <Card><SkeletonLines lines={4} /></Card>
-    ) : (
-      <>
-        {unresolved.length > 0 && (
-          <Banner tone="warning" action={selection.active ? undefined : <Button size="sm" kind="ghost" disabled={busy} onClick={() => openConnection("claude")}>连接账号</Button>}>
-            {unresolved.length} 个账号的版本无法核实，请重新授权对应版本。
-          </Banner>
-        )}
-
-        {visibleEditions.length === 0 ? (
-          <Card>
-            <EmptyState
-              icon="check"
-              title="当前筛选下没有平台"
-              reason="切换筛选分类，或点击「全部」查看全部签到平台。"
-              action={<Button kind="soft" size="sm" onClick={() => setStatusFilter("all")}>查看全部</Button>}
-            />
-          </Card>
-        ) : (
-          <div className="grid grid-cols-1 gap-3.5 @[560px]:grid-cols-2 @[780px]:grid-cols-3 @[1040px]:grid-cols-4">
-            {visibleEditions.map(entry => {
-              const rows = accounts.filter(account => account.platform === entry.platform && account.edition === entry.edition)
-              const displayed = selection.active ? rows : uniqueCheckinAccounts(rows.filter(account => account.connection_status !== "paused"))
-              return <CheckinCard key={entry.id} entry={entry} accounts={displayed} paused={selection.active ? 0 : rows.filter(account => account.connection_status === "paused").length} busy={busy} selection={selection} selectionDisabled={operationBusy} hidden={hidden} active={active} onConnect={() => openConnection(connectionProviderId({ platformId: entry.platform, edition: entry.edition }))} onQuery={account => void queryOne(account)} onClaim={account => void run(account)} onRemove={account => { if (operating.current) return; removingAccountRef.current = account; setRemovingAccount(account); setRemoveError(null) }} onOpenZcodeClient={() => void openZcodeClient()} />
-            })}
-          </div>
-        )}
-
-        <Card header={<CardTitle hint="每次领取或查询成功后会追加一条">最近签到记录</CardTitle>}>
-          {!records.length ? (
-            <EmptyState
-              icon="check"
-              title="还没有签到记录"
-              reason="在任一供应商卡片上点「签到」或「刷新状态」后，结果会记在这里。"
-            />
-          ) : (
-            <ol className="flex max-h-64 flex-col gap-1 overflow-auto">
-              {records.map(record => {
-                const entry = CHECKIN_EDITIONS.find(e => e.platform === record.platform && e.edition === record.edition)
-                const claimed = record.outcome.state === "claimed"
-                return (
-                  <li key={record.id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 rounded-jn-block px-2 py-2.5">
-                    <div className="flex min-w-0 flex-1 flex-col gap-1">
-                      <span className="break-words text-[13px] text-jn-text">
-                        {entry ? `${entry.name} ${entry.region}` : record.platform} · {hidden ? "账号已隐藏" : record.name}
-                      </span>
-                      <span className={cn("break-words text-[11px] leading-relaxed", claimed ? "text-jn-primary-ink" : "text-jn-text-3")}>
-                        {record.outcome.message}{record.outcome.reward !== null && ` · ${rewardLabel(record.outcome)}`}
-                      </span>
-                    </div>
-                    <time dateTime={new Date(record.created_ms).toISOString()} className="shrink-0 font-mono text-[11px] text-jn-text-3">
-                      {new Date(record.created_ms).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
-                    </time>
-                  </li>
-                )
-              })}
-            </ol>
+      {!loaded && busy ? (
+        <Card><SkeletonLines lines={4} /></Card>
+      ) : (
+        <>
+          {unresolved.length > 0 && (
+            <Banner tone="warning" action={selection.active ? undefined : <Button size="sm" kind="ghost" disabled={busy} onClick={() => openConnection("claude")}>连接账号</Button>}>
+              {unresolved.length} 个账号的版本无法核实，请重新授权对应版本。
+            </Banner>
           )}
-        </Card>
-      </>
-    )}
 
-    {connecting && <div data-checkin-connect-dialog><AccountConnectDialog platform={connecting} onClose={() => { connectingRef.current = null; setConnecting(null); if (pendingRefresh.current) void refresh() }} onSaved={() => { pendingRefresh.current = true }} /></div>}
-    {choosingProvider && <CheckinProviderDialog onClose={() => { choosingProviderRef.current = false; setChoosingProvider(false); if (pendingRefresh.current) void refresh() }} onPick={provider => { choosingProviderRef.current = false; setChoosingProvider(false); openConnection(provider) }} />}
-    {removingAccount && <CheckinRemoveAccountDialog account={checkinAccountLabel(removingAccount, hidden)} busy={removing} error={removeError} onClose={closeRemove} onConfirm={() => void removeAccount()} />}
-    {batchTargets && <BatchAccountDeleteDialog targets={batchTargets} hidden={hidden} onClose={closeBatch} onConfirm={removeSelected} />}
-  </section>
+          {/* 竖版光泽礼券网格：锁定 224–246px × 348px 竖长比例，只展示已连接账号 + 末尾添加卡 */}
+          {visibleCoupons.length === 0 && (statusFilter !== "all" || selection.active) ? (
+            <Card>
+              <EmptyState
+                icon="check"
+                title="当前筛选下没有礼券卡"
+                reason="切换上方筛选分类，或点击「全部」查看全部已连接账号。"
+                action={<Button kind="soft" size="sm" onClick={() => setStatusFilter("all")}>查看全部</Button>}
+              />
+            </Card>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 px-1.5 pt-1.5 pb-4 @[480px]:grid-cols-2 @[720px]:grid-cols-3 @[940px]:grid-cols-4 @[1240px]:grid-cols-5 @[1500px]:grid-cols-6">
+              {visibleCoupons.map((item) => (
+                <CheckinCouponCard
+                  key={item.key}
+                  item={item}
+                  autoGlobalEnabled={autoEnabled}
+                  freshStamp={item.account ? freshStamps.has(item.account.id) : false}
+                  busy={busy}
+                  hidden={hidden}
+                  selection={selection}
+                  selectionDisabled={operationBusy}
+                  onConnect={() => openConnection(connectionProviderId({ platformId: item.entry.platform, edition: item.entry.edition }))}
+                  onQuery={(acc) => void queryOne(acc)}
+                  onClaim={(acc) => void runClaim(acc)}
+                  onToggleAccountAuto={(acc) => void toggleAccountAuto(acc)}
+                  onOpenDetails={(acc) => setDetailsAccount({ account: acc, entry: item.entry })}
+                  onRemove={(acc) => {
+                    if (operating.current) return
+                    removingAccountRef.current = acc
+                    setRemovingAccount(acc)
+                    setRemoveError(null)
+                  }}
+                  onOpenZcodeClient={() => void openZcodeClient()}
+                />
+              ))}
+
+              {/* 末位虚线引导卡：+ 添加签到账号（与已连接礼券同宽同高） */}
+              {statusFilter === "all" && !selection.active && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => { choosingProviderRef.current = true; setChoosingProvider(true) }}
+                  className="jn-coupon-add jn-interactive flex h-[348px] flex-col items-center justify-center gap-2.5 whitespace-normal rounded-[22px] p-5 text-center disabled:opacity-45"
+                >
+                  <span className="grid size-[46px] place-items-center rounded-[15px] border border-jn-primary-soft bg-jn-surface text-jn-primary shadow-[0_4px_12px_rgba(22,168,98,0.14)]">
+                    <Icon name="add" size="md" />
+                  </span>
+                  <span className="text-[14px] font-bold text-jn-text">添加签到账号</span>
+                  <span className="max-w-[186px] whitespace-normal text-[11px] leading-relaxed text-jn-text-3">
+                    支持连接同一平台的多个独立账号，分别追踪每日积分、Credits 与礼包。
+                  </span>
+                  <span className="jn-coupon-btn-mint mt-1 inline-flex h-7 items-center gap-1 rounded-full px-3 text-[11px] font-semibold">
+                    <Icon name="add" size="xs" />
+                    选择供应商连接
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* 下层通栏：签到与自动巡检日志舱（可折叠 + 4 档筛选） */}
+          <Card className="gap-2.5 p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <Icon name="listChecks" size="sm" className="shrink-0 text-jn-primary" />
+              <span className="text-[13.5px] font-bold text-jn-text">签到与自动巡检日志</span>
+              <Count>{filteredRecords.length}</Count>
+              <Tabs
+                style="segment"
+                value={logFilter}
+                onChange={setLogFilter}
+                items={[
+                  { key: "all" as const, label: "全部" },
+                  { key: "today" as const, label: "今日入账" },
+                  { key: "errors" as const, label: "异常阻断" },
+                  { key: "history" as const, label: "历史记录" },
+                ]}
+              />
+              <span className="min-w-0 flex-1" />
+              <button
+                type="button"
+                onClick={() => setLogOpen((v) => !v)}
+                className="jn-interactive inline-flex h-7 items-center gap-1 rounded-full bg-jn-well px-3 text-[11.5px] font-medium text-jn-text-2 hover:text-jn-text"
+              >
+                {logOpen ? "收起日志" : "展开日志"}
+                <Icon name={logOpen ? "collapse" : "expand"} size="xs" />
+              </button>
+            </div>
+
+            <Collapse open={logOpen}>
+              {filteredRecords.length === 0 ? (
+                <p className="py-5 text-center text-xs text-jn-text-3">
+                  {records.length === 0 ? "在任一礼券卡上点「立即签到盖章」或等待自动巡检后，记录会显示在这里。" : "当前筛选下没有签到记录。"}
+                </p>
+              ) : (
+                <ol className="flex max-h-60 flex-col gap-1.5 overflow-y-auto pt-1 pr-0.5">
+                  {filteredRecords.map((record) => {
+                    const entry = CHECKIN_EDITIONS.find((e) => e.platform === record.platform && e.edition === record.edition)
+                    const claimed = record.outcome.state === "claimed"
+                    const unauthorized = record.outcome.state === "unauthorized"
+                    const isZcode = record.platform === "zcode"
+                    const isAuto = record.source === "auto"
+                    const pillTone: StatusTone = claimed ? "success" : isZcode ? "info" : unauthorized ? "warning" : "neutral"
+                    const pillText = claimed
+                      ? (isAuto ? "自动盖章" : "手动盖章")
+                      : isZcode
+                        ? "礼包提醒"
+                        : unauthorized
+                          ? "异常阻断"
+                          : STATE_LABELS[record.outcome.state]
+                    const isToday = record.created_ms >= todayMidnightMs
+                    const timeStr = isToday
+                      ? `今天 ${new Date(record.created_ms).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`
+                      : new Date(record.created_ms).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+                    return (
+                      <li
+                        key={record.id}
+                        className={cn(
+                          "flex flex-wrap items-center gap-2.5 rounded-[12px] px-3 py-2 text-xs",
+                          unauthorized ? "bg-jn-warning-soft/55" : claimed ? "bg-jn-primary-wash/55" : "bg-jn-well",
+                        )}
+                      >
+                        <time dateTime={new Date(record.created_ms).toISOString()} className="w-[84px] shrink-0 font-mono text-[11px] text-jn-text-3">
+                          {timeStr}
+                        </time>
+                        <StatusPill tone={pillTone}>{pillText}</StatusPill>
+                        <span className="font-semibold text-jn-text">
+                          {entry ? `${entry.name} ${entry.region}` : record.platform}
+                        </span>
+                        <span className="font-mono text-[11px] text-jn-text-3">
+                          {hidden ? "账号已隐藏" : record.name}
+                        </span>
+                        <span className="min-w-[160px] flex-1 truncate text-[11.5px] text-jn-text-2" title={record.outcome.message}>
+                          {record.outcome.message}
+                        </span>
+                        {record.outcome.reward !== null ? (
+                          <span className="tnum shrink-0 font-mono text-[11.5px] font-bold text-jn-primary-ink">
+                            +{rewardLabel(record.outcome)}
+                          </span>
+                        ) : unauthorized ? (
+                          <button
+                            type="button"
+                            onClick={() => openConnection(connectionProviderId({ platformId: record.platform, edition: record.edition }))}
+                            className="shrink-0 font-semibold text-jn-warning hover:underline"
+                          >
+                            重新登录 →
+                          </button>
+                        ) : null}
+                      </li>
+                    )
+                  })}
+                </ol>
+              )}
+            </Collapse>
+          </Card>
+        </>
+      )}
+
+      {detailsAccount && (
+        <CheckinAccountDetailsDialog
+          open
+          onOpenChange={(open) => { if (!open) setDetailsAccount(null) }}
+          accountId={detailsAccount.account.id}
+          statistics={detailsAccount.account.statistics}
+          official={currentOutcome(detailsAccount.account).official_statistics}
+          identityKey={detailsAccount.account.connection_status === "paused" ? null : detailsAccount.entry.manual ? detailsAccount.account.account_key : detailsAccount.account.account ?? null}
+          active={active}
+          showHistory={detailsAccount.entry.manual}
+          accountLabel={checkinAccountLabel(detailsAccount.account, hidden)}
+          providerLabel={`${detailsAccount.entry.name} ${detailsAccount.entry.region}`}
+          statusMessage={detailsAccount.account.connection_status === "paused" ? "已暂停查询，配置与历史保留。" : detailsAccount.account.checked_at === null ? "还没有查询过签到状态" : currentOutcome(detailsAccount.account).message}
+          removeDisabled={busy}
+          onRemove={() => {
+            const target = detailsAccount.account
+            setDetailsAccount(null)
+            removingAccountRef.current = target
+            setRemovingAccount(target)
+            setRemoveError(null)
+          }}
+        />
+      )}
+
+      {connecting && (
+        <div data-checkin-connect-dialog>
+          <AccountConnectDialog
+            platform={connecting}
+            onClose={() => { connectingRef.current = null; setConnecting(null); if (pendingRefresh.current) void refresh() }}
+            onSaved={() => { pendingRefresh.current = true }}
+          />
+        </div>
+      )}
+      {choosingProvider && (
+        <CheckinProviderDialog
+          onClose={() => { choosingProviderRef.current = false; setChoosingProvider(false); if (pendingRefresh.current) void refresh() }}
+          onPick={(provider) => { choosingProviderRef.current = false; setChoosingProvider(false); openConnection(provider) }}
+        />
+      )}
+      {removingAccount && (
+        <CheckinRemoveAccountDialog
+          account={checkinAccountLabel(removingAccount, hidden)}
+          busy={removing}
+          error={removeError}
+          onClose={closeRemove}
+          onConfirm={() => void removeAccount()}
+        />
+      )}
+      {batchTargets && (
+        <BatchAccountDeleteDialog
+          targets={batchTargets}
+          hidden={hidden}
+          onClose={closeBatch}
+          onConfirm={removeSelected}
+        />
+      )}
+    </section>
+  )
 }
-
 
 /**
- * ZCode 的「签到」实际是礼包领取：文案如实区分，不把领取说成每日签到（鼠鼠 2026-11-19）。
- *
- * 而且 **Jolu 不代领**：ZCode 领取接口要求阿里云人机验证（`code 3007`），验证 token
- * 只能在浏览器环境里生成。所以这里的动作是「去 ZCode 领取」——点开客户端让用户自己领，
- * 不假装能在这里完成（`unsupported` 状态如实表达「不在 Jolu 职责内」）。
+ * 单张竖版光泽礼券卡（融合 I-Fusion：三类机制诚实区分 + 左右撕票齿口 + 双圈圆章落印）。
  */
-const claimVerb = (platform: string) => (platform === "zcode" ? "去 ZCode 领取" : "签到")
-const claimedLabel = (platform: string) => (platform === "zcode" ? "本批已领取" : "本轮已签到")
-
-function failedUpdate(account: CheckinAccount, message: string, state: "failed" | "unknown" = "failed"): CheckinUpdate {
-  return { id: account.id, account_key: null, account: null, checked_at: Date.now(), statistics: null, outcome: { state, message, reward: null, unit: account.outcome.unit, period_key: null, reset_at: null } }
-}
-
-function CheckinCard({ entry, accounts, paused, busy, hidden, active, onConnect, onQuery, onClaim, onRemove, onOpenZcodeClient, selection, selectionDisabled }: {
-  entry: CheckinEdition; accounts: CheckinAccount[]; paused: number; busy: boolean; hidden: boolean; active: boolean
-  onConnect: () => void; onQuery: (account: CheckinAccount) => void; onClaim: (account: CheckinAccount) => void
+function CheckinCouponCard({
+  item,
+  autoGlobalEnabled,
+  freshStamp,
+  busy,
+  hidden,
+  selection,
+  selectionDisabled,
+  onConnect,
+  onQuery,
+  onClaim,
+  onToggleAccountAuto,
+  onOpenDetails,
+  onRemove,
+  onOpenZcodeClient,
+}: {
+  item: CouponItem
+  autoGlobalEnabled: boolean
+  freshStamp: boolean
+  busy: boolean
+  hidden: boolean
+  selection: AccountSelection
+  selectionDisabled: boolean
+  onConnect: () => void
+  onQuery: (account: CheckinAccount) => void
+  onClaim: (account: CheckinAccount) => void
+  onToggleAccountAuto: (account: CheckinAccount) => void
+  onOpenDetails: (account: CheckinAccount) => void
   onRemove: (account: CheckinAccount) => void
-  /** 「去 ZCode 领取」：打开客户端（领取需要人机验证，Jolu 不代领） */
   onOpenZcodeClient: () => void
-  selection: AccountSelection; selectionDisabled: boolean
 }) {
-  const [detailsAccountId, setDetailsAccountId] = useState<string | null>(null)
-  useEffect(() => {
-    if (detailsAccountId && (!active || !accounts.some(account => account.id === detailsAccountId))) setDetailsAccountId(null)
-  }, [active, accounts, detailsAccountId])
-  // 卡片用统一的 Card 外壳（圆角 24、1px jn-line、软阴影），不再自己写 jolu-card。
-  return <Card aria-label={`${entry.name} ${entry.region}`} data-checkin-edition={entry.id} className="min-h-[210px] gap-2.5">
-    <header className="flex items-center justify-between gap-2">
-      <h2 className="flex min-w-0 items-center gap-2.5 text-sm font-semibold text-jn-text">
-        <PlatformLogo platform={entry.platform} size={22} />
-        <span className="truncate">{entry.name}</span>
-      </h2>
-      <Tag>{entry.region}</Tag>
-    </header>
+  const { entry, account, pausedCount } = item
+  const isZcode = entry.platform === "zcode"
+  const outcome = account ? currentOutcome(account) : null
+  const ready = outcome?.state === "ready"
+  const claimed = outcome?.state === "claimed"
+  const unauthorized = outcome?.state === "unauthorized"
+  const accountPaused = account?.connection_status === "paused"
+  const label = account ? checkinAccountLabel(account, hidden) : (pausedCount ? `${pausedCount} 个账号已暂停` : "尚未连接账号")
+  const accountAuto = account ? (account.auto_checkin ?? true) : false
+  const autoSlot = entry.platform === "qoder" ? "10:05 档" : "00:05 档"
 
-    {!entry.manual && !accounts.length ? (
-      <>
-        <p className="text-[11px] text-jn-text-3">{entry.platform === "workbuddy" ? "自动活跃奖励" : "暂未开放"}</p>
-        <p className="text-2xl font-bold text-jn-text">{entry.platform === "workbuddy" ? "无需签到" : "—"}</p>
-        <p className="text-[11px] leading-relaxed text-jn-text-3">{entry.description}</p>
-        <Button kind="ghost" size="sm" className="mt-auto w-full" disabled>
-          {entry.platform === "workbuddy" ? "无需手动领取" : "暂未开放"}
-        </Button>
-      </>
-    ) : !accounts.length ? (
-      <>
-        <p className="text-[11px] text-jn-text-3">{paused ? `${paused} 个账号已暂停连接` : "尚未连接账号"}</p>
-        <p className="text-2xl font-bold text-jn-text">
-          {entry.platform === "qoder" ? "每日 Credits" : entry.platform === "zcode" ? "礼包额度" : "每日积分"}
-        </p>
-        <p className="text-[11px] leading-relaxed text-jn-text-3">{entry.description}</p>
-        <Button kind="soft" size="sm" className="mt-auto w-full" disabled={busy} onClick={() => onConnect()}>
-          {paused ? "管理连接" : "去连接"}
-        </Button>
-      </>
-    ) : (
-      <div className="flex flex-1 flex-col gap-3.5">
-        {accounts.map(account => {
-          const outcome = currentOutcome(account)
-          const ready = outcome.state === "ready", claimed = outcome.state === "claimed"
-          const accountPaused = account.connection_status === "paused"
-          const label = checkinAccountLabel(account, hidden)
-          const verb = claimVerb(entry.platform)
-          const actionLabel = accountPaused ? "已暂停" : !entry.manual ? entry.platform === "workbuddy" ? "无需手动领取" : "暂未开放" : ready ? verb : claimed ? claimedLabel(entry.platform) : outcome.state === "unauthorized" ? "更新登录" : outcome.state === "inactive" ? "活动未开放" : STATE_LABELS[outcome.state]
-          // ZCode 的 unsupported 不是「不能点」而是「去客户端领」：可点，点了打开 ZCode
-          const zcodeClient = entry.platform === "zcode" && outcome.state === "unsupported"
-          const action = (
-            <Button
-              size="sm"
-              kind={ready || claimed ? "soft" : "ghost"}
-              className="min-w-0 flex-1"
-              disabled={busy || accountPaused || !entry.manual || claimed || (outcome.state === "unsupported" && !zcodeClient) || outcome.state === "inactive"}
-              aria-label={`${entry.name} ${entry.region} ${label} ${ready ? verb : claimed ? claimedLabel(entry.platform) : outcome.state === "unauthorized" ? "更新登录" : "查询状态"}`}
-              onClick={() => zcodeClient ? onOpenZcodeClient() : ready ? onClaim(account) : outcome.state === "unauthorized" ? onConnect() : onQuery(account)}
-            >
-              {actionLabel}
-            </Button>
-          )
-          const deleteAction = (
-            <Button size="sm" kind="danger" aria-label={`删除账号 ${label}`} disabled={busy} onClick={() => onRemove(account)}>
-              删除
-            </Button>
-          )
-          return (
-            <div
-              key={account.id}
-              data-checkin-account={account.id}
-              className={cn(
-                "flex flex-1 flex-col gap-2",
-                // 批量选择：选中的行加一圈主色描边，未选中的不加——用边框而不是底色，
-                // 避免与卡片自己的底色叠成第三种颜色
-                selection.active && "rounded-jn-block border p-2",
-                selection.active && (selection.selected.has(account.id) ? "border-jn-primary" : "border-transparent"),
-              )}
-            >
-              <div className="flex items-start gap-2">
-                {selection.active && (
-                  <Checkbox
-                    label={`选择账号 ${label}`}
-                    checked={selection.selected.has(account.id)}
-                    disabled={selectionDisabled}
-                    onChange={() => selection.toggle(account.id)}
-                    className="mt-0.5"
-                  />
-                )}
-                <span className="min-w-0 flex-1 break-all text-[11px] text-jn-text-3">账号：{label}</span>
-                {accountPaused && <Tag>已暂停</Tag>}
-              </div>
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <p className={cn("font-mono text-2xl font-bold tabular-nums", ready || claimed ? "text-jn-primary-ink" : "text-jn-text")}>
-                  {!entry.manual ? (entry.platform === "workbuddy" ? "自动活跃奖励" : "暂未开放") : outcome.reward !== null ? rewardLabel(outcome) : claimed ? "已领取" : "—"}
-                </p>
-                {entry.manual && (
-                  <span className="text-[11px] text-jn-text-3">{entry.platform === "zcode" ? "本批领取额度" : "今日签到奖励"}</span>
-                )}
-              </div>
-              <CheckinAccountStats
-                key={`${account.id}:${account.account_key ?? account.account ?? "unknown"}`}
-                accountId={account.id}
-                statistics={account.statistics}
-                official={outcome.official_statistics}
-                identityKey={accountPaused ? null : entry.manual ? account.account_key : account.account ?? null}
-                active={active}
-                showHistory={entry.manual}
-                accountLabel={label}
-                providerLabel={`${entry.name} ${entry.region}`}
-                statusMessage={accountPaused ? "已暂停查询，配置与历史保留。" : account.checked_at === null ? "还没有查询过签到状态" : outcome.message}
-                detailsOpen={detailsAccountId === account.id}
-                onDetailsOpenChange={open => setDetailsAccountId(open ? account.id : null)}
-                action={action}
-                deleteAction={deleteAction}
-              />
+  const weekStat = account ? checkinPeriodDisplay(account.statistics, "week", outcome?.official_statistics) : null
+  const monthStat = account ? checkinPeriodDisplay(account.statistics, "month", outcome?.official_statistics) : null
+  const rawWeekDays = account?.statistics?.week.days ?? outcome?.official_statistics?.week?.days ?? 0
+  const litDots = Math.max(0, Math.min(7, Number.isFinite(rawWeekDays) ? rawWeekDays : 0))
+
+  const couponTone = unauthorized
+    ? "warning"
+    : isZcode
+      ? "zcode"
+      : !entry.manual
+        ? (entry.platform === "workbuddy" ? "auto-active" : "inactive")
+        : ready
+          ? "ready"
+          : entry.platform === "workbuddy"
+            ? "claimed-teal"
+            : "claimed"
+
+  const checkedTimeText = account?.checked_at
+    ? new Date(account.checked_at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
+    : "今日"
+
+  return (
+    <article
+      aria-label={`${entry.name} ${entry.region}`}
+      data-checkin-edition={entry.id}
+      data-checkin-account={account?.id}
+      data-coupon-tone={couponTone}
+      className={cn(
+        "jn-coupon-card group relative flex h-[348px] min-w-0 flex-col justify-between overflow-hidden rounded-[22px] border-[1.5px] px-[15px] pt-[17px] pb-[14px]",
+        selection.active && account && selection.selected.has(account.id) && "ring-2 ring-jn-primary ring-inset",
+      )}
+    >
+      {/* 材质层：高光内框 + 票顶挂孔 + 右上珠光球 + 悬停移光 24° 主/副高光束 + 品牌柔雾水印 */}
+      <span aria-hidden className="pointer-events-none absolute inset-[1px] rounded-[21px] border border-white/85 dark:border-white/12" />
+      <span aria-hidden className="pointer-events-none absolute top-[7px] left-1/2 h-[4.5px] w-9 -translate-x-1/2 rounded-full border border-white/85 bg-black/[0.07] dark:border-white/12 dark:bg-white/12" />
+      <span aria-hidden className="jn-coupon-orb pointer-events-none absolute -top-[56px] -right-[42px] h-[186px] w-[196px] rounded-full" />
+      <span aria-hidden className="jn-coupon-glare jn-coupon-glare-main pointer-events-none absolute -top-[48px] left-[16px] h-[460px] w-[86px] rotate-[24deg]" />
+      <span aria-hidden className="jn-coupon-glare jn-coupon-glare-sub pointer-events-none absolute -top-[48px] left-[120px] h-[460px] w-[22px] rotate-[24deg]" />
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute right-[-8px] top-[116px] -rotate-[11deg] transition-transform duration-300 group-hover:scale-105",
+          entry.platform === "qoder"
+            ? "opacity-[0.07] blur-[1.5px]"
+            : isZcode
+              ? "opacity-[0.12] blur-[2px]"
+              : "opacity-[0.15] blur-[9px]",
+        )}
+      >
+        <PlatformLogo platform={entry.platform} size={120} />
+      </span>
+
+      {/* 1 · 礼券头部：瓷感图标 + 完整平台/版本标题 + 账号 + 自动签胶囊行（操作钮放右侧不挤标题） */}
+      <div className="relative z-10 flex flex-col gap-2">
+        <div className="flex items-start gap-2">
+          {selection.active && account && (
+            <Checkbox
+              label={`选择账号 ${label}`}
+              checked={selection.selected.has(account.id)}
+              disabled={selectionDisabled}
+              onChange={() => selection.toggle(account.id)}
+              className="mt-1"
+            />
+          )}
+          <span className="grid size-8 shrink-0 place-items-center rounded-[10px] border border-white/90 bg-jn-surface shadow-[0_3px_10px_rgba(11,31,21,0.08)] dark:border-white/12">
+            <PlatformLogo platform={entry.platform} size={18} />
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-[13.5px] leading-snug font-bold text-jn-text">{entry.name}</span>
+              <span className="shrink-0 rounded-full bg-jn-surface/85 px-1.5 py-[1px] text-[10px] font-medium text-jn-text-3 shadow-[0_1px_2px_rgba(11,31,21,0.04)]">
+                {entry.region}
+              </span>
             </div>
-          )
-        })}
-        {paused > 0 && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onConnect()}
-            className="jn-interactive text-left text-[11px] text-jn-text-3 underline underline-offset-2 disabled:opacity-45"
-          >
-            另有 {paused} 个账号已暂停连接
-          </button>
+            <span className="truncate font-mono text-[10.5px] text-jn-text-3" title={hidden ? undefined : label}>
+              {label}
+            </span>
+          </div>
+        </div>
+
+        {/* 机制胶囊 + 右侧轻量详情/删除图标（不挤压首行标题） */}
+        <div className="flex min-w-0 items-center justify-between gap-1.5">
+          {isZcode ? (
+            <span className="inline-flex min-w-0 items-center gap-1 truncate rounded-full border border-jn-info/25 bg-jn-info-soft/90 px-2 py-0.5 text-[10.5px] font-semibold text-jn-info">
+              <Icon name="gift" size="xs" className="shrink-0" />
+              <span className="truncate">{claimed ? "本批礼包已领取" : ready || outcome?.state === "unsupported" ? "新礼包 · 客户端领" : "活动礼包检测"}</span>
+            </span>
+          ) : !entry.manual ? (
+            <span className={cn(
+              "inline-flex min-w-0 items-center gap-1 truncate rounded-full border px-2 py-0.5 text-[10.5px] font-semibold",
+              entry.platform === "workbuddy"
+                ? "border-jn-info/20 bg-jn-surface/85 text-jn-info"
+                : "border-jn-line bg-jn-surface/80 text-jn-text-2",
+            )}>
+              <Icon name="spark" size="xs" className="shrink-0" />
+              <span className="truncate">{entry.platform === "workbuddy" ? "活跃任务自动结算" : "官方未开放每日签到"}</span>
+            </span>
+          ) : account ? (
+            unauthorized ? (
+              <span className="inline-flex min-w-0 items-center gap-1 truncate rounded-full border border-jn-warning/35 bg-jn-warning-soft/90 px-2 py-0.5 text-[10.5px] font-semibold text-jn-warning">
+                <Icon name="warning" size="xs" className="shrink-0" />
+                <span className="truncate">登录过期 · 自动签暂停</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onToggleAccountAuto(account)}
+                className={cn(
+                  "jn-interactive inline-flex min-w-0 items-center gap-1 truncate rounded-full border px-2 py-0.5 text-[10.5px] font-semibold",
+                  accountAuto && autoGlobalEnabled
+                    ? "border-jn-primary/30 bg-jn-surface/88 text-jn-primary-ink"
+                    : "border-jn-line bg-jn-surface/80 text-jn-text-3 hover:text-jn-text",
+                )}
+              >
+                <Icon name={accountAuto ? "check" : "clock"} size="xs" className="shrink-0" />
+                <span className="truncate">
+                  {accountAuto
+                    ? (autoGlobalEnabled ? `自动签 · ${autoSlot}` : "待开自动总开关")
+                    : "自动签：未开"}
+                </span>
+              </button>
+            )
+          ) : <span />}
+
+          {account && !selection.active && (
+            <div className="flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                aria-label={`查看详情 ${label}`}
+                title="查看详情与统计"
+                onClick={() => onOpenDetails(account)}
+                className="jn-interactive grid size-5.5 place-items-center rounded-[6px] bg-jn-surface/75 text-jn-text-3 hover:bg-jn-surface hover:text-jn-text"
+              >
+                <Icon name="fileText" size="xs" />
+              </button>
+              <button
+                type="button"
+                aria-label={`删除账号 ${label}`}
+                title="删除账号"
+                disabled={busy}
+                onClick={() => onRemove(account)}
+                className="jn-interactive grid size-5.5 place-items-center rounded-[6px] bg-jn-surface/75 text-jn-text-3 hover:bg-jn-danger-soft hover:text-jn-danger disabled:opacity-45"
+              >
+                <Icon name="delete" size="xs" />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 2 · 中部奖励主数字 + 右侧翡翠墨晕双圈圆章 / 可点击待盖章虚线靶圈 */}
+      <div className="relative z-10 flex min-h-[92px] items-center justify-between gap-2 py-1">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="text-[10.5px] text-jn-text-3">
+            {!entry.manual
+              ? (entry.platform === "workbuddy" ? "奖励结算方式" : "区域策略")
+              : isZcode
+                ? "本批活动额度"
+                : claimed
+                  ? "今日已入账"
+                  : "今日可领奖励"}
+          </span>
+          <div className="flex items-baseline gap-1">
+            {!entry.manual ? (
+              <span className="text-[22px] leading-tight font-bold text-jn-text">
+                {entry.platform === "workbuddy" ? "自动入账" : "无需签到"}
+              </span>
+            ) : account && outcome?.reward !== null && outcome?.reward !== undefined ? (
+              <>
+                <span className={cn(
+                  "tnum font-mono text-[26px] leading-tight font-extrabold tracking-tight",
+                  unauthorized ? "text-jn-text" : isZcode ? "text-jn-info" : "text-jn-primary-ink",
+                )}>
+                  {isZcode ? compactNumber(outcome.reward) : `+${compactNumber(outcome.reward)}`}
+                </span>
+                <span className="text-[11px] font-semibold text-jn-text-2">{outcome.unit}</span>
+              </>
+            ) : (
+              <span className="font-mono text-[22px] leading-tight font-bold text-jn-text">
+                {claimed ? "已领取" : entry.platform === "qoder" ? "+Credits" : isZcode ? "礼包额度" : "+积分"}
+              </span>
+            )}
+          </div>
+          <span className={cn("truncate text-[10.5px]", unauthorized ? "font-medium text-jn-warning" : "text-jn-text-3")}>
+            {unauthorized ? "凭证已过期，重登后恢复领取" : entry.description}
+          </span>
+        </div>
+
+        {/* 双圈翡翠墨晕圆章 / 待盖章虚线靶圈（仅手动每日签到平台展示印章，ZCode 与免签不伪造盖章） */}
+        {entry.manual && !isZcode && account && (
+          claimed ? (
+            <div className="relative flex size-[86px] shrink-0 items-center justify-center">
+              <span aria-hidden className="jn-coupon-stamp-halo pointer-events-none absolute -inset-2.5 rounded-full" />
+              <StampDrop fresh={freshStamp}>
+                <div
+                  aria-label="已签到圆章"
+                  className="jn-coupon-stamp grid size-[82px] rotate-[10deg] place-items-center rounded-full"
+                >
+                  <div className="flex size-[68px] flex-col items-center justify-center rounded-full border border-dashed border-jn-primary/70 text-center">
+                    <span className="text-[11px] leading-none font-extrabold tracking-wide text-jn-primary-ink">已盖章</span>
+                    <span className="mt-1 font-mono text-[9.5px] leading-none font-semibold text-jn-primary">{checkedTimeText}</span>
+                  </div>
+                </div>
+              </StampDrop>
+            </div>
+          ) : ready ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onClaim(account)}
+              title="点击立即签到盖章"
+              className="jn-interactive relative grid size-[80px] shrink-0 place-items-center rounded-full border-[1.5px] border-dashed border-jn-primary/45 bg-jn-surface/60 text-center hover:border-jn-primary hover:bg-jn-surface/85 disabled:opacity-50"
+            >
+              <span aria-hidden className="pointer-events-none absolute inset-[6px] rounded-full border border-jn-primary/20" />
+              <span className="flex flex-col items-center gap-0.5">
+                <Icon name="check" size="xs" className="text-jn-primary" />
+                <span className="text-[10.5px] font-bold text-jn-primary-ink">待盖章</span>
+              </span>
+            </button>
+          ) : null
         )}
       </div>
-    )}
-  </Card>
+
+      {/* 3 · 撕票齿口虚线 + 悬浮磨砂下联副券操作舱 */}
+      <div className="relative z-10 flex flex-col gap-2.5">
+        <div className="relative flex items-center">
+          <span aria-hidden className="absolute -left-[22px] size-3.5 rounded-full border border-jn-line bg-jn-stage" />
+          <div className="w-full border-t border-dashed border-black/12 dark:border-white/14" />
+          <span aria-hidden className="absolute -right-[22px] size-3.5 rounded-full border border-jn-line bg-jn-stage" />
+        </div>
+
+        <div className="jn-coupon-cabin flex flex-col gap-2 rounded-[14px] p-2.5">
+          {account && entry.manual && !isZcode ? (
+            <div className="flex items-center justify-between gap-1.5 text-[10px]">
+              <div className="flex shrink-0 items-center gap-[3px]" aria-label={`本周已签 ${litDots} 天`}>
+                {Array.from({ length: 7 }, (_, idx) => (
+                  <span
+                    key={idx}
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      idx < litDots ? (unauthorized ? "bg-jn-warning" : "bg-jn-primary") : "bg-jn-track",
+                    )}
+                  />
+                ))}
+              </div>
+              <span className="truncate font-mono text-jn-text-3">
+                周 {weekStat?.days?.replace(/\s+/g, "") ?? "—"} · 月 {monthStat?.days?.replace(/\s+/g, "") ?? "—"}
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between text-[10.5px] text-jn-text-3">
+              <span>{account ? "账号连接正常" : (pausedCount ? `${pausedCount} 个账号已暂停` : "连接后同步额度与记录")}</span>
+              {account && <span>点右上角看额度</span>}
+            </div>
+          )}
+
+          {/* 底部主操作钮（按状态还原画板 h3sqr 瓷感配色） */}
+          {!account ? (
+            <button
+              type="button"
+              disabled={busy || (!entry.manual && entry.platform === "trae")}
+              onClick={onConnect}
+              className={cn(
+                "jn-interactive inline-flex h-[30px] w-full items-center justify-center gap-1 rounded-[9px] text-[11.5px] font-semibold disabled:opacity-50",
+                !entry.manual && entry.platform === "trae" ? "jn-coupon-btn-porcelain" : "jn-coupon-btn-mint",
+              )}
+            >
+              {!entry.manual && entry.platform === "trae" ? "官方暂未开放" : "+ 连接账号跟踪额度"}
+            </button>
+          ) : accountPaused ? (
+            <button type="button" disabled className="jn-coupon-btn-porcelain inline-flex h-[30px] w-full items-center justify-center rounded-[9px] text-[11.5px] font-semibold opacity-60">
+              已暂停查询
+            </button>
+          ) : isZcode ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onOpenZcodeClient}
+              className="jn-coupon-btn-zcode jn-interactive inline-flex h-[30px] w-full items-center justify-center gap-1 rounded-[9px] text-[11.5px] font-semibold disabled:opacity-50"
+            >
+              <Icon name="external" size="xs" />
+              去 ZCode 客户端领取
+            </button>
+          ) : !entry.manual ? (
+            <button
+              type="button"
+              onClick={() => onOpenDetails(account)}
+              className="jn-coupon-btn-porcelain jn-interactive inline-flex h-[30px] w-full items-center justify-center rounded-[9px] text-[11.5px] font-semibold"
+            >
+              查看额度详情
+            </button>
+          ) : unauthorized ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onConnect}
+              className="jn-coupon-btn-warning jn-interactive inline-flex h-[30px] w-full items-center justify-center gap-1 rounded-[9px] text-[11.5px] font-semibold disabled:opacity-50"
+            >
+              <Icon name="refresh" size="xs" />
+              重新登录恢复自动签
+            </button>
+          ) : ready ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onClaim(account)}
+              className="jn-coupon-btn-ready jn-interactive inline-flex h-[30px] w-full items-center justify-center gap-1 rounded-[9px] text-[11.5px] font-bold disabled:opacity-50"
+            >
+              <Icon name="check" size="xs" />
+              立即签到盖章
+            </button>
+          ) : claimed ? (
+            <button
+              type="button"
+              onClick={() => onOpenDetails(account)}
+              className="jn-coupon-btn-porcelain jn-interactive inline-flex h-[30px] w-full items-center justify-center rounded-[9px] text-[11.5px] font-semibold"
+            >
+              查看当期记录
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onQuery(account)}
+              className="jn-coupon-btn-mint jn-interactive inline-flex h-[30px] w-full items-center justify-center gap-1 rounded-[9px] text-[11.5px] font-semibold disabled:opacity-50"
+            >
+              <Icon name="refresh" size="xs" />
+              {outcome ? STATE_LABELS[outcome.state] : "查询签到状态"}
+            </button>
+          )}
+        </div>
+      </div>
+    </article>
+  )
 }

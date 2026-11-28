@@ -71,6 +71,7 @@ fn initialize_app(app: &tauri::AppHandle, data_dir: &std::path::Path) -> Result<
         watcher::start_config_sync(app.clone());
         watcher::start_agent_hooks_sync(app.clone());
         proxy::startup(app);
+        crate::daily_checkin::auto::start(app.clone());
     }
     context_menu::prewarm(app);
     island_pointer::start(app.clone());

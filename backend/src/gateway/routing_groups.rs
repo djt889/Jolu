@@ -38,6 +38,9 @@ pub(crate) struct RoutingGroup {
     /// 「按意图」策略的判定配置；其他策略不看它。旧数据没有这一列按 None。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<IntentConfig>,
+    /// 是否在对外模型目录（Agent 菜单与 `/v1/models`）中收起本组合包含的单模型。
+    #[serde(default)]
+    pub hide_members: bool,
 }
 
 /// 意图判定配置（`intent` 策略）。
@@ -122,18 +125,27 @@ pub(crate) fn normalize_strategy(strategy: &str) -> &'static str {
     }
 }
 
-type GroupRow = (String, String, String, String, String, i64, Option<String>);
+type GroupRow = (String, String, String, String, String, i64, Option<String>, i64);
 
 fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GroupRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+    Ok((
+        r.get(0)?,
+        r.get(1)?,
+        r.get(2)?,
+        r.get(3)?,
+        r.get(4)?,
+        r.get(5)?,
+        r.get(6)?,
+        r.get::<_, Option<i64>>(7).ok().flatten().unwrap_or(0),
+    ))
 }
 
-fn row_to_group((id, slug, name, strategy, members_json, created_ms, intent_json): GroupRow) -> Result<RoutingGroup, String> {
+fn row_to_group((id, slug, name, strategy, members_json, created_ms, intent_json, hide_members): GroupRow) -> Result<RoutingGroup, String> {
     let members: Vec<GroupMember> = serde_json::from_str(&members_json)
         .map_err(|error| format!("分组「{name}」的成员配置无效：{error}"))?;
     // 意图配置坏了不拖垮分组：按没配置处理，选路时会如实说明并按强档走
     let intent = intent_json.as_deref().and_then(|text| serde_json::from_str::<IntentConfig>(text).ok());
-    Ok(RoutingGroup { id, slug, name, strategy, members, created_ms, intent })
+    Ok(RoutingGroup { id, slug, name, strategy, members, created_ms, intent, hide_members: hide_members != 0 })
 }
 
 /// 「按意图」策略的保存前检查：判定模型必须是普通模型 id，且两档都至少有一个成员。
@@ -168,7 +180,7 @@ fn validate_intent(strategy: &str, members: &[GroupMember], intent: Option<&Inte
 
 pub(crate) fn list(conn: &Connection) -> rusqlite::Result<Vec<RoutingGroup>> {
     let mut stmt = conn.prepare(
-        "SELECT id, slug, name, strategy, members_json, created_ms, intent_json FROM routing_groups ORDER BY created_ms ASC",
+        "SELECT id, slug, name, strategy, members_json, created_ms, intent_json, COALESCE(hide_members, 0) FROM routing_groups ORDER BY created_ms ASC",
     )?;
     let rows = stmt.query_map([], read_row)?;
     let mut out = Vec::new();
@@ -184,7 +196,7 @@ pub(crate) fn list(conn: &Connection) -> rusqlite::Result<Vec<RoutingGroup>> {
 
 pub(crate) fn get(conn: &Connection, slug: &str) -> Result<Option<RoutingGroup>, String> {
     conn.query_row(
-        "SELECT id, slug, name, strategy, members_json, created_ms, intent_json FROM routing_groups WHERE slug = ?1",
+        "SELECT id, slug, name, strategy, members_json, created_ms, intent_json, COALESCE(hide_members, 0) FROM routing_groups WHERE slug = ?1",
         [slug],
         read_row,
     )
@@ -315,6 +327,15 @@ pub(crate) fn update(
     conn.execute(
         "UPDATE routing_groups SET name = COALESCE(?2, name), strategy = COALESCE(?3, strategy), members_json = COALESCE(?4, members_json), intent_json = COALESCE(?5, intent_json) WHERE slug = ?1",
         rusqlite::params![slug, name, strategy, members_json, intent_json],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+pub(crate) fn set_hide_members(conn: &Connection, slug: &str, hide: bool) -> Result<(), String> {
+    conn.execute(
+        "UPDATE routing_groups SET hide_members = ?2 WHERE slug = ?1",
+        rusqlite::params![slug, hide as i64],
     )
     .map_err(|error| error.to_string())?;
     Ok(())
@@ -510,7 +531,7 @@ mod tests {
     fn weighted_rotation_gives_each_member_its_share_of_turns() {
         let mut heavy = member("a", "m1");
         heavy.weight = Some(3);
-        let group = RoutingGroup { id: "g".into(), slug: "weighted".into(), name: "带权".into(), strategy: "rotate".into(), members: vec![heavy, member("b", "m2")], created_ms: 0, intent: None };
+        let group = RoutingGroup { id: "g".into(), slug: "weighted".into(), name: "带权".into(), strategy: "rotate".into(), members: vec![heavy, member("b", "m2")], created_ms: 0, intent: None, hide_members: false };
         let mut state = std::collections::HashMap::new();
         let no_usage = |_: &str| 0;
         let firsts: Vec<String> = (0..8)
@@ -521,7 +542,7 @@ mod tests {
 
     #[test]
     fn a_member_that_just_failed_rests_at_the_back_then_returns() {
-        let group = RoutingGroup { id: "g".into(), slug: "rest-test".into(), name: "休置".into(), strategy: "order".into(), members: vec![member("a", "m1"), member("b", "m2")], created_ms: 0, intent: None };
+        let group = RoutingGroup { id: "g".into(), slug: "rest-test".into(), name: "休置".into(), strategy: "order".into(), members: vec![member("a", "m1"), member("b", "m2")], created_ms: 0, intent: None, hide_members: false };
         let mut state = std::collections::HashMap::new();
         let no_usage = |_: &str| 0;
         rest_member("rest-test", "a", "m1", 1_000);
@@ -551,7 +572,7 @@ mod tests {
             "CREATE TABLE IF NOT EXISTS routing_groups (
                 id TEXT PRIMARY KEY, slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
                 strategy TEXT NOT NULL DEFAULT 'order', members_json TEXT NOT NULL DEFAULT '[]',
-                created_ms INTEGER NOT NULL, intent_json TEXT);",
+                created_ms INTEGER NOT NULL, intent_json TEXT, hide_members INTEGER NOT NULL DEFAULT 0);",
         )
         .unwrap();
         conn
@@ -624,6 +645,7 @@ mod tests {
             members: vec![member("a", "m1"), member("b", "m2"), member("c", "m3")],
             created_ms: 0,
             intent: None,
+            hide_members: false,
         };
         let mut state = std::collections::HashMap::new();
         let no_usage = |_: &str| 0i64;
@@ -670,6 +692,7 @@ mod tests {
             members: vec![member("a", "m1"), member("b", "m2")],
             created_ms: 0,
             intent: None,
+            hide_members: false,
         };
         let mut state = std::collections::HashMap::new();
         let no_usage = |_: &str| 0;
@@ -696,6 +719,7 @@ mod tests {
             members: vec![member("a", "m1"), member("b", "m2")],
             created_ms: 0,
             intent: None,
+            hide_members: false,
         };
         let mut state = std::collections::HashMap::new();
         let usage = |slug: &str| if slug == "a" { 100 } else { 3 };
@@ -716,6 +740,7 @@ mod tests {
             members: vec![member("a", "m1"), member("b", "m2")],
             created_ms: 0,
             intent: None,
+            hide_members: false,
         };
         let mut state = std::collections::HashMap::new();
         let no_usage = |_: &str| 0i64;
@@ -740,6 +765,7 @@ mod tests {
             members: vec![member("a", "m1"), member("b", "m2")],
             created_ms: 0,
             intent: None,
+            hide_members: false,
         };
         let mut state = std::collections::HashMap::new();
         let no_usage = |_: &str| 0i64;
@@ -766,6 +792,7 @@ mod tests {
             members: vec![member("a", "m1"), member("b", "m2")],
             created_ms: 0,
             intent: None,
+            hide_members: false,
         };
         let mut state = std::collections::HashMap::new();
         let no_usage = |_: &str| 0i64;
@@ -792,6 +819,7 @@ mod tests {
             members: vec![member("a", "m1"), member("b", "m2"), member("c", "m3")],
             created_ms: 0,
             intent: None,
+            hide_members: false,
         };
         let mut state = std::collections::HashMap::new();
         let no_usage = |_: &str| 0i64;
@@ -815,6 +843,7 @@ mod tests {
             members: vec![member("a", "m1"), member("b", "m2")],
             created_ms: 0,
             intent: None,
+            hide_members: false,
         };
         let mut state = std::collections::HashMap::new();
         let no_usage = |_: &str| 0i64;
@@ -839,6 +868,7 @@ mod tests {
             members: vec![a, member("b", "m2")],
             created_ms: 0,
             intent: None,
+            hide_members: false,
         };
         let mut state = std::collections::HashMap::new();
         let no_usage = |_: &str| 0i64;
@@ -864,6 +894,7 @@ mod tests {
             members: vec![a],
             created_ms: 0,
             intent: None,
+            hide_members: false,
         };
         let mut state = std::collections::HashMap::new();
         let no_usage = |_: &str| 0i64;
@@ -882,6 +913,7 @@ mod tests {
             members: vec![member("a", "m1"), member("b", "m2")],
             created_ms: 0,
             intent: None,
+            hide_members: false,
         };
         let mut state = std::collections::HashMap::new();
         let no_usage = |_: &str| 0i64;

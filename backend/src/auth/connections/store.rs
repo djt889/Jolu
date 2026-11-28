@@ -227,11 +227,21 @@ pub fn update_params(
     effort: Option<&str>,
     context_1m: Option<bool>,
 ) -> Result<(), String> {
+    let meta: Option<(String, Option<String>)> = conn
+        .query_row("SELECT platform, slug FROM connections WHERE id = ?1 AND kind = 'api'", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((platform, slug)) = meta else {
+        return Err("API Key 连接不存在".into());
+    };
+    let pool_slug = crate::gateway::identity::pool_slug_for(&platform, base_url, slug.as_deref());
     let changed = conn
         .execute(
-            "UPDATE connections SET base_url = ?2, model = ?3, effort = ?4, context_1m = ?5
+            "UPDATE connections SET base_url = ?2, model = ?3, effort = ?4, context_1m = ?5, pool_slug = ?6
              WHERE id = ?1 AND kind = 'api'",
-            params![id, base_url, model, effort, context_1m],
+            params![id, base_url, model, effort, context_1m, pool_slug],
         )
         .map_err(|e| e.to_string())?;
     if changed == 0 { return Err("API Key 连接不存在".into()); }

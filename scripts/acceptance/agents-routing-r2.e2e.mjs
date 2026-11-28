@@ -24,13 +24,18 @@ const connections = [
   lastSyncText: "", baseUrl: null, model: null, effort: null, context1m: null, protocol: null,
 }))
 
+const mainSrc = await fetch(`${base}/src/main.tsx`).then((r) => r.text()).catch(() => "")
+const reactUrl = mainSrc.match(/["'](\/node_modules\/\.vite\/deps\/react\.js[^"']*)["']/)?.[1] || "/node_modules/.vite/deps/react.js"
+const reactDomUrl = mainSrc.match(/["'](\/node_modules\/\.vite\/deps\/react-dom_client\.js[^"']*)["']/)?.[1] || "/node_modules/.vite/deps/react-dom_client.js"
+
 const fixture = `
-import React from '/node_modules/.vite/deps/react.js'; import ReactDOM from '/node_modules/.vite/deps/react-dom_client.js';
+import React from '${reactUrl}'; import ReactDOM from '${reactDomUrl}';
 import { AgentsView } from '/src/views/AgentsView.tsx';
 import { GatewayView } from '/src/views/GatewayView.tsx';
 import { gatewayApi } from '/src/lib/gatewayApi.ts';
 import { settingsApi } from '/src/lib/settingsApi.ts';
 import { ToastProvider } from '/src/components/ui/Toast.tsx';
+import { MotionProvider } from '/src/motion/index.ts';
 import { PageActionsProvider, PageHeader, Sidebar, WindowShell } from '/src/ui/index.ts';
 import '/src/index.css';
 const now=Date.now();
@@ -50,8 +55,12 @@ gatewayApi.catalog=async()=>[
 ];
 gatewayApi.groups=async()=>({sources:[],agents:[]});
 gatewayApi.groupList=async()=>[
-  {id:'g1',slug:'coding',name:'编码主力',strategy:'usage',members:[{slug:'claude-momo',model:'claude-sonnet-4-5'},{slug:'zcode',model:'glm-5.3'},{slug:'kimi',model:'kimi-k2.5'}],created_ms:1},
+  {id:'g1',slug:'coding',name:'编码主力',strategy:'usage',hide_members:true,members:[{slug:'claude',model:'claude-sonnet-4-5'},{slug:'zcode',model:'glm-5.3'},{slug:'kimi',model:'kimi-k2.5'}],created_ms:1},
   {id:'g2',slug:'light',name:'轻量问答',strategy:'order',members:[{slug:'zcode',model:'glm-5.3'},{slug:'kimi',model:'kimi-k2.5'}],created_ms:2},
+];
+gatewayApi.pools=async()=>[
+  {pool_slug:'claude',vendor_name:'Claude',platform:'claude',kind:'auth',is_default:false,channels:[{connection_id:'c1',name:'Momo',kind:'auth',masked:'',account_email:'momo@example.com',status:'connected',rank:0,cooldown_remaining_ms:0,is_default:false}],models:[{model:'claude-sonnet-4-5',label:'Claude Sonnet 4.5',context_window:200000,enabled:true,manual:false,avg_duration_ms:850,channel_count:1}]},
+  {pool_slug:'zcode',vendor_name:'ZCode',platform:'zcode',kind:'auth',is_default:true,channels:[{connection_id:'c2',name:'ZCode 个人套餐',kind:'auth',masked:'',account_email:null,status:'connected',rank:0,cooldown_remaining_ms:0,is_default:true}],models:[{model:'glm-5.3',label:'GLM-5.3',context_window:128000,enabled:true,manual:false,avg_duration_ms:620,channel_count:1}]},
 ];
 gatewayApi.profilesList=async()=>[{name:'日常编码',agents:{},created_ms:1}];
 gatewayApi.sourceCapabilities=async()=>[];
@@ -95,7 +104,7 @@ const shell=React.createElement(PageActionsProvider,null,
       React.createElement('div',{className:'px-3 text-[11px] text-jn-text-3'},'导航占位')),
     header:React.createElement(PageHeader,{title:view==='agents'?'Agent':'模型路由'}),
   },node));
-ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(ToastProvider,null,React.createElement('div',{className:'h-screen w-full bg-jn-stage'},shell)));
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(MotionProvider,null,React.createElement(ToastProvider,null,React.createElement('div',{className:'h-screen w-full bg-jn-stage'},shell))));
 `
 
 const browser = await chromium.launch({ channel: "msedge", headless: true })
@@ -106,7 +115,10 @@ const shot = async (name) => {
   await page.waitForTimeout(500)
   await page.screenshot({ path: resolve(output, name) })
 }
-const visible = async (text) => assert.ok(await page.getByText(text).first().isVisible(), `缺少：${text}`)
+const visible = async (text) => {
+  await page.getByText(text).first().waitFor({ timeout: 5000 })
+  assert.ok(await page.getByText(text).first().isVisible(), `缺少：${text}`)
+}
 
 page.on("pageerror", (error) => errors.push(error.message))
 page.on("console", (msg) => { if (msg.type() === "error" && !noise(msg.text())) errors.push(msg.text()) })
@@ -123,7 +135,8 @@ try {
       invoke(cmd, args) {
         if (cmd === "plugin:event|listen") return Promise.resolve(args.handler)
         if (cmd === "plugin:event|unlisten") return Promise.resolve()
-        if (cmd === "get_settings") return Promise.resolve({ claude_long_context: "", gateway_shared_lan: true, gateway_allow_ips: [] })
+        if (cmd === "get_settings") return Promise.resolve({ claude_long_context: "", gateway_shared_lan: true, gateway_allow_ips: [], zcode_free_first: true })
+        if (cmd === "zcode_version_check") return Promise.resolve({ installed: "1.0.0", expected: "1.0.0", newer: false })
         return Promise.reject(new Error(`合成环境禁止原生调用：${cmd}`))
       },
     }
@@ -142,39 +155,47 @@ await import('/r1-fixture');</script></body></html>`,
   }))
   await page.route("**/r1-fixture", (r) => r.fulfill({ contentType: "application/javascript", body: fixture }))
 
-  // ── Agent：R1-08 列表 → R1-09 详情 → R1-32 高级 → R1-33 写入改动 ──
+  // ── Agent：R1-08 分组列表 → R1-09 详情（含工具快切）→ R1-32 高级 → R1-33 写入改动 ──
   await page.goto(`${base}/r1-check?view=agents`)
   await page.getByText("接入模型路由，为每个工具配置顺手的模型").waitFor({ timeout: 15000 })
-  for (const text of ["全部 6", "已接入 3", "可接入 2", "Claude Code", "Codex", "OpenCode", "Crush", "暂不能接入"]) await visible(text)
+  for (const text of ["本机路由 :12731 · 中转中", "今日路由", "全部 6", "已接入 3", "可接入 2", "Claude Code", "v2.3.1", "今日 612 次", "Codex", "OpenCode", "Crush", "暂不能接入"]) await visible(text)
   await shot("agents-r1-08-list.png")
 
+  const cardBefore = await page.locator("text=Claude Code").first().boundingBox()
   await page.getByText("详细", { exact: true }).first().click()
-  await page.getByText("新会话默认模型").first().waitFor()
-  for (const text of ["模型设置", "高级", "写入改动", "Claude Code 档位", "今天经过路由", "能力验证", "已接入 · 配置一致"]) await visible(text)
+  const sheet = page.locator("[data-agent-detail-sheet]")
+  await sheet.waitFor()
+  await sheet.getByText("新会话默认模型").first().waitFor()
+  await page.waitForTimeout(350)
+  const opacity = await sheet.evaluate((el) => Number(getComputedStyle(el).opacity))
+  assert.ok(opacity > 0.95, `上层详情弹窗应完全可见，实际 opacity=${opacity}`)
+  const cardAfter = await page.locator("text=Claude Code").first().boundingBox()
+  assert.ok(cardBefore && cardAfter && Math.abs(cardBefore.x - cardAfter.x) < 2 && Math.abs(cardBefore.y - cardAfter.y) < 2, "打开右侧上层弹窗时底层卡片不得位移或挤压")
+  for (const text of ["切换工具", "模型设置", "高级", "写入改动", "Claude Code 档位", "今天经过路由", "能力验证", "已接入 · 配置一致"]) await visible(text)
   await shot("agents-r1-09-detail.png")
 
-  await page.getByRole("tab", { name: "高级" }).click()
-  await page.getByText("模型与压缩").waitFor()
+  await sheet.getByRole("tab", { name: "高级" }).click()
+  await sheet.getByText("模型与压缩").waitFor()
   await visible("子代理模型")
   await shot("agents-r1-32-advanced.png")
 
-  await page.getByRole("tab", { name: "写入改动" }).click()
-  await page.getByText("改了 1 个文件 · 9 个键 · 断开时逐键还原").waitFor()
+  await sheet.getByRole("tab", { name: "写入改动" }).click()
+  await sheet.getByText("改了 1 个文件 · 9 个键 · 断开时逐键还原").waitFor()
   await shot("agents-r1-33-diff.png")
 
-  await page.getByRole("button", { name: "全部工具" }).click()
+  await sheet.getByRole("button", { name: "完成", exact: true }).click()
+  await sheet.waitFor({ state: "detached" })
   await page.getByText("接入模型路由，为每个工具配置顺手的模型").waitFor()
 
-  // ── 模型路由：R1-01 概览 + R1-18～22 五个页签 ──
+  // ── 模型路由：R1-01 概览 + 合并后的 5 页签（含 2 级组合编辑页 S-03） ──
   await page.goto(`${base}/r1-check?view=gateway`)
   await page.getByText("本机路由").first().waitFor({ timeout: 15000 })
-  for (const text of ["今日请求", "今日 Token", "局域网共享", "中间件链", "来源额度", "需要关注", "响应头耗时", "活跃会话", "路由分组"]) await visible(text)
+  for (const text of ["今日请求", "今日 Token", "局域网共享", "中间件链", "来源额度", "需要关注", "响应头耗时", "活跃会话", "模型组合"]) await visible(text)
   await shot("gateway-r1-01-overview.png")
 
   const tabs = [
     ["路由流水", "route-log", ["全部 Agent", "全部结果", "暂停刷新", "Claude Code", "成功"]],
-    ["路由分组", "groups", ["编码主力", "选择策略", "成员模型", "保存更改"]],
-    ["模型池", "pool", ["模型池", "Momo", "claude-momo/claude-sonnet-4-5", "管理来源"]],
+    ["模型池", "pool", ["模型池", "编码主力", "Claude", "claude-sonnet-4-5", "先用免费 Start Plan"]],
     ["对外访问", "access", ["局域网共享", "客户端 Key", "笔记本 · 只读", "签发 Key"]],
     ["中间件", "middleware", ["隐私脱敏", "中间件规则 · 2 条", "长上下文自动改写", "保存前用样例请求校验"]],
   ]
@@ -184,6 +205,15 @@ await import('/r1-fixture');</script></body></html>`,
     for (const text of texts) await visible(text)
     await shot(`gateway-${name}.png`)
   }
+
+  // 验证模型池内的 2 级组合详情页（S-03）
+  await page.getByRole("tab", { name: "模型池" }).click()
+  await page.getByRole("button", { name: "编辑" }).first().click()
+  await page.getByText("编辑模型组合 · 编码主力").waitFor()
+  for (const text of ["1 · 组合名称", "2 · 怎么使用里面的模型？", "3 · 包含的模型与先后顺序", "菜单里只显示这个组合"]) await visible(text)
+  await shot("gateway-group-editor-s03.png")
+  await page.getByRole("button", { name: "返回模型池" }).click()
+  await page.getByText("已接入厂商").waitFor()
 
   assert.deepEqual(errors, [], `控制台有错误：\n${errors.join("\n")}`)
   console.log(`通过：Agent 4 张 + 模型路由 6 张截图，见 ${output}`)

@@ -134,6 +134,40 @@ export interface CatalogModelDto {
   context_window?: number
   max_output?: number
   label?: string
+  /** 同厂商池内可承载该模型的通道数 */
+  channel_count?: number
+}
+
+export interface VendorPoolChannelDto {
+  connection_id: string
+  name: string
+  kind: "auth" | "api" | string
+  masked: string
+  account_email: string | null
+  status: string
+  rank: number
+  cooldown_remaining_ms: number
+  is_default: boolean
+}
+
+export interface VendorPoolModelDto {
+  model: string
+  label: string | null
+  context_window: number | null
+  enabled: boolean
+  manual: boolean
+  avg_duration_ms: number | null
+  channel_count: number
+}
+
+export interface VendorPoolDto {
+  pool_slug: string
+  vendor_name: string
+  platform: string
+  kind: "auth" | "api" | string
+  is_default: boolean
+  channels: VendorPoolChannelDto[]
+  models: VendorPoolModelDto[]
 }
 
 /** 命名客户端 Key 的列表条目（与后端 `ClientKeySummary` 一致，不含原文）。 */
@@ -476,13 +510,25 @@ export const gatewayApi = {
   profilesDelete: (name: string) => invoke<boolean>("gateway_profiles_delete", { name }),
   profilesApply: (name: string) =>
     invoke<{ switched: string[]; skipped: string[]; message: string }>("gateway_profiles_apply", { name }),
-  /** 路由分组（`group/<slug>`）：成员按策略分摊与转移。界面为待确认的最小可用版。 */
-  groupList: () => invoke<{ id: string; slug: string; name: string; strategy: string; members: GroupMemberDto[]; created_ms: number; intent?: IntentConfigDto | null }[]>("gateway_routing_group_list"),
-  groupCreate: (slug: string, name: string, strategy: string, members: GroupMemberDto[], intent?: IntentConfigDto | null) =>
-    invoke<unknown>("gateway_routing_group_create", { slug, name, strategy, members, intent: intent ?? null }),
-  groupUpdate: (slug: string, patch: { name?: string; strategy?: string; members?: GroupMemberDto[]; intent?: IntentConfigDto | null }) =>
+  /** 路由分组（`group/<slug>`）：成员按策略分摊与转移。 */
+  groupList: () => invoke<{ id: string; slug: string; name: string; strategy: string; members: GroupMemberDto[]; created_ms: number; intent?: IntentConfigDto | null; hide_members?: boolean }[]>("gateway_routing_group_list"),
+  groupCreate: (slug: string, name: string, strategy: string, members: GroupMemberDto[], intent?: IntentConfigDto | null, hideMembers?: boolean) =>
+    invoke<unknown>("gateway_routing_group_create", { slug, name, strategy, members, intent: intent ?? null, hideMembers: hideMembers ?? null }),
+  groupUpdate: (slug: string, patch: { name?: string; strategy?: string; members?: GroupMemberDto[]; intent?: IntentConfigDto | null; hideMembers?: boolean }) =>
     invoke<unknown>("gateway_routing_group_update", { slug, ...patch }),
+  groupSetHideMembers: (slug: string, hideMembers: boolean) =>
+    invoke<void>("gateway_routing_group_set_hide_members", { slug, hideMembers }),
   groupDelete: (slug: string) => invoke<unknown>("gateway_routing_group_delete", { slug }),
+  /** 厂商池列表与池内顺序 / 模型开关控制（S-01 / S-02） */
+  pools: () => invoke<VendorPoolDto[]>("gateway_pools"),
+  poolPrioritize: (connectionId: string) => invoke<void>("gateway_pool_prioritize", { connectionId }),
+  poolRestoreCooldown: (connectionId: string) => invoke<void>("gateway_pool_restore_cooldown", { connectionId }),
+  poolSetModelEnabled: (poolSlug: string, model: string, enabled: boolean) =>
+    invoke<void>("gateway_pool_set_model_enabled", { poolSlug, model, enabled }),
+  poolSetAllModels: (poolSlug: string, enabled: boolean) =>
+    invoke<void>("gateway_pool_set_all_models", { poolSlug, enabled }),
+  poolAddManualModel: (poolSlug: string, model: string) =>
+    invoke<void>("gateway_pool_add_manual_model", { poolSlug, model }),
   /** 连接进出模型池 */
   setServe: (connectionId: string, enabled: boolean) =>
     invoke<void>("gateway_set_serve", { connectionId, enabled }),

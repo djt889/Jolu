@@ -27,6 +27,7 @@ import { createLazyPage } from "@/components/panel/lazyPage"
 import type { SessionTarget } from "./SessionsView"
 import type { AutomationPrefill, AutomationTarget } from "./AutomationView"
 import type { UsageRequest } from "./UsageView"
+import type { GatewayTarget } from "./GatewayView"
 import type { PlatformId } from "@/types"
 
 const IslandView = createLazyPage(() => import("./IslandView").then((m) => ({ default: m.IslandView })), "灵动岛", "island")
@@ -69,6 +70,8 @@ export function MainPanelWindow({
   const [automationTarget, setAutomationTarget] = useState<AutomationTarget | null>(null)
   const [accountTarget, setAccountTarget] = useState<{ connectionId: string | null; nonce: number } | null>(null)
   const clearAccountTarget = useCallback(() => setAccountTarget(null), [])
+  const [gatewayTarget, setGatewayTarget] = useState<GatewayTarget | null>(null)
+  const clearGatewayTarget = useCallback(() => setGatewayTarget(null), [])
   const [deferredNotice, setDeferredNotice] = useState<NoticeTarget | null>(null)
   const clearDeferredNotice = useCallback(() => setDeferredNotice(null), [])
   const clearAutomationTarget = useCallback(() => setAutomationTarget(null), [])
@@ -359,10 +362,37 @@ export function MainPanelWindow({
                   }}
                 />
               )}
-              {page === "providers" && <ProvidersView accountTarget={accountTarget} onAccountTargetHandled={clearAccountTarget} />}
+              {page === "providers" && (
+                <ProvidersView
+                  accountTarget={accountTarget}
+                  onAccountTargetHandled={clearAccountTarget}
+                  onOpenPool={(poolSlug) => {
+                    setGatewayTarget({ tab: "pool", poolSlug: poolSlug ?? null, nonce: Date.now() })
+                    navigate("gateway")
+                  }}
+                />
+              )}
               {checkinVisited.current && <div hidden={page !== "checkin"}><CheckinView active={page === "checkin" && panelActive} /></div>}
-              {page === "agents" && <AgentsView onNavigate={navigate} />}
-              {page === "gateway" && <GatewayView onNavigate={navigate} onOpenConnection={(connectionId) => { navigate("providers"); setAccountTarget({ connectionId: connectionId ?? null, nonce: Date.now() }) }} />}
+              {page === "agents" && (
+                <AgentsView
+                  onNavigate={navigate}
+                  onOpenPool={() => {
+                    setGatewayTarget({ tab: "pool", nonce: Date.now() })
+                    navigate("gateway")
+                  }}
+                />
+              )}
+              {page === "gateway" && (
+                <GatewayView
+                  target={gatewayTarget}
+                  onTargetHandled={clearGatewayTarget}
+                  onNavigate={navigate}
+                  onOpenConnection={(connectionId) => {
+                    navigate("providers")
+                    setAccountTarget({ connectionId: connectionId ?? null, nonce: Date.now() })
+                  }}
+                />
+              )}
               {page === "settings" && <SettingsPage section={settingsSection} navigationRequest={navigationRequest} onOpenSkills={() => navigate("skills")} />}
               {/* 模块 E · 自动化 */}
               {page === "automation" && (

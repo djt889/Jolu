@@ -48,6 +48,35 @@ mod manual_models_tests {
         assert!(models_endpoint("ftp://gw.test", "openai", None).is_err());
         assert!(models_endpoint("not a url", "openai", None).is_err());
     }
+
+    #[test]
+    fn models_url_candidates_strips_compat_suffixes_and_filters_non_chat() {
+        let cands = models_url_candidates("https://relay.test/api/anthropic", "anthropic").unwrap();
+        assert_eq!(cands[0], "https://relay.test/api/anthropic/v1/models");
+        assert!(cands.contains(&"https://relay.test/v1/models".to_string()));
+        assert!(cands.contains(&"https://relay.test/models".to_string()));
+
+        let parsed = extract_model_ids(&serde_json::json!({
+            "data": [
+                { "id": "claude-sonnet-4-5", "supported_endpoint_types": ["anthropic", "openai"] },
+                { "id": "dall-e-3", "supported_endpoint_types": ["image-generation", "openai"] },
+                { "id": "text-embedding-3-large", "supported_endpoint_types": ["embeddings"] },
+                { "id": "sora-2", "supported_endpoint_types": ["openai-video"] },
+                { "id": "jina-reranker-v2", "supported_endpoint_types": ["jina-rerank"] },
+                { "id": "gpt-5" },
+                { "id": "gpt-5" }
+            ]
+        }));
+        assert_eq!(parsed, vec!["claude-sonnet-4-5", "gpt-5"]);
+
+        let catalog = extract_model_ids(&serde_json::json!({
+            "models": [
+                { "slug": "glm-5.3" },
+                { "name": "models/gemini-2.5-pro" }
+            ]
+        }));
+        assert_eq!(catalog, vec!["glm-5.3", "gemini-2.5-pro"]);
+    }
 }
 
 #[cfg(test)]

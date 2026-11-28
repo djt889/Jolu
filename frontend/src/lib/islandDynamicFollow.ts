@@ -17,6 +17,9 @@ export const SWITCH_CUE_MS = 1_500
 /** 会话回合结束触发额度补查的每连接冷却窗口 */
 export const TURN_QUOTA_REFRESH_COOLDOWN_MS = 45_000
 
+/** 本地忽略未收录凭证清单的存储键（仅存脱敏指纹，绝不落明文密钥） */
+export const IGNORED_UNREGISTERED_STORAGE_KEY = "jolu.island.ignored-unregistered"
+
 export interface ConcurrentAgentPeer {
   platform: string
   runningCount: number
@@ -32,6 +35,47 @@ export interface UnregisteredLocalKey {
   baseUrl: string | null
   sourceAgent: string | null
 }
+
+/** 构造未收录凭证的非敏感稳定指纹（仅含脱敏掩码与地址），用于「暂不收录」本地持久化忽略。 */
+export function unregisteredCredentialKey(item: {
+  platform: string
+  kind: string
+  masked: string
+  baseUrl?: string | null
+  base_url?: string | null
+}): string {
+  const base = (item.baseUrl ?? item.base_url ?? "").trim().replace(/\/+$/, "").toLowerCase()
+  return `${item.platform}|${item.kind}|${item.masked.trim()}|${base}`
+}
+
+export function readIgnoredUnregistered(
+  storage: Pick<Storage, "getItem"> | undefined = typeof localStorage !== "undefined" ? localStorage : undefined,
+): Set<string> {
+  try {
+    const raw = storage?.getItem(IGNORED_UNREGISTERED_STORAGE_KEY)
+    if (!raw) return new Set()
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return new Set()
+    return new Set(parsed.filter((v): v is string => typeof v === "string" && v.length > 0))
+  } catch {
+    return new Set()
+  }
+}
+
+export function writeIgnoredUnregistered(
+  keys: ReadonlySet<string>,
+  storage: Pick<Storage, "setItem" | "removeItem"> | undefined = typeof localStorage !== "undefined" ? localStorage : undefined,
+): void {
+  try {
+    if (!storage) return
+    if (keys.size === 0) storage.removeItem(IGNORED_UNREGISTERED_STORAGE_KEY)
+    else storage.setItem(IGNORED_UNREGISTERED_STORAGE_KEY, JSON.stringify([...keys]))
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+export type LocalOnlyMode = "external_proxy" | "ignored_unregistered"
 
 export interface SwitchCue {
   kind: "agent" | "account" | "unregistered"
@@ -70,6 +114,8 @@ export interface DynamicFollowStepInput {
   hookAlerts: readonly AgentHookAlertDto[]
   /** 当前展示连接的 id（用于回合结束节流补查额度） */
   currentConnectionId: string | null
+  /** 用户选择「暂不收录」忽略的未收录凭证指纹集合 */
+  ignoredUnregistered?: ReadonlySet<string>
   nowMs: number
 }
 
@@ -79,8 +125,12 @@ export interface DynamicFollowStepOutput {
   targetPlatform: string
   /** 智能跟随决议出的目标已存连接 id（未命中或陌生 Key 时为 null） */
   targetConnectionId: string | null
-  /** 3A 陌生 Key 防呆：当前平台在本机生效了一把尚未保存到 Jolu 的外部 Key / 登录 */
+  /** 3A 陌生 Key 防呆：当前平台在本机生效了一把尚未保存到 Jolu 且未被用户忽略的外部 Key / 登录 */
   unregisteredLocal: UnregisteredLocalKey | null
+  /** 当前平台因外部代理占位或用户忽略未收录凭证而静默降级为纯本机统计 */
+  localOnlyMode: LocalOnlyMode | null
+  /** 当 `localOnlyMode === "ignored_unregistered"` 时对应的忽略键，便于展开卡提供「恢复提醒」 */
+  ignoredCredentialKey: string | null
   /** 1A 并发多 Agent 气泡：除当前主胶囊锁定的平台外，仍在后台并发写入的其它平台 */
   concurrentPeers: ConcurrentAgentPeer[]
   /** 4B 最高优等待确认 / 完成提醒 */
@@ -150,8 +200,13 @@ export function stepDynamicFollow(
   input: DynamicFollowStepInput,
   platformLabel: (platform: string) => string = (p) => p,
 ): DynamicFollowStepOutput {
-  const { enabled, strictWriting, configuredPlatform, overview, activeAccounts, hookAlerts, currentConnectionId, nowMs } = input
+  const { enabled, strictWriting, configuredPlatform, overview, activeAccounts, hookAlerts, currentConnectionId, ignoredUnregistered, nowMs } = input
   const approvalAlert = pickApprovalAlert(hookAlerts)
+  const isIgnored = (item: LocalActiveAccountDto | null | undefined): string | null => {
+    if (!item || item.state !== "unregistered" || !ignoredUnregistered || ignoredUnregistered.size === 0) return null
+    const key = unregisteredCredentialKey(item)
+    return ignoredUnregistered.has(key) ? key : null
+  }
 
   // 即使未开启 follow_active，陌生 Key 防呆与 4B 提醒也按当前平台如实报告
   const accountByPlatform = new Map<string, LocalActiveAccountDto>()
@@ -163,8 +218,15 @@ export function stepDynamicFollow(
 
   if (!enabled) {
     const currentLocal = accountByPlatform.get(configuredPlatform)
+    const ignoredKey = isIgnored(currentLocal)
+    const localOnlyMode: LocalOnlyMode | null =
+      currentLocal?.state === "external_proxy"
+        ? "external_proxy"
+        : ignoredKey
+          ? "ignored_unregistered"
+          : null
     const unregisteredLocal: UnregisteredLocalKey | null =
-      currentLocal && currentLocal.state === "unregistered"
+      currentLocal && currentLocal.state === "unregistered" && !ignoredKey
         ? {
             platform: currentLocal.platform,
             kind: currentLocal.kind,
@@ -182,6 +244,8 @@ export function stepDynamicFollow(
       targetPlatform: configuredPlatform,
       targetConnectionId: null,
       unregisteredLocal,
+      localOnlyMode,
+      ignoredCredentialKey: ignoredKey,
       concurrentPeers: [],
       approvalAlert,
       activeCue: null,
@@ -224,7 +288,7 @@ export function stepDynamicFollow(
         label: `已跟随 · ${changedAccount.connection_name}`,
         untilMs: nowMs + SWITCH_CUE_MS,
       }
-    } else if (changedAccount.state === "unregistered") {
+    } else if (changedAccount.state === "unregistered" && !isIgnored(changedAccount)) {
       const prefix = changedAccount.source_agent ? `${changedAccount.source_agent} · 未收录` : "未保存凭证"
       nextCue = {
         kind: "unregistered",
@@ -282,9 +346,16 @@ export function stepDynamicFollow(
 
   const targetBrief = briefByPlatform.get(targetPlatform)
   const targetLocal = accountByPlatform.get(targetPlatform)
+  const ignoredKey = isIgnored(targetLocal)
+  const localOnlyMode: LocalOnlyMode | null =
+    targetLocal?.state === "external_proxy"
+      ? "external_proxy"
+      : ignoredKey
+        ? "ignored_unregistered"
+        : null
 
   const unregisteredLocal: UnregisteredLocalKey | null =
-    targetLocal && targetLocal.state === "unregistered"
+    targetLocal && targetLocal.state === "unregistered" && !ignoredKey
       ? {
           platform: targetLocal.platform,
           kind: targetLocal.kind,
@@ -294,11 +365,14 @@ export function stepDynamicFollow(
         }
       : null
 
-  // 目标连接优先级：实时会话已归属连接（2B / Exact / Mapped）> 本机当前匹配连接（3A）
-  const targetConnectionId = unregisteredLocal
+  // 目标连接优先级：实时会话已归属连接（2B / Exact / Mapped）> 本机当前匹配连接（3A）；
+  // 陌生未收录 Key、已忽略凭证或外部代理托管时不回落到不相关的旧已存账号，防止展示误导额度。
+  const targetConnectionId = unregisteredLocal || localOnlyMode === "ignored_unregistered"
     ? null
-    : attributedConnectionId(targetBrief) ??
-      (targetLocal?.state === "matched" ? targetLocal.connection_id : null)
+    : localOnlyMode === "external_proxy"
+      ? attributedConnectionId(targetBrief)
+      : attributedConnectionId(targetBrief) ??
+        (targetLocal?.state === "matched" ? targetLocal.connection_id : null)
 
   const concurrentPeers: ConcurrentAgentPeer[] = writingBriefs
     .filter((b) => b.platform !== targetPlatform)
@@ -325,6 +399,8 @@ export function stepDynamicFollow(
     targetPlatform,
     targetConnectionId,
     unregisteredLocal,
+    localOnlyMode,
+    ignoredCredentialKey: ignoredKey,
     concurrentPeers,
     approvalAlert,
     activeCue: nextCue,

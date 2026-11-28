@@ -113,6 +113,58 @@ fn historical_slug(
     }
 }
 
+/// 计算连接的厂商池统一前缀（同厂商多账号 / 多 Key 自动归入同一 `pool_slug`）。
+pub fn pool_slug_for(platform: &str, base_url: Option<&str>, fallback: Option<&str>) -> String {
+    let platform = platform.trim().to_ascii_lowercase();
+    if !platform.is_empty() && platform != "custom" {
+        let candidate = normalize_base(&slugify(&platform), &platform, "pool");
+        if valid_slug(&candidate) {
+            return candidate;
+        }
+    }
+    if let Some(raw) = base_url.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Ok(url) = reqwest::Url::parse(raw) {
+            let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+            let port = url.port();
+            let preset = match (host.as_str(), port) {
+                ("127.0.0.1" | "localhost", Some(1234)) => Some("lmstudio"),
+                ("127.0.0.1" | "localhost", Some(11434)) => Some("ollama"),
+                ("api.deepseek.com" | "deepseek.com", _) => Some("deepseek"),
+                ("api.moonshot.cn" | "api.moonshot.ai" | "moonshot.cn", _) => Some("kimi"),
+                ("api.minimax.chat" | "api.minimaxi.com", _) => Some("minimax"),
+                ("api.stepfun.com", _) => Some("stepfun"),
+                ("dashscope.aliyuncs.com" | "dashscope-intl.aliyuncs.com", _) => Some("qwen"),
+                ("openrouter.ai", _) => Some("openrouter"),
+                ("api.together.xyz", _) => Some("together"),
+                ("api.fireworks.ai", _) => Some("fireworks"),
+                ("api.siliconflow.cn" | "api.siliconflow.com", _) => Some("siliconflow"),
+                ("api.groq.com", _) => Some("groq"),
+                ("api.anthropic.com", _) => Some("claude"),
+                ("api.openai.com", _) => Some("codex"),
+                _ => None,
+            };
+            if let Some(p) = preset {
+                return p.to_string();
+            }
+            if !host.is_empty() {
+                let without_api = host.strip_prefix("api.").unwrap_or(&host);
+                let stem = [".com", ".cn", ".ai", ".io", ".dev", ".org", ".net", ".xyz"]
+                    .iter()
+                    .find_map(|tld| without_api.strip_suffix(tld).filter(|s| !s.contains('.') && s.len() >= 2))
+                    .unwrap_or(without_api);
+                let candidate = normalize_base(&slugify(stem), "custom", raw);
+                if valid_slug(&candidate) {
+                    return candidate;
+                }
+            }
+        }
+    }
+    if let Some(fb) = fallback.map(str::trim).filter(|s| valid_slug(s)) {
+        return fb.to_string();
+    }
+    "custom".to_string()
+}
+
 /// 为一条连接分配 slug。调用方必须已经知道连接 id 与（可选的）account_fp。
 /// 已存在的行直接沿用原 slug；删除后重建则优先恢复历史 slug。
 pub fn allocate_slug(
@@ -227,6 +279,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         }
     }
     dedupe_serving(conn)?;
+    backfill_pool_slugs(conn)?;
 
     // 部分唯一索引：API 按账号和协议去重；订阅按账号去重。
     let indexes = [
@@ -365,6 +418,38 @@ fn dedupe_serving(conn: &Connection) -> rusqlite::Result<()> {
                 ],
             )?;
         }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+fn backfill_pool_slugs(conn: &Connection) -> rusqlite::Result<()> {
+    let has_col: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('connections') WHERE name = 'pool_slug')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(false);
+    if !has_col {
+        return Ok(());
+    }
+    let rows: Vec<(String, String, Option<String>, Option<String>)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, platform, base_url, slug FROM connections WHERE pool_slug IS NULL OR pool_slug = ''",
+        )?;
+        let collected = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        collected
+    };
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    for (id, platform, base_url, slug) in rows {
+        let ps = pool_slug_for(&platform, base_url.as_deref(), slug.as_deref());
+        tx.execute("UPDATE connections SET pool_slug = ?2 WHERE id = ?1", rusqlite::params![id, ps])?;
     }
     tx.commit()?;
     Ok(())

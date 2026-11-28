@@ -2,17 +2,16 @@ import { useState, type ChangeEvent } from "react"
 import type { CustomAgentDto, CustomAgentInputDto, WiringPreviewDto } from "@/lib/gatewayApi"
 import { CUSTOM_AGENT_PRESETS, CUSTOM_EXAMPLES, type CustomAgentPreset } from "@/lib/agentPage"
 import { Icon } from "@/icons"
-import { Button, Dialog, FormField, Input, Select, StatusPill, Switch, Tabs } from "@/ui"
+import { Button, Dialog, FormField, IconButton, Input, Select, StatusPill, Switch, Tabs } from "@/ui"
+import { SelectField } from "@/components/ui/SelectField"
 import { AgentBadge } from "./AgentBadge"
+import type { AgentSwitchOption } from "./agentScene"
 import { DiffView } from "./DiffView"
 
 /**
- * 通用接入的自定义工具详情（P1-1，画板未画，标「待确认」；外壳对齐 R1-09 的工具头）。
- *
- * 只写三个键：地址、令牌、模型（可选）；断开时只还原仍是 Jolu 写下的值的键。
- * 详情从抽屉改成整页（与内置工具一致），返回按钮与列表状态都由 `AgentsView` 持有。
+ * 通用接入的自定义工具详情（适配 S-07 右侧悬浮上层弹窗：固定顶栏 + 滚动主体 + 固定底栏）。
  */
-export function CustomAgentPanel({ agent, models, routing, preview, previewError, busy, model, onModel, onBack, onWire, onUnwire, onRemove }: {
+export function CustomAgentPanel({ agent, models, routing, preview, previewError, busy, model, onModel, onBack, onWire, onUnwire, onRemove, switchOptions, onSwitchAgent }: {
   agent: CustomAgentDto
   models: string[]
   routing: boolean
@@ -25,6 +24,8 @@ export function CustomAgentPanel({ agent, models, routing, preview, previewError
   onWire: () => void
   onUnwire: () => void
   onRemove: () => void
+  switchOptions?: readonly AgentSwitchOption[]
+  onSwitchAgent?: (agent: string) => void
 }) {
   const managed = agent.wired || Boolean(agent.drift)
   const files = preview?.files ?? []
@@ -34,87 +35,111 @@ export function CustomAgentPanel({ agent, models, routing, preview, previewError
     ...(agent.model_key ? [{ label: "模型", key: agent.model_key, value: "你在下面选的模型" }] : []),
   ]
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3.5 overflow-y-auto px-0.5 pb-2 pt-0.5 [&>*]:shrink-0">
-      <div className="flex items-center gap-3.5">
-        <button type="button" onClick={onBack}
-          className="jn-interactive inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-jn-surface pr-3 pl-2 text-[12.5px] font-medium text-jn-text-2 shadow-jn-surface">
-          <Icon name="prev" size="sm" />
-          全部工具
-        </button>
-        <AgentBadge agent={agent.id} name={agent.name} size={40} />
-        <div className="flex min-w-0 max-w-[420px] flex-none flex-col gap-0.5">
-          <span className="truncate text-[20px] leading-7 font-bold text-jn-text">{agent.name}</span>
-          <span className="truncate text-[12px] text-jn-text-3">{agent.format.toUpperCase()} · {agent.config_path}</span>
-        </div>
-        <StatusPill tone={managed ? "success" : "neutral"}>{managed ? "已接入" : "未接入"}</StatusPill>
-        <span className="min-w-0 flex-1" />
-        {agent.wired && <Switch checked disabled={busy} label={`断开 ${agent.name}`} onChange={() => onUnwire()} />}
-      </div>
-
-      {agent.drift && (
-        <div className="flex items-center gap-2.5 rounded-[16px] bg-jn-danger-soft px-3.5 py-[11px]">
-          <Icon name="warning" size="sm" className="shrink-0 text-jn-danger" />
-          <span className="min-w-0 flex-1 text-[12.5px] font-medium text-jn-text">
-            {agent.drift === "removed" ? "配置文件被删除了" : "配置里的地址已被改成别的值"}，这个工具的请求不再经过模型路由。
-          </span>
-          <Button kind="ghost" size="sm" disabled={busy} onClick={onWire}>重新接入</Button>
-          <Button kind="ghost" size="sm" disabled={busy} onClick={onUnwire}>放弃管理</Button>
-        </div>
-      )}
-
-      {!managed && (
-        <section className="flex flex-col gap-2.5 rounded-jn-card border border-jn-line bg-jn-surface p-4 shadow-jn-surface">
-          <span className="text-[15px] font-semibold text-jn-text">接入 {agent.name}</span>
-          <div className="flex flex-wrap items-center gap-2.5">
-            {agent.model_key && (
-              <div className="w-[260px]">
-                <Select width="full" label="写入的模型" value={model || null} disabled={busy} onChange={onModel}
-                  placeholder="不写模型（保留工具自己的）"
-                  options={models.map((entry) => ({ value: entry, label: entry }))} />
-              </div>
-            )}
-            <Button kind="primary" icon="connect" disabled={busy || !agent.installed} onClick={onWire}>接入 {agent.name}</Button>
-          </div>
-          {!routing && <span className="text-[12px] text-jn-text-3">模型路由现在没开，点「接入」会先开启模型路由，再写入配置。</span>}
-        </section>
-      )}
-
-      <div className="flex flex-col gap-2.5">
-        <span className="text-[13px] font-semibold text-jn-text">{managed ? "Jolu 写了这些键" : "接入会做什么"}</span>
-        {keys.map((item) => (
-          <div key={item.key} className="flex items-center gap-2.5">
-            <span className="flex size-[26px] shrink-0 items-center justify-center rounded-[7px] bg-jn-primary-soft">
-              <Icon name="file" size="sm" className="text-jn-primary-ink" />
-            </span>
-            <span className="text-[12px] text-jn-text"><code className="font-mono">{item.key}</code> ← {item.value}</span>
-          </div>
-        ))}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex shrink-0 flex-col gap-3 border-b border-jn-line bg-jn-surface px-5 pt-[18px] pb-3.5">
         <div className="flex items-center gap-2.5">
-          <span className="flex size-[26px] shrink-0 items-center justify-center rounded-[7px] bg-jn-primary-soft">
-            <Icon name="shield" size="sm" className="text-jn-primary-ink" />
-          </span>
-          <span className="text-[12px] text-jn-text">这三个键的原值先存快照；文件里的其它内容不动，写前备份到应用数据目录</span>
+          <AgentBadge agent={agent.id} name={agent.name} size={40} />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="truncate text-[16.5px] leading-6 font-bold text-jn-text">{agent.name}</span>
+              <StatusPill tone={managed ? (agent.drift ? "danger" : "success") : "neutral"}>
+                {managed ? (agent.drift ? "配置异常" : "已接入") : "未接入"}
+              </StatusPill>
+            </div>
+            <span className="truncate font-mono text-[11px] text-jn-text-3">{agent.format.toUpperCase()} · {agent.config_path}</span>
+          </div>
+          {agent.wired && <Switch checked disabled={busy} label={`断开 ${agent.name}`} onChange={() => onUnwire()} />}
+          <IconButton icon="close" label="关闭详情" kind="surface" size="sm" onClick={onBack} />
         </div>
-        <div className="flex items-center gap-2.5">
-          <span className="flex size-[26px] shrink-0 items-center justify-center rounded-[7px] bg-jn-primary-soft">
-            <Icon name="undo" size="sm" className="text-jn-primary-ink" />
-          </span>
-          <span className="text-[12px] text-jn-text">断开时只还原仍是 Jolu 写下的值的键；接入后你自己改过的不会被还原</span>
-        </div>
-      </div>
-
-      {previewError && <p className="text-[12px] text-jn-danger">预览读取失败：{previewError}</p>}
-      {files.map((file) => <DiffView key={file.path} file={file} caption={preview?.mode === "wired" ? "断开时还原成左侧（-）的样子" : file.existed ? "写入预览 · 还没有改动" : "写入预览 · 会新建这个文件"} />)}
-
-      <div className="flex items-center gap-2">
-        <span className="text-[12px] text-jn-text-3">通用接入</span>
-        <span className="min-w-0 flex-1" />
-        {managed ? (
-          <Button kind="danger" icon="undo" disabled={busy} onClick={onUnwire}>断开并还原</Button>
-        ) : (
-          <Button kind="danger" icon="delete" disabled={busy} onClick={onRemove}>删除这个工具</Button>
+        {switchOptions && switchOptions.length > 1 && onSwitchAgent && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] font-medium text-jn-text-3">通用接入 · 自定义工具</span>
+            <SelectField
+              label="切换工具"
+              variant="toolbar"
+              width="xs"
+              menuWidth={228}
+              searchable={switchOptions.length > 6}
+              value={agent.id}
+              triggerLabel="切换工具"
+              onValueChange={(next) => { if (next !== agent.id) onSwitchAgent(next) }}
+              options={switchOptions.map((item) => ({
+                value: item.id,
+                label: item.name,
+                description: item.status,
+              }))}
+              className="h-8 border border-jn-line bg-jn-well px-2.5 text-[11.5px] font-semibold text-jn-text-2"
+            />
+          </div>
         )}
+      </header>
+
+      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto bg-jn-stage px-5 py-4 [&>*]:shrink-0">
+        {agent.drift && (
+          <div className="flex items-center gap-2.5 rounded-[16px] bg-jn-danger-soft px-3.5 py-[11px]">
+            <Icon name="warning" size="sm" className="shrink-0 text-jn-danger" />
+            <span className="min-w-0 flex-1 text-[12px] font-medium text-jn-text">
+              {agent.drift === "removed" ? "配置文件被删除了" : "配置里的地址已被改成别的值"}，这个工具的请求不再经过模型路由。
+            </span>
+            <Button kind="ghost" size="sm" disabled={busy} onClick={onWire}>重新接入</Button>
+            <Button kind="ghost" size="sm" disabled={busy} onClick={onUnwire}>放弃管理</Button>
+          </div>
+        )}
+
+        {!managed && (
+          <section className="flex flex-col gap-2.5 rounded-jn-card border border-jn-line bg-jn-surface p-4 shadow-jn-surface">
+            <span className="text-[14px] font-bold text-jn-text">接入 {agent.name}</span>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {agent.model_key && (
+                <div className="w-[240px]">
+                  <Select width="full" label="写入的模型" value={model || null} disabled={busy} onChange={onModel}
+                    placeholder="不写模型（保留工具自己的）"
+                    options={models.map((entry) => ({ value: entry, label: entry }))} />
+                </div>
+              )}
+              <Button kind="primary" icon="connect" disabled={busy || !agent.installed} onClick={onWire}>接入 {agent.name}</Button>
+            </div>
+            {!routing && <span className="text-[11.5px] text-jn-text-3">模型路由现在没开，点「接入」会先开启模型路由，再写入配置。</span>}
+          </section>
+        )}
+
+        <div className="flex flex-col gap-2.5 rounded-jn-card border border-jn-line bg-jn-surface p-4 shadow-jn-surface">
+          <span className="text-[13px] font-bold text-jn-text">{managed ? "Jolu 写了这些键" : "接入会做什么"}</span>
+          {keys.map((item) => (
+            <div key={item.key} className="flex items-center gap-2.5">
+              <span className="flex size-[26px] shrink-0 items-center justify-center rounded-[7px] bg-jn-primary-soft">
+                <Icon name="file" size="sm" className="text-jn-primary-ink" />
+              </span>
+              <span className="min-w-0 flex-1 break-all text-[12px] text-jn-text"><code className="font-mono">{item.key}</code> ← {item.value}</span>
+            </div>
+          ))}
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-[26px] shrink-0 items-center justify-center rounded-[7px] bg-jn-primary-soft">
+              <Icon name="shield" size="sm" className="text-jn-primary-ink" />
+            </span>
+            <span className="text-[12px] text-jn-text">这三个键的原值先存快照；文件里的其它内容不动，写前备份到应用数据目录</span>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-[26px] shrink-0 items-center justify-center rounded-[7px] bg-jn-primary-soft">
+              <Icon name="undo" size="sm" className="text-jn-primary-ink" />
+            </span>
+            <span className="text-[12px] text-jn-text">断开时只还原仍是 Jolu 写下的值的键；接入后你自己改过的不会被还原</span>
+          </div>
+        </div>
+
+        {previewError && <p className="text-[12px] text-jn-danger">预览读取失败：{previewError}</p>}
+        {files.map((file) => <DiffView key={file.path} file={file} caption={preview?.mode === "wired" ? "断开时还原成左侧（-）的样子" : file.existed ? "写入预览 · 还没有改动" : "写入预览 · 会新建这个文件"} />)}
       </div>
+
+      <footer className="flex h-[58px] shrink-0 items-center gap-2.5 border-t border-jn-line bg-jn-surface px-5">
+        {managed ? (
+          <Button kind="danger" size="sm" icon="undo" disabled={busy} onClick={onUnwire}>断开并还原</Button>
+        ) : (
+          <Button kind="danger" size="sm" icon="delete" disabled={busy} onClick={onRemove}>删除这个工具</Button>
+        )}
+        <span className="min-w-0 flex-1" />
+        <Button kind="primary" size="sm" onClick={onBack}>完成</Button>
+      </footer>
     </div>
   )
 }

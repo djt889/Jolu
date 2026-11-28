@@ -10,10 +10,11 @@ export interface BatchAccountTarget {
   current?: boolean
 }
 
-export function AccountBatchToolbar({ selection, total, disabled = false, onDelete }: {
+export function AccountBatchToolbar({ selection, total, disabled = false, onBatchServe, onDelete }: {
   selection: AccountSelection
   total: number
   disabled?: boolean
+  onBatchServe?: (enabled: boolean) => void
   onDelete: () => void
 }) {
   const count = selection.selectedIds.length
@@ -45,6 +46,24 @@ export function AccountBatchToolbar({ selection, total, disabled = false, onDele
           >
             清空已选
           </BatchAction>
+          {onBatchServe && (
+            <>
+              <BatchAction
+                icon="layers"
+                disabled={disabled || count === 0}
+                onClick={() => onBatchServe(true)}
+              >
+                加入模型池
+              </BatchAction>
+              <BatchAction
+                icon="pause"
+                disabled={disabled || count === 0}
+                onClick={() => onBatchServe(false)}
+              >
+                移出模型池
+              </BatchAction>
+            </>
+          )}
           <BatchAction
             icon="delete"
             danger

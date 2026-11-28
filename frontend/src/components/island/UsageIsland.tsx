@@ -110,6 +110,10 @@ export interface IslandData {
   enrollingLocal?: boolean
   enrollNotice?: { tone: "ok" | "warn" | "err"; text: string } | null
   onEnrollLocal?: () => void
+  onDismissUnregistered?: () => void
+  /** 外部代理占位或用户已选择「暂不收录」时安静降级为仅本机统计，不展示旧账号额度 */
+  localOnlyMode?: "external_proxy" | "ignored_unregistered" | null
+  onRestoreIgnoredUnregistered?: () => void
   /** 1A 并发多 Agent 气泡：后台同时在写的其它平台及一键轮换回调 */
   concurrentPeers?: {
     platform: string
@@ -377,6 +381,16 @@ export function IslandExpanded({
                 {data.enrollingLocal ? "正在收录…" : "一键收录到账号管理"}
               </button>
             )}
+            {data.onDismissUnregistered && (
+              <button
+                type="button"
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={() => data.onDismissUnregistered?.()}
+                className="rounded-[8px] border px-2.5 py-1 text-[11px] text-text-tertiary transition-colors hover:text-text-primary"
+              >
+                暂不收录
+              </button>
+            )}
             {isTauri && (
               <button
                 type="button"
@@ -388,6 +402,26 @@ export function IslandExpanded({
               </button>
             )}
           </div>
+        </div>
+      ) : data.localOnlyMode ? (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-[11px] leading-relaxed text-text-secondary">
+            {data.localOnlyMode === "external_proxy"
+              ? "检测到当前由外部本机代理托管，已隐藏旧账号额度，仅显示本机实时统计。"
+              : "已忽略当前未收录凭证，仅显示本机实时统计（切换新凭证后会自动恢复提醒）。"}
+          </p>
+          {data.localOnlyMode === "ignored_unregistered" && data.onRestoreIgnoredUnregistered && (
+            <div>
+              <button
+                type="button"
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={() => data.onRestoreIgnoredUnregistered?.()}
+                className="text-[11px] text-accent-blue hover:underline"
+              >
+                恢复收录提醒
+              </button>
+            </div>
+          )}
         </div>
       ) : data.unavailable ? (
         <div className="flex flex-col gap-1">

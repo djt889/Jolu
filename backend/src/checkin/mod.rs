@@ -1,5 +1,6 @@
 //! 一键签到：账号归属、领取前检查、并发去重和本机脱敏记录。
 
+pub(crate) mod auto;
 pub(crate) mod stats;
 pub(crate) mod types;
 pub(crate) mod vendors;
@@ -109,6 +110,7 @@ pub(crate) struct AccountDto {
     name: String,
     account: Option<String>,
     connection_status: String,
+    auto_checkin: bool,
 }
 
 #[derive(Serialize)]
@@ -120,12 +122,15 @@ pub(crate) struct RecordDto {
     edition: String,
     outcome: Outcome,
     created_ms: i64,
+    #[serde(rename = "source")]
+    trigger_source: String,
 }
 
 #[derive(Serialize)]
 pub(crate) struct Overview {
     accounts: Vec<AccountDto>,
     records: Vec<RecordDto>,
+    auto_checkin_enabled: bool,
 }
 
 #[derive(Serialize)]
@@ -138,7 +143,7 @@ pub(crate) struct Update {
     statistics: Option<CheckinStatistics>,
 }
 
-fn overview(conn: &Connection) -> Result<Overview, String> {
+fn overview(conn: &Connection, auto_checkin_enabled: bool) -> Result<Overview, String> {
     let accounts = crate::connections::list(conn)
         .map_err(|_| "读取签到账号失败")?
         .into_iter()
@@ -156,11 +161,13 @@ fn overview(conn: &Connection) -> Result<Overview, String> {
             name: c.name,
             account,
             connection_status: c.status,
+            auto_checkin: c.auto_checkin,
         }})
         .collect();
     Ok(Overview {
         accounts,
         records: records(conn)?,
+        auto_checkin_enabled,
     })
 }
 
@@ -189,7 +196,7 @@ fn display_account(conn: &Connection, row: &crate::connections::ConnectionDto) -
 }
 
 fn records(conn: &Connection) -> Result<Vec<RecordDto>, String> {
-    let mut stmt = conn.prepare("SELECT id,connection_id,name,platform,edition,outcome,created_ms FROM daily_checkin_records ORDER BY created_ms DESC,id DESC LIMIT 50")
+    let mut stmt = conn.prepare("SELECT id,connection_id,name,platform,edition,outcome,created_ms,COALESCE(trigger_source,'manual') FROM daily_checkin_records ORDER BY created_ms DESC,id DESC LIMIT 50")
         .map_err(|_| "读取签到记录失败")?;
     let rows = stmt
         .query_map([], |r| {
@@ -203,6 +210,7 @@ fn records(conn: &Connection) -> Result<Vec<RecordDto>, String> {
                 edition: r.get(4)?,
                 outcome,
                 created_ms: r.get(6)?,
+                trigger_source: r.get(7)?,
             })
         })
         .map_err(|_| "读取签到记录失败")?;
@@ -210,6 +218,7 @@ fn records(conn: &Connection) -> Result<Vec<RecordDto>, String> {
         .map_err(|_| "签到记录格式无效".into())
 }
 
+#[cfg(test)]
 fn record(
     conn: &Connection,
     id: &str,
@@ -218,9 +227,21 @@ fn record(
     key: &str,
     outcome: &Outcome,
 ) -> Result<(), String> {
+    record_with_source(conn, id, snapshot, edition, key, outcome, "manual")
+}
+
+fn record_with_source(
+    conn: &Connection,
+    id: &str,
+    snapshot: &crate::connections::Creds,
+    edition: &str,
+    key: &str,
+    outcome: &Outcome,
+    trigger_source: &str,
+) -> Result<(), String> {
     let raw = serde_json::to_string(outcome).map_err(|_| "无法保存签到结果")?;
-    conn.execute("INSERT INTO daily_checkin_records(connection_id,name,platform,edition,account_key,outcome,created_ms) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-        params![id,snapshot.name,snapshot.platform,edition,key,raw,chrono::Utc::now().timestamp_millis()])
+    conn.execute("INSERT INTO daily_checkin_records(connection_id,name,platform,edition,account_key,outcome,created_ms,trigger_source) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![id,snapshot.name,snapshot.platform,edition,key,raw,chrono::Utc::now().timestamp_millis(),trigger_source])
         .map_err(|_| "签到结果已返回，但本机记录保存失败，请刷新状态核实")?;
     Ok(())
 }
@@ -265,6 +286,35 @@ fn annotate_zcode_claimed(conn: &Connection, platform: &str, key: &str, outcome:
     claimed
 }
 
+fn persist_snapshot_with_source(
+    conn: &Connection,
+    id: &str,
+    snapshot: &crate::connections::Creds,
+    edition: &str,
+    key: Option<&str>,
+    outcome: &Outcome,
+    attempted: bool,
+    trigger_source: &str,
+) -> Result<Option<CheckinStatistics>, String> {
+    let validation = crate::connections::record_query_result(conn, id, snapshot, None);
+    if attempted {
+        record_with_source(
+            conn,
+            id,
+            snapshot,
+            edition,
+            key.unwrap_or_default(),
+            outcome,
+            trigger_source,
+        )?;
+    }
+    validation?;
+    Ok(key.and_then(|key| {
+        crate::checkin_stats::read(conn, key, chrono::Utc::now().timestamp_millis()).ok()
+    }))
+}
+
+#[cfg(test)]
 fn persist_snapshot(
     conn: &Connection,
     id: &str,
@@ -274,23 +324,7 @@ fn persist_snapshot(
     outcome: &Outcome,
     attempted: bool,
 ) -> Result<Option<CheckinStatistics>, String> {
-    let validation = crate::connections::record_query_result(conn, id, snapshot, None);
-    if attempted {
-        record(
-            conn,
-            id,
-            snapshot,
-            edition,
-            key.unwrap_or_default(),
-            outcome,
-        )?;
-    }
-    // 领取已发生时，即使另一个入口移除了连接也保留原身份审计记录；页面仍按核验失败裁剪。
-    validation?;
-    // 统计不可读与领取结果分别表达，不能把已确认成功改成失败而诱发重试。
-    Ok(key.and_then(|key| {
-        crate::checkin_stats::read(conn, key, chrono::Utc::now().timestamp_millis()).ok()
-    }))
+    persist_snapshot_with_source(conn, id, snapshot, edition, key, outcome, attempted, "manual")
 }
 
 enum Account {
@@ -409,7 +443,11 @@ pub(crate) async fn daily_checkin_overview(
     window: WebviewWindow,
 ) -> Result<Overview, String> {
     require_main(&window)?;
-    crate::with_reader(app.state::<crate::DbRead>().0.clone(), overview).await
+    let auto_enabled = app.state::<crate::app::state::Cfg>().0.get().auto_checkin_enabled;
+    crate::with_reader(app.state::<crate::DbRead>().0.clone(), move |conn| {
+        overview(conn, auto_enabled)
+    })
+    .await
 }
 
 fn finish_update(
@@ -453,11 +491,12 @@ fn finish_update(
     }
 }
 
-async fn execute(
+pub(crate) async fn execute_internal(
     app: tauri::AppHandle,
     id: String,
     claim: bool,
     expected_account_key: Option<String>,
+    trigger_source: &'static str,
 ) -> Result<Update, String> {
     let pool = app.state::<crate::Db>().0.clone();
     let lookup_id = id.clone();
@@ -562,7 +601,7 @@ async fn execute(
     // 本机记录始终归属原请求身份；页面键稍后按后置身份与数据库核验单独裁剪。
     let save_key = key.clone();
     let validated = crate::with_database(pool, move |conn| {
-        persist_snapshot(
+        persist_snapshot_with_source(
             conn,
             &changed_id,
             &snapshot,
@@ -570,6 +609,7 @@ async fn execute(
             save_key.as_deref(),
             &saved_outcome,
             claim && attempted,
+            trigger_source,
         )
     })
     .await;
@@ -595,7 +635,7 @@ pub(crate) async fn daily_checkin_status(
     id: String,
 ) -> Result<Update, String> {
     require_main(&window)?;
-    execute(app, id, false, None).await
+    execute_internal(app, id, false, None, "manual").await
 }
 
 pub(crate) async fn daily_checkin_claim(
@@ -605,7 +645,34 @@ pub(crate) async fn daily_checkin_claim(
     expected_account_key: String,
 ) -> Result<Update, String> {
     require_main(&window)?;
-    execute(app, id, true, Some(expected_account_key)).await
+    execute_internal(app, id, true, Some(expected_account_key), "manual").await
+}
+
+pub(crate) async fn set_account_auto(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    require_main(&window)?;
+    let pool = app.state::<crate::Db>().0.clone();
+    let target = id.clone();
+    crate::with_database(pool, move |conn| {
+        let changed = conn
+            .execute(
+                "UPDATE connections SET auto_checkin = ?2 WHERE id = ?1",
+                params![target, enabled as i64],
+            )
+            .map_err(|e| e.to_string())?;
+        if changed == 0 {
+            return Err("账号不存在".into());
+        }
+        Ok(())
+    })
+    .await?;
+    let _ = app.emit(crate::events::CONNECTIONS_CHANGED, ());
+    let _ = app.emit(crate::events::DAILY_CHECKIN_CHANGED, id);
+    Ok(())
 }
 
 #[cfg(test)]

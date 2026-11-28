@@ -44,6 +44,9 @@ function toConnection(d: ConnectionDto): Connection {
     protocol: d.protocol ?? null,
     serve_enabled: d.serve_enabled ?? false,
     slug: d.slug ?? null,
+    poolSlug: d.pool_slug ?? d.slug ?? null,
+    poolRank: d.pool_rank ?? 0,
+    autoCheckin: d.auto_checkin ?? true,
     startChannel: d.start_channel ?? null,
     billingMode: d.billing_mode ?? "auto",
     priceMultiplier: d.price_multiplier ?? 1,
@@ -157,6 +160,8 @@ export function useConnections() {
       model?: string | null
       effort?: string | null
       context_1m?: boolean | null
+      serve?: boolean
+      models?: string[] | null
     }) => {
       await api.addConnection(input)
       await reload()
@@ -189,8 +194,8 @@ export function useConnections() {
     await reload()
   }, [reload])
 
-  const readLocal = useCallback(async (platform: string, kind: "auth" | "api", name?: string, edition?: string) => {
-    const summary = await api.readLocalConnections(platform, kind, name, edition)
+  const readLocal = useCallback(async (platform: string, kind: "auth" | "api", name?: string, edition?: string, serve?: boolean) => {
+    const summary = await api.readLocalConnections(platform, kind, name, edition, serve)
     await reload()
     return summary
   }, [reload])

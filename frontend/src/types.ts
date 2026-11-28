@@ -67,6 +67,12 @@ export interface Connection {
   startChannel?: "start-plan" | "coding-plan" | null
   /** 模型入口的持久化菜单 id 前缀（`<slug>/<model>`）；改名不变 */
   slug?: string | null
+  /** 同厂商自动归并的厂商池标识（如 `claude`、`deepseek`） */
+  poolSlug?: string | null
+  /** 厂商池内先后顺位（越小越优先） */
+  poolRank?: number
+  /** 单账号自动签到开关（默认开启） */
+  autoCheckin?: boolean
   /** 连接级计费口径：auto（按连接类型自动）/ api / subscription / free */
   billingMode?: "auto" | "api" | "subscription" | "free"
   /** 连接级价格倍率（缩放目录与全局基准价，不影响该连接专属覆盖价） */

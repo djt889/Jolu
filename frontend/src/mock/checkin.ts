@@ -45,14 +45,25 @@ function find(id: string): DemoAccount {
   return account
 }
 
+const autoAccountState = new Map<string, boolean>(ACCOUNTS.map(a => [a.id, true]))
+let demoGlobalAuto = true
+
 export const demoCheckinApi = {
   overview: async (): Promise<CheckinOverview> => ({
-    accounts: ACCOUNTS.map(a => ({ id: a.id, platform: a.platform, edition: a.edition, name: a.name, account: a.account, connection_status: "active" })),
-    records: records(),
+    accounts: ACCOUNTS.map(a => ({ id: a.id, platform: a.platform, edition: a.edition, name: a.name, account: a.account, connection_status: "active", auto_checkin: autoAccountState.get(a.id) ?? true })),
+    records: records().map((r, i) => ({ ...r, source: i % 2 === 0 ? "auto" : "manual" })),
+    auto_checkin_enabled: demoGlobalAuto,
   }),
   status: async (id: string): Promise<CheckinUpdate> => update(find(id)),
   claim: async (id: string): Promise<CheckinUpdate> => {
     claimedIds.add(find(id).id)
     return update(find(id))
+  },
+  setAutoEnabled: async (enabled: boolean): Promise<boolean> => {
+    demoGlobalAuto = enabled
+    return demoGlobalAuto
+  },
+  setAccountAuto: async (id: string, enabled: boolean): Promise<void> => {
+    autoAccountState.set(id, enabled)
   },
 }

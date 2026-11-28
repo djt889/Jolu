@@ -205,3 +205,49 @@ pub(crate) async fn connection_update_billing(
     crate::events::pricing_changed(&app);
     Ok(())
 }
+
+/// 从上游站点探测并同步逐模型价目（new-api `/api/pricing` 或 OpenRouter `/v1/models`）。
+#[tauri::command]
+pub(crate) async fn connection_sync_upstream_pricing(
+    app: tauri::AppHandle,
+    db: State<'_, Db>,
+    id: String,
+    group: Option<String>,
+    discount_multiplier: Option<f64>,
+) -> Result<crate::pricing::upstream::UpstreamPricingSyncResult, String> {
+    let lookup_id = id.clone();
+    let (base_url, secret, cached_models, default_mult) = with_database(db.0.clone(), move |conn| {
+        let row: (Option<String>, Option<String>, Option<String>, f64) = conn
+            .query_row(
+                "SELECT base_url, secret, models_json, COALESCE(price_multiplier, 1.0)
+                 FROM connections WHERE id = ?1",
+                [&lookup_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(|_| "连接不存在".to_string())?;
+        let base = row.0.filter(|s| !s.trim().is_empty()).ok_or("该连接没有配置上游地址，无法探测站点价目")?;
+        let cached: Vec<String> = row
+            .2
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+            .unwrap_or_default();
+        Ok((base, row.1, cached, row.3))
+    })
+    .await?;
+
+    let req_group = group.clone();
+    let parsed = tauri::async_runtime::spawn_blocking(move || {
+        crate::pricing::upstream::fetch_upstream_pricing(&base_url, secret.as_deref(), req_group.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let discount = discount_multiplier.unwrap_or(default_mult);
+    let save_id = id.clone();
+    let result = with_database(db.0.clone(), move |conn| {
+        crate::pricing::upstream::apply_synced_pricing(conn, &save_id, &parsed, &cached_models, discount)
+    })
+    .await?;
+    crate::events::pricing_changed(&app);
+    Ok(result)
+}

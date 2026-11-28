@@ -3,7 +3,15 @@ use crate::quota::{self, BalanceState, HttpOutcome};
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Provider { DeepSeek, SiliconFlow, OpenRouter }
+enum Provider {
+    DeepSeek,
+    StepFun,
+    SiliconFlowCn,
+    SiliconFlowEn,
+    OpenRouter,
+    Novita,
+    Mimo,
+}
 
 fn failed(reason: &str) -> BalanceState { BalanceState::Failed { reason: reason.into() } }
 
@@ -15,13 +23,18 @@ fn route(base: &str) -> Result<Option<(Provider, String)>, BalanceState> {
     // 不把自定义代理、非标准端口或相似域名当作官方服务。
     if url.scheme() != "https" || url.port_or_known_default() != Some(443) { return Ok(None); }
     let path = url.path().trim_end_matches('/');
-    let found = match (url.host_str().unwrap_or_default(), path) {
-        ("api.deepseek.com", "" | "/v1") => (Provider::DeepSeek, "/user/balance"),
-        ("api.siliconflow.cn", "" | "/v1") => (Provider::SiliconFlow, "/v1/user/info"),
-        ("openrouter.ai", "" | "/api/v1") => (Provider::OpenRouter, "/api/v1/credits"),
+    let host = url.host_str().unwrap_or_default();
+    let found = match (host, path) {
+        ("api.deepseek.com", "" | "/v1" | "/anthropic") => (Provider::DeepSeek, "https://api.deepseek.com/user/balance".to_string()),
+        ("api.stepfun.com" | "api.stepfun.ai", "" | "/v1" | "/step_plan/v1") => (Provider::StepFun, "https://api.stepfun.com/v1/accounts".to_string()),
+        ("api.siliconflow.cn", "" | "/v1") => (Provider::SiliconFlowCn, "https://api.siliconflow.cn/v1/user/info".to_string()),
+        ("api.siliconflow.com", "" | "/v1") => (Provider::SiliconFlowEn, "https://api.siliconflow.com/v1/user/info".to_string()),
+        ("openrouter.ai", "" | "/api/v1") => (Provider::OpenRouter, "https://openrouter.ai/api/v1/credits".to_string()),
+        ("api.novita.ai", "" | "/v3" | "/v3/openai" | "/openai") => (Provider::Novita, "https://api.novita.ai/v3/user/balance".to_string()),
+        ("api.xiaomimimo.com", "" | "/v1" | "/anthropic") => (Provider::Mimo, "https://api.xiaomimimo.com/v1/platform/balance".to_string()),
         _ => return Ok(None),
     };
-    Ok(Some((found.0, format!("{}{}", url.origin().ascii_serialization(), found.1))))
+    Ok(Some(found))
 }
 
 fn number(value: Option<&Value>) -> Option<f64> {
@@ -33,18 +46,32 @@ fn parse(provider: Provider, body: &Value) -> BalanceState {
     let (balance, currency, used) = match provider {
         Provider::DeepSeek => {
             let Some(items) = body.get("balance_infos").and_then(Value::as_array) else { return bad(); };
-            if items.len() > 1 { return BalanceState::Unsupported { reason: "该账号返回多个币种余额，不能合并为单一金额，请在服务后台分别查看".into() }; }
-            let Some(item) = items.first() else { return bad(); };
-            let Some(balance) = number(item.get("total_balance")) else { return bad(); };
-            let Some(currency @ ("CNY" | "USD")) = item.get("currency").and_then(Value::as_str) else { return bad(); };
-            (balance, currency, None)
+            let mut parsed: Vec<(f64, &str)> = Vec::new();
+            for item in items {
+                let Some(bal) = number(item.get("total_balance")) else { return bad(); };
+                let Some(cur @ ("CNY" | "USD")) = item.get("currency").and_then(Value::as_str) else { return bad(); };
+                parsed.push((bal, cur));
+            }
+            if parsed.is_empty() { return bad(); }
+            if parsed.len() > 1 && parsed.iter().any(|(bal, _)| *bal > 0.0) {
+                parsed.retain(|(bal, _)| *bal > 0.0);
+            }
+            if parsed.len() > 1 {
+                return BalanceState::Unsupported { reason: "该账号返回多个币种余额，不能合并为单一金额，请在服务后台分别查看".into() };
+            }
+            (parsed[0].0, parsed[0].1, None)
         }
-        Provider::SiliconFlow => {
+        Provider::StepFun => {
+            let Some(balance) = number(body.get("balance")) else { return bad(); };
+            (balance, "CNY", None)
+        }
+        Provider::SiliconFlowCn | Provider::SiliconFlowEn => {
             if body.get("status").and_then(Value::as_bool) == Some(false)
                 || (body.get("status").and_then(Value::as_bool) != Some(true) && body.get("code").and_then(Value::as_i64) != Some(20000))
             { return failed("硅基流动余额接口返回业务错误"); }
             let Some(balance) = number(body.pointer("/data/totalBalance")) else { return bad(); };
-            (balance, "CNY", None)
+            let currency = if provider == Provider::SiliconFlowCn { "CNY" } else { "USD" };
+            (balance, currency, None)
         }
         Provider::OpenRouter => {
             let Some(total) = number(body.pointer("/data/total_credits")).filter(|n| *n >= 0.0) else { return bad(); };
@@ -53,8 +80,70 @@ fn parse(provider: Provider, body: &Value) -> BalanceState {
             if !balance.is_finite() { return bad(); }
             (balance, "USD", Some(used))
         }
+        Provider::Novita => {
+            // Novita 余额单位为 0.0001 USD，除以 10000 转为美元。
+            let Some(raw) = number(body.get("availableBalance")) else { return bad(); };
+            let balance = (raw / 10000.0 * 10000.0).round() / 10000.0;
+            if !balance.is_finite() { return bad(); }
+            (balance, "USD", None)
+        }
+        Provider::Mimo => {
+            let Some(items) = body.get("balance_infos").and_then(Value::as_array) else { return bad(); };
+            let Some(first) = items.first() else { return bad(); };
+            let Some(total) = number(first.get("total_available")) else { return bad(); };
+            let frozen = number(first.get("frozen_balance")).unwrap_or(0.0);
+            let balance = total - frozen;
+            if !balance.is_finite() { return bad(); }
+            let currency = first.get("currency").and_then(Value::as_str).unwrap_or("CNY");
+            (balance, currency, None)
+        }
     };
     BalanceState::Ok { balance, currency: currency.into(), used }
+}
+
+fn parse_zhipu_balance(body: &Value, is_cn: bool) -> BalanceState {
+    if body.get("success").and_then(Value::as_bool) == Some(false) {
+        return failed("智谱余额接口返回业务错误");
+    }
+    let data = body.get("data").filter(|d| d.is_object()).unwrap_or(body);
+    let Some(available) = number(data.get("availableBalance")).or_else(|| number(data.get("balance"))) else {
+        return failed("智谱返回的余额字段缺失或无效，不能视为零");
+    };
+    BalanceState::Ok {
+        balance: available,
+        currency: if is_cn { "CNY" } else { "USD" }.into(),
+        used: None,
+    }
+}
+
+/// 智谱按量付费余额回落查询（仅在账号无 Coding Plan 时由 `connection_balance` 调用）。
+pub(crate) fn query_zhipu_balance(base: &str, key: &str) -> BalanceState {
+    if key.trim().is_empty() { return BalanceState::Unauthorized { reason: "余额查询尚未配置凭证".into() }; }
+    let is_cn = matches!(
+        crate::coding_plan::detect_provider(base),
+        Some(crate::coding_plan::PlanProvider::ZhipuCn)
+    );
+    let host = if is_cn { "https://open.bigmodel.cn" } else { "https://api.z.ai" };
+    let Ok(client) = quota::client() else { return failed("无法创建余额查询客户端"); };
+    let Ok(response) = client
+        .get(format!("{host}/api/biz/account/query-customer-account-report"))
+        .header("Authorization", key)
+        .header("Accept", "application/json")
+        .header("Accept-Language", "en-US,en")
+        .send()
+    else {
+        return failed("智谱余额查询失败，请检查网络后刷新");
+    };
+    match quota::read(response) {
+        HttpOutcome::Body(body) => match serde_json::from_str(&body) {
+            Ok(body) => parse_zhipu_balance(&body, is_cn),
+            Err(_) => failed("智谱余额接口响应格式无法识别"),
+        },
+        HttpOutcome::Unauthorized(reason) => BalanceState::Unauthorized { reason },
+        HttpOutcome::Forbidden(reason) => BalanceState::Forbidden { reason },
+        HttpOutcome::RateLimited(reason) => BalanceState::RateLimited { reason },
+        HttpOutcome::Failed(reason) => BalanceState::Failed { reason },
+    }
 }
 fn unsupported() -> BalanceState { BalanceState::Unsupported { reason: "服务未提供可用的余额查询接口".into() } }
 
@@ -108,8 +197,12 @@ mod tests {
     fn official_routes_use_exact_https_origin_and_supported_base_paths() {
         for (base, provider, endpoint) in [
             ("https://api.deepseek.com/v1/", Provider::DeepSeek, "https://api.deepseek.com/user/balance"),
-            ("https://api.siliconflow.cn/v1", Provider::SiliconFlow, "https://api.siliconflow.cn/v1/user/info"),
+            ("https://api.stepfun.ai/v1", Provider::StepFun, "https://api.stepfun.com/v1/accounts"),
+            ("https://api.siliconflow.cn/v1", Provider::SiliconFlowCn, "https://api.siliconflow.cn/v1/user/info"),
+            ("https://api.siliconflow.com/v1", Provider::SiliconFlowEn, "https://api.siliconflow.com/v1/user/info"),
             ("https://openrouter.ai/api/v1", Provider::OpenRouter, "https://openrouter.ai/api/v1/credits"),
+            ("https://api.novita.ai/v3/openai", Provider::Novita, "https://api.novita.ai/v3/user/balance"),
+            ("https://api.xiaomimimo.com/v1", Provider::Mimo, "https://api.xiaomimimo.com/v1/platform/balance"),
         ] {
             assert_eq!(route(base).unwrap(), Some((provider, endpoint.into())));
         }
@@ -125,6 +218,8 @@ mod tests {
     fn deepseek_balance_keeps_currency_zero_and_debt_without_fabricating_spend() {
         amount(parse(Provider::DeepSeek, &json!({"is_available":false,"balance_infos":[{"currency":"CNY","total_balance":"0"}]})), 0.0, "CNY", None);
         amount(parse(Provider::DeepSeek, &json!({"balance_infos":[{"currency":"USD","total_balance":"-0.25"}]})), -0.25, "USD", None);
+        // 仅一个钱包有钱时忽略另一个空钱包
+        amount(parse(Provider::DeepSeek, &json!({"balance_infos":[{"currency":"CNY","total_balance":"0"},{"currency":"USD","total_balance":"12.5"}]})), 12.5, "USD", None);
         for body in [json!({"balance_infos":[]}), json!({"balance_infos":[{"currency":"CNY"}]}), json!({"balance_infos":[{"currency":"CNY","total_balance":"NaN"}]})] {
             assert!(matches!(parse(Provider::DeepSeek, &body), BalanceState::Failed { .. }));
         }
@@ -133,11 +228,22 @@ mod tests {
 
     #[test]
     fn siliconflow_uses_total_not_granted_or_recharged_balance() {
-        amount(parse(Provider::SiliconFlow, &json!({"status":true,"code":20000,"data":{"balance":"0.88","chargeBalance":"88","totalBalance":"88.88"}})), 88.88, "CNY", None);
-        assert!(matches!(parse(Provider::SiliconFlow, &json!({"status":true,"data":{"balance":"10"}})), BalanceState::Failed { .. }));
-        let state = parse(Provider::SiliconFlow, &json!({"status":false,"message":"echo sk-test-sensitive","data":{"totalBalance":"100"}}));
+        amount(parse(Provider::SiliconFlowCn, &json!({"status":true,"code":20000,"data":{"balance":"0.88","chargeBalance":"88","totalBalance":"88.88"}})), 88.88, "CNY", None);
+        amount(parse(Provider::SiliconFlowEn, &json!({"status":true,"code":20000,"data":{"totalBalance":"12.5"}})), 12.5, "USD", None);
+        assert!(matches!(parse(Provider::SiliconFlowCn, &json!({"status":true,"data":{"balance":"10"}})), BalanceState::Failed { .. }));
+        let state = parse(Provider::SiliconFlowCn, &json!({"status":false,"message":"echo sk-test-sensitive","data":{"totalBalance":"100"}}));
         assert!(matches!(state, BalanceState::Failed { .. }));
         assert!(!serde_json::to_string(&state).unwrap().contains("sk-test-sensitive"));
+    }
+
+    #[test]
+    fn stepfun_novita_mimo_and_zhipu_balances_parse_accurately() {
+        amount(parse(Provider::StepFun, &json!({"balance": 42.5})), 42.5, "CNY", None);
+        amount(parse(Provider::Novita, &json!({"availableBalance": 125000})), 12.5, "USD", None);
+        amount(parse(Provider::Mimo, &json!({"balance_infos":[{"currency":"CNY","total_available":"100.50","frozen_balance":"10.25"}]})), 90.25, "CNY", None);
+        amount(parse_zhipu_balance(&json!({"success":true,"data":{"availableBalance":68.4,"balance":70.0}}), true), 68.4, "CNY", None);
+        amount(parse_zhipu_balance(&json!({"success":true,"data":{"balance":"15.2"}}), false), 15.2, "USD", None);
+        assert!(matches!(parse_zhipu_balance(&json!({"success":false,"msg":"err"}), true), BalanceState::Failed { .. }));
     }
 
     #[test]

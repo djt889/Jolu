@@ -1,15 +1,23 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import * as Menu from "@radix-ui/react-dropdown-menu"
-import { AlertTriangle, Blocks, Check, ChevronDown, CircleAlert, EyeClosed, Globe, KeyRound, Mail, LoaderCircle, Pencil, Plus, RefreshCw, ScanEye, Search, Ticket, Trash2 } from "lucide-react"
+import { AlertTriangle, Blocks, Check, ChevronDown, CircleAlert, EyeClosed, Globe, KeyRound, LoaderCircle, Mail, Pencil, Plus, RefreshCw, ScanEye, Search, Ticket, Trash2 } from "lucide-react"
 import { api, isTauri, type QuotaWindowDto } from "@/lib/api"
+import { gatewayApi } from "@/lib/gatewayApi"
 import { cn } from "@/lib/utils"
-import { useGlidePill } from "@/motion"
-import { PROVIDERS, connectionLogoId, connectionProviderId, connectionProviderEntry, editSaveState, fallsBackToManualModel, modelFetchErrorText, protocolLabel, providerEntry, requestGate, canStartVerify, modelBusyAfter, validateConnectionName, type ProviderId, type ModelBusy } from "@/lib/providerCatalog"
-import { accountQueries, quotaValue, subscriptionDisplay, resetCreditsText, filterAccounts, formatMoney, formatResetAt, formatSyncedAt, quotaTitle, redactAccountMessage } from "@/lib/accountDisplay"
+import { CardFlip, SlideIndicator, useGlidePill } from "@/motion"
+import {
+  PROVIDERS, canStartVerify, connectionLogoId, connectionProviderEntry, connectionProviderId, editSaveState,
+  fallsBackToManualModel, modelBusyAfter, modelFetchErrorText, protocolLabel, providerEntry, requestGate,
+  validateConnectionName, type ModelBusy, type ProviderId,
+} from "@/lib/providerCatalog"
+import {
+  accountQueries, filterAccounts, formatMoney, formatResetAt, formatSyncedAt, quotaTitle, quotaValue,
+  redactAccountMessage, resetCreditsText, subscriptionDisplay,
+} from "@/lib/accountDisplay"
 import { accountCardPolicy } from "@/lib/accountCardPolicy"
 import { isPlanWindowKey } from "@/lib/providers/registry"
 import { remainingPercent } from "@/lib/quota"
-import { removeAccounts, removeAccountWithReplacement } from "@/lib/accountActions"
+import { removeAccountWithReplacement, removeAccounts } from "@/lib/accountActions"
 import { useConnections } from "@/hooks/useConnections"
 import { useAccountSelection } from "@/hooks/useAccountSelection"
 import { useSettings } from "@/hooks/useSettings"
@@ -19,83 +27,113 @@ import { PlatformLogo } from "@/components/brand/PlatformLogo"
 import { JoluButton } from "@/components/ui/JoluButton"
 import { ModelPicker } from "@/components/providers/ConnectDialog"
 import { ZcodeBucketQuota } from "@/components/providers/ZcodeBucketQuota"
-import { ZcodeChannelRow } from "@/components/providers/RoutingBlock"
 import { AccountBatchToolbar, BatchAccountDeleteDialog, type BatchAccountTarget } from "@/components/providers/AccountBatchControls"
 import { Tip } from "@/components/ui/Tip"
 import { useToast } from "@/components/ui/Toast"
-import { SlideIndicator } from "@/motion"
-import { Button as UiButton, Checkbox as UiCheckbox, Dialog as UiDialog, StatusPill } from "@/ui"
+import { Icon } from "@/icons"
+import { Button as UiButton, Checkbox as UiCheckbox, Dialog as UiDialog, StatusPill, type StatusTone } from "@/ui"
 import type { Connection, ConnectionKind, PlatformId } from "@/types"
-import { RoutingCardRow, RoutingEditSection, useRoutingIndex, type RoutingIndex } from "./RoutingBlock"
-import { BillingEditSection } from "./BillingEditSection"
+import { RoutingCardRow, RoutingEditSection, ZcodeChannelRow, useRoutingIndex, type RoutingIndex } from "./RoutingBlock"
+import { BillingEditSection, parseBillingMultiplier, type BillingMode } from "./BillingEditSection"
 
 const PrivacyContext = createContext(false)
 const PRIVACY_KEY = "jolu.accounts.hide-sensitive"
-/** 马赛克使用生成的纹理，原文不进入 DOM、title 或无障碍标签。 */
+
 function PrivacyMosaic({ label, length }: { label: string; length: number }) {
-  return <span role="img" aria-label={`${label}已隐藏`} className="privacy-mosaic" style={{ width: `${Math.min(30, Math.max(8, length))}ch` }} />
+  return <span role="img" aria-label={`${label}已隐藏`} className="privacy-mosaic" style={{ width: `${Math.min(26, Math.max(8, length))}ch` }} />
 }
 
-/** 显隐保留字段图标和行高，隐藏态没有可复制或悬浮显示的原文。 */
-function SensitiveValue({ value, label, icon: Icon = Mail,compact=false }: { value: string | null | undefined; label: string; icon?: typeof Mail;compact?:boolean }) {
+function SensitiveValue({ value, label, icon: IconComp = Mail, compact = false }: { value: string | null | undefined; label: string; icon?: typeof Mail; compact?: boolean }) {
   const hidden = useContext(PrivacyContext)
-  return <span className={cn("flex min-w-0 shrink-0 items-center gap-2 rounded-md bg-jn-surface px-2 text-[12px] text-jn-text-3",compact?"h-5":"h-7")}>
-    <Icon aria-hidden className="size-3.5 shrink-0" />
-    {hidden && value ? <PrivacyMosaic label={label} length={value.length} />
-      : <span className="min-w-0 truncate" title={value || undefined}>{value || `${label}未获取`}</span>}
-  </span>
+  return (
+    <span className={cn("flex min-w-0 shrink-0 items-center gap-2 rounded-md bg-jn-surface px-2 text-[12px] text-jn-text-3", compact ? "h-5" : "h-7")}>
+      <IconComp aria-hidden className="size-3.5 shrink-0" />
+      {hidden && value ? <PrivacyMosaic label={label} length={value.length} /> : <span className="min-w-0 truncate" title={value || undefined}>{value || `${label}未获取`}</span>}
+    </span>
+  )
 }
 
 function displayName(account: Connection, hidden: boolean) {
-  return hidden && (account.baseName.includes("@") || (!!account.accountEmail && account.baseName.includes(account.accountEmail))) ? "账号" : account.baseName
+  return hidden && (account.baseName.includes("@") || (Boolean(account.accountEmail) && account.baseName.includes(account.accountEmail!))) ? "账号" : account.baseName
 }
 
-/** 「设为当前」只对能写入本机 CLI 配置的平台开放 */
-const CLI_PLATFORMS: readonly PlatformId[] = ["claude", "codex"]
-/** 筛选栏直接露出的供应商，其余收进「更多供应商」（画板 07 / 09） */
-const QUICK_FILTERS: readonly ProviderId[] = ["claude", "codex"]
+function billingSummaryText(account: Connection): string {
+  const mode = account.billingMode ?? "auto"
+  if (mode === "free") return "免费计 $0"
+  const mult = account.priceMultiplier ?? 1
+  const multStr = `${Number(mult.toFixed(2))}x`
+  const modeStr = mode === "api" ? "实付" : mode === "subscription" ? "等价" : "自动"
+  return `${multStr} ${modeStr}`
+}
 
+function badgeToneFor(logoId: string, platformId: string, unauthorized: boolean): string {
+  if (unauthorized) return "danger"
+  if (logoId === "claude" || platformId === "claude") return "claude"
+  if (logoId === "codex" || platformId === "codex") return "codex"
+  if (logoId === "gemini" || platformId === "gemini") return "gemini"
+  if (logoId === "zcode" || platformId === "zcode") return "zcode"
+  if (logoId === "deepseek" || platformId === "deepseek") return "deepseek"
+  if (logoId === "workbuddy" || logoId === "qoder" || logoId === "trae" || platformId === "workbuddy" || platformId === "qoder" || platformId === "trae") return "jade"
+  if (logoId === "kimi" || logoId === "grok" || platformId === "kimi" || platformId === "grok") return "silver"
+  return "violet"
+}
+
+const CLI_PLATFORMS: readonly PlatformId[] = ["claude", "codex"]
+
+type PoolFilter = "all" | "serving" | "unpooled"
 type Conn = ReturnType<typeof useConnections>
 
 /**
- * 账号管理（Jolu.pen 画板 07–10、23、25）：订阅账号看额度，API Key 账号看余额与消费。
- * 「当前使用」以本机 CLI 实际在用的凭证为准，按供应商分别设置。
+ * S-04 账号管理（3D 竖版光泽工牌卡 + 4 类背面档案全覆盖）与 S-06 批量入池 / 编辑 / 删除影响提示。
  */
-export function AccountsPanel({ conn, onConnect, target, onTargetHandled }: {
+export function AccountsPanel({
+  conn,
+  onConnect,
+  onOpenPool,
+  target,
+  onTargetHandled,
+}: {
   conn: Conn
   onConnect: (platform: ProviderId) => void
-  target?: { connectionId: string; nonce: number } | null
+  onOpenPool?: (poolSlug: string | null) => void
+  target?: { connectionId: string | null; providerId?: ProviderId | null; nonce: number } | null
   onTargetHandled?: () => void
 }) {
   const [hidden, setHidden] = useState(() => {
     try { return localStorage.getItem(PRIVACY_KEY) === "true" } catch { return false }
   })
   const togglePrivacy = () => {
-    setHidden(value => {
+    setHidden((value) => {
       const next = !value
-      try { localStorage.setItem(PRIVACY_KEY, String(next)) } catch { /* 存储不可用时仍支持本次切换 */ }
+      try { localStorage.setItem(PRIVACY_KEY, String(next)) } catch { /* ignore */ }
       return next
     })
     if (!hidden) setQuery("")
   }
+
   const toast = useToast()
   const cfg = useSettings()
-  const [platform, setPlatform] = useState<ProviderId | null>(null)
+  const [platform, setPlatform] = useState<ProviderId | null>(target?.providerId ?? null)
   const [kind, setKind] = useState<ConnectionKind | null>(null)
+  const [poolFilter, setPoolFilter] = useState<PoolFilter>("all")
   const [query, setQuery] = useState("")
   const [current, setCurrent] = useState<string[]>([])
+  const [flippedIds, setFlippedIds] = useState<Set<string>>(() => new Set())
   const [removing, setRemoving] = useState<Connection | null>(null)
   const [promoting, setPromoting] = useState<Connection | null>(null)
   const [editing, setEditing] = useState<Connection | null>(null)
-  // R2 / V5-5：账号卡与编辑弹窗里的「模型路由」区块共用一份模型池与分组索引
   const routing = useRoutingIndex()
+
   const [batchTargets, setBatchTargets] = useState<BatchAccountTarget[] | null>(null)
   const [batchBusy, setBatchBusy] = useState(false)
   const batchRunning = useRef(false)
-  const gridRef=useRef<HTMLDivElement>(null)
+  const gridRef = useRef<HTMLDivElement>(null)
   const handledTarget = useRef<number | null>(null)
   const [locatedId, setLocatedId] = useState<string | null>(null)
-  useEffect(()=>{gridRef.current?.scrollTo({top:0})},[platform,query,kind])
+
+  useEffect(() => {
+    gridRef.current?.scrollTo({ top: 0 })
+  }, [platform, query, kind, poolFilter])
 
   useEffect(() => {
     if (!isTauri) return
@@ -105,189 +143,325 @@ export function AccountsPanel({ conn, onConnect, target, onTargetHandled }: {
   }, [conn.connections])
 
   const accounts = conn.connections
-  const visible = useMemo(() => filterAccounts(accounts, platform, query, kind), [accounts, platform, query,kind])
+  const baseFiltered = useMemo(() => filterAccounts(accounts, platform, query, kind), [accounts, platform, query, kind])
+  const inPoolCount = useMemo(() => baseFiltered.filter((a) => a.serve_enabled).length, [baseFiltered])
+  const outPoolCount = baseFiltered.length - inPoolCount
+  const visible = useMemo(() => {
+    if (poolFilter === "serving") return baseFiltered.filter((a) => a.serve_enabled)
+    if (poolFilter === "unpooled") return baseFiltered.filter((a) => !a.serve_enabled)
+    return baseFiltered
+  }, [baseFiltered, poolFilter])
+
   const selection = useAccountSelection(visible)
-  const batchToolbar = <AccountBatchToolbar selection={selection} total={visible.length} disabled={batchBusy || conn.loading || !!conn.error || !!removing || !!promoting || !!editing} onDelete={() => {
-    if (batchRunning.current) return
-    setBatchTargets(visible.filter(account => selection.selected.has(account.id)).map(account => ({
-      id: account.id, label: account.baseName, provider: connectionProviderEntry(account).name, current: current.includes(account.id),
-    })))
-  }} />
+
+  const handleBatchServe = async (enabled: boolean) => {
+    if (!isTauri || batchRunning.current || selection.selectedIds.length === 0) return
+    batchRunning.current = true
+    setBatchBusy(true)
+    try {
+      const results = await gatewayApi.setServeMany(selection.selectedIds, enabled)
+      const okCount = results.filter((r) => r.ok).length
+      const failCount = results.length - okCount
+      if (failCount === 0) {
+        toast.success(enabled ? `已将 ${okCount} 个账号加入模型池` : `已将 ${okCount} 个账号移出模型池`)
+      } else {
+        const firstErr = results.find((r) => !r.ok)?.error ?? "部分账号不支持"
+        toast.warn(`已处理 ${okCount} 个，${failCount} 个未变更`, firstErr)
+      }
+      selection.exit()
+      routing.reload()
+      await conn.reload()
+    } catch (err) {
+      toast.danger("批量操作失败", String(err))
+    } finally {
+      batchRunning.current = false
+      setBatchBusy(false)
+    }
+  }
+
+  const batchToolbar = (
+    <AccountBatchToolbar
+      selection={selection}
+      total={visible.length}
+      disabled={batchBusy || conn.loading || Boolean(conn.error) || Boolean(removing) || Boolean(promoting) || Boolean(editing)}
+      onBatchServe={(enabled) => void handleBatchServe(enabled)}
+      onDelete={() => {
+        if (batchRunning.current) return
+        setBatchTargets(visible.filter((account) => selection.selected.has(account.id)).map((account) => ({
+          id: account.id,
+          label: account.baseName,
+          provider: connectionProviderEntry(account).name,
+          current: current.includes(account.id),
+        })))
+      }}
+    />
+  )
+
   const currentCount = accounts.filter((a) => current.includes(a.id)).length
+
   useEffect(() => {
-    if (target) { setPlatform(null); setKind(null); setQuery("") }
-  }, [target])
+    if (!target || handledTarget.current === target.nonce) return
+    if (target.providerId !== undefined && !target.connectionId) {
+      setPlatform(target.providerId ?? null)
+      setKind(null)
+      setPoolFilter("all")
+      setQuery("")
+      handledTarget.current = target.nonce
+      onTargetHandled?.()
+      return
+    }
+    if (target.connectionId) {
+      setPlatform(null)
+      setKind(null)
+      setPoolFilter("all")
+      setQuery("")
+    }
+  }, [target, onTargetHandled])
+
   useEffect(() => {
-    if (!target || handledTarget.current === target.nonce || conn.loading || conn.error || platform || kind || query) return
-    if (!accounts.some(account => account.id === target.connectionId)) {
+    if (!target?.connectionId || handledTarget.current === target.nonce || conn.loading || conn.error || platform || kind || query || poolFilter !== "all") return
+    if (!accounts.some((account) => account.id === target.connectionId)) {
       handledTarget.current = target.nonce
       toast.warn("该账号已不存在", "账号可能已被删除，请在账号管理中检查")
       onTargetHandled?.()
       return
     }
-    const element = [...(gridRef.current?.querySelectorAll<HTMLElement>("[data-account-id]") ?? [])].find(card => card.dataset.accountId === target.connectionId)
+    const element = [...(gridRef.current?.querySelectorAll<HTMLElement>("[data-account-id]") ?? [])].find((card) => card.dataset.accountId === target.connectionId)
     if (!element) return
     element.scrollIntoView({ block: "nearest", behavior: cfg.settings.reduce_motion ? "auto" : "smooth" })
     setLocatedId(target.connectionId)
+    setFlippedIds((prev) => new Set(prev).add(target.connectionId!))
     handledTarget.current = target.nonce
     onTargetHandled?.()
-  }, [target, conn.loading, conn.error, accounts, platform, kind, query, toast, onTargetHandled, cfg.settings.reduce_motion])
+  }, [target, conn.loading, conn.error, accounts, platform, kind, query, poolFilter, toast, onTargetHandled, cfg.settings.reduce_motion])
+
   useEffect(() => {
     if (!locatedId) return
     const timer = window.setTimeout(() => setLocatedId(null), 4000)
     return () => window.clearTimeout(timer)
   }, [locatedId])
 
+  const setFlipped = (id: string, next: boolean) => {
+    setFlippedIds((prev) => {
+      const copy = new Set(prev)
+      if (next) copy.add(id)
+      else copy.delete(id)
+      return copy
+    })
+  }
+
   if (!conn.loading && !conn.error && !accounts.length && !batchTargets) {
     return (
       <>
         <Header total={0} current={0} onAdd={() => onConnect("claude")} hidden={hidden} onTogglePrivacy={togglePrivacy} />
-        <EmptyState title="还没有账号" desc="添加账号后，账号的额度、余额与消费会显示在这里。" action={<JoluButton variant="primary" onClick={() => onConnect("claude")}><Plus aria-hidden className="text-jn-on-primary" />添加账号</JoluButton>} />
+        <EmptyState
+          title="还没有账号"
+          desc="添加账号后，账号的额度、余额与模型池状态会显示在这里。"
+          action={<JoluButton variant="primary" onClick={() => onConnect("claude")}><Plus aria-hidden className="text-jn-on-primary" />添加账号</JoluButton>}
+        />
       </>
     )
   }
 
   return (
     <PrivacyContext.Provider value={hidden}>
-      {/* @container：账号卡列数据容器宽度逐级收敛，而不是按视口写死四列——
-          窗口变窄时四列会把卡片压到读不下（实测 1210px 宽窗口下第三张卡右侧被切）。
-          断点按「卡片至少要能读下名字+套餐+到期+按钮」反推：单卡约 300px 起，
-          加 12px 间距后 2 列需 620px、3 列需 920px、4 列需 1200px。
-          比签到页（560/780/1040）高：账号卡有邮箱、到期、额度、四个操作按钮，
-          内容比签到卡密。 */}
       <div className="@container flex min-h-0 flex-1 flex-col gap-3" data-account-panel>
-      <Header total={accounts.length} current={currentCount} onAdd={() => onConnect(platform ?? "claude")} hidden={hidden} onTogglePrivacy={togglePrivacy} addDisabled={selection.active || batchBusy} disabled={batchBusy} batchControl={!selection.active ? batchToolbar : undefined} />
-      {selection.active && batchToolbar}
-      <fieldset disabled={batchBusy} className="flex shrink-0 flex-wrap items-center gap-2">
-        <label className="flex h-9 w-[240px] items-center gap-2 rounded-full border-[1.5px] border-transparent bg-jn-surface px-3.5 shadow-jn-surface focus-within:border-jn-primary">
-          <Search aria-hidden className="size-3.5 shrink-0 text-jn-text-3" />
-          <input type={hidden ? "password" : "text"} autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索用户名、邮箱、连接名称" aria-label="搜索账号" className="min-w-0 flex-1 bg-transparent text-xs text-jn-text outline-none placeholder:text-jn-text-3" />
-        </label>
-        <KindSegment kind={kind} onChange={setKind} />
-        <FilterChip active={platform === null} onClick={() => setPlatform(null)}>全部供应商</FilterChip>
-        {QUICK_FILTERS.map((id) => (
-          <FilterChip key={id} active={platform === id} onClick={() => setPlatform(id)}><span aria-hidden className="grid size-4 shrink-0 place-items-center"><PlatformLogo platform={id} size={16} /></span>{providerEntry(id).name}</FilterChip>
-        ))}
-        <MoreFilter accounts={accounts.filter(account=>!kind || account.kind===kind)} value={platform} onChange={setPlatform} />
-      </fieldset>
+        <Header
+          total={accounts.length}
+          current={currentCount}
+          flippedCount={flippedIds.size}
+          onCollapseAll={() => setFlippedIds(new Set())}
+          onAdd={() => onConnect(platform ?? "claude")}
+          hidden={hidden}
+          onTogglePrivacy={togglePrivacy}
+          addDisabled={selection.active || batchBusy}
+          disabled={batchBusy}
+          batchControl={!selection.active ? batchToolbar : undefined}
+        />
+        {selection.active && batchToolbar}
 
-      {conn.error && (
-        <div role="alert" className="flex items-center justify-between gap-3 rounded-[14px] bg-jn-danger-soft px-4 py-2.5 text-xs text-jn-danger">
-          <span>账号列表读取失败：{hidden ? redactAccountMessage(conn.error) : conn.error}</span>
-          <UiButton size="sm" kind="danger" disabled={batchBusy} onClick={() => void conn.reload()}>重新读取</UiButton>
-        </div>
-      )}
-      {conn.loading && !accounts.length && <p role="status" className="text-xs text-jn-text-3">正在读取账号…</p>}
-
-      {visible.length ? (
-        <div className="relative min-h-0 flex-1">
-        <div ref={gridRef} role="list" aria-label="账号列表" data-account-grid className="absolute inset-0 grid content-start gap-3 overflow-y-auto pr-1 grid-cols-1 @[620px]:grid-cols-2 @[920px]:grid-cols-3 @[1200px]:grid-cols-4" style={{scrollbarGutter:"stable"}}>
-          {visible.map((account, index) => (
-            <AccountCard
-              key={`${account.id}:${account.status}`}
-              account={account}
-              current={current.includes(account.id)}
-              located={locatedId === account.id}
-              selecting={selection.active}
-              selected={selection.selected.has(account.id)}
-              disabled={batchBusy}
-              selectionLabel={hidden ? `选择账号 ${index + 1}` : `选择账号 ${account.baseName}`}
-              onToggle={() => { if (!batchRunning.current) selection.toggle(account.id) }}
-              onRemove={() => setRemoving(account)}
-              onPromote={() => setPromoting(account)}
-              onEdit={() => setEditing(account)}
-              routing={routing}
-              onRoutingChanged={() => void conn.reload()}
-              onResume={() => {
-                void conn.setPaused(account.id, false)
-                  .then(() => toast.success(`已恢复 ${account.baseName} 的查询`))
-                  .catch((reason) => toast.danger("恢复查询失败", String(reason)))
-              }}
+        {/* S-04 筛选条：单行呈现搜索 + 类型分段 + 供应商下拉 + 右侧「全部 / 已入池 / 未入池」 */}
+        <fieldset disabled={batchBusy} className="flex shrink-0 flex-wrap items-center gap-2">
+          <label className="flex h-9 w-[204px] items-center gap-2 rounded-full border-[1.5px] border-transparent bg-jn-surface px-3.5 shadow-jn-surface focus-within:border-jn-primary">
+            <Search aria-hidden className="size-3.5 shrink-0 text-jn-text-3" />
+            <input
+              type={hidden ? "password" : "text"}
+              autoComplete="off"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="搜索用户名、邮箱、连接名称"
+              aria-label="搜索账号"
+              className="min-w-0 flex-1 bg-transparent text-xs text-jn-text outline-none placeholder:text-jn-text-3"
             />
-          ))}
-        </div>
-        </div>
-      ) : accounts.length > 0 && (
-        <EmptyState
-          title="没有找到匹配的账号"
-          desc="切换账号类型、供应商，或清除搜索条件。"
-          action={<>
-            <UiButton kind="ghost" size="sm" disabled={batchBusy} onClick={() => { setQuery(""); setPlatform(null); setKind(null) }}>清除筛选</UiButton>
-            <UiButton kind="soft" size="sm" icon="add" disabled={selection.active || batchBusy} onClick={() => onConnect(platform ?? "claude")}>添加账号</UiButton>
-          </>}
-        />
-      )}
-      <p className="flex shrink-0 items-center justify-between gap-3 text-[11px] text-jn-text-3"><span>仅显示供应商实际提供的信息；完整额度与服务信息见详情。</span><span className="shrink-0">共 {visible.length} 个{visible.length > 8 ? " · 滚轮查看更多" : ""}</span></p>
+          </label>
+          <KindSegment kind={kind} onChange={setKind} />
+          <ProviderFilter accounts={accounts.filter((account) => !kind || account.kind === kind)} value={platform} onChange={setPlatform} />
+          <span className="min-w-0 flex-1" />
+          <PoolFilterSegment value={poolFilter} inPool={inPoolCount} outPool={outPoolCount} onChange={setPoolFilter} />
+        </fieldset>
 
-      {batchTargets && <BatchAccountDeleteDialog targets={batchTargets} hidden={hidden} onClose={() => { if (!batchRunning.current) setBatchTargets(null) }} onConfirm={async ids => {
-        if (batchRunning.current) throw new Error("正在删除账号，请稍候")
-        const allowed = new Set(batchTargets.map(account => account.id))
-        if (ids.some(id => !allowed.has(id))) throw new Error("删除目标已变化，请关闭确认后重新选择")
-        batchRunning.current = true
-        setBatchBusy(true)
-        try {
-          const result = await removeAccounts(ids, api.removeConnection)
-          selection.discard(result.deletedIds)
-          await conn.reload()
-          return result
-        } finally {
-          batchRunning.current = false
-          setBatchBusy(false)
-        }
-      }} />}
+        {conn.error && (
+          <div role="alert" className="flex items-center justify-between gap-3 rounded-[14px] bg-jn-danger-soft px-4 py-2.5 text-xs text-jn-danger">
+            <span>账号列表读取失败：{hidden ? redactAccountMessage(conn.error) : conn.error}</span>
+            <UiButton size="sm" kind="danger" disabled={batchBusy} onClick={() => void conn.reload()}>重新读取</UiButton>
+          </div>
+        )}
+        {conn.loading && !accounts.length && <p role="status" className="text-xs text-jn-text-3">正在读取账号…</p>}
 
-      {removing && (
-        <RemoveDialog
-          account={removing}
-          current={current.includes(removing.id)}
-          alternatives={accounts.filter((a) => connectionProviderId(removing) !== null && connectionProviderId(a) === connectionProviderId(removing) && a.id !== removing.id)}
-          islandUsers={islandUsers(removing.id, cfg.settings)}
-          onClose={() => setRemoving(null)}
-          onConfirm={async (replacement) => {
-            await removeAccountWithReplacement(removing.id, replacement, { enable: api.enableConnection, remove: conn.remove })
-            toast.success(`已删除 ${removing.baseName}`, replacement ? "已切换到替代账号；历史统计保留" : "配置与凭据已移除，历史统计保留")
-            setRemoving(null)
-            await conn.reload()
-          }}
-        />
-      )}
-      {promoting && (
-        <PromoteDialog
-          account={promoting}
-          onClose={() => setPromoting(null)}
-          onConfirm={async () => {
-            const note = await api.enableConnection(promoting.id)
-            toast.success(`已将「${promoting.baseName}」设为当前账号`, note)
-            setPromoting(null)
-            await conn.reload()
-          }}
-        />
-      )}
-      {editing && (
-        <EditDialog
-          account={editing}
-          routing={
-            <>
-              <RoutingEditSection account={accounts.find((a) => a.id === editing.id) ?? editing} onChanged={() => { routing.reload(); void conn.reload() }} />
-              <BillingEditSection account={accounts.find((a) => a.id === editing.id) ?? editing} onChanged={() => void conn.reload()} />
-            </>
-          }
-          others={accounts.filter((a) => a.id !== editing.id)}
-          onClose={() => setEditing(null)}
-          onSave={async (name, secret, model) => {
-            if (secret && model) {
-              // 自定义供应商更换密钥：密钥与重新获取 / 验证过的模型一起保存（画板 27）
-              await api.updateConnection({ id: editing.id, name, base_url: editing.baseUrl, secret, model, effort: editing.effort, context_1m: editing.context1m })
-              await conn.reload()
-            } else {
-              if (name !== editing.baseName) await conn.rename(editing.id, name)
-              if (secret) await conn.replaceApiKey(editing.id, secret)
+        {visible.length ? (
+          <div className="relative min-h-0 flex-1">
+            <div
+              ref={gridRef}
+              role="list"
+              aria-label="账号列表"
+              data-account-grid
+              className="absolute inset-0 grid content-start gap-3.5 overflow-y-auto px-1 pt-1 pb-5 grid-cols-1 @[480px]:grid-cols-2 @[720px]:grid-cols-3 @[940px]:grid-cols-4 @[1240px]:grid-cols-5 @[1500px]:grid-cols-6"
+              style={{ scrollbarGutter: "stable" }}
+            >
+              {visible.map((account, index) => (
+                <AccountFlipCard
+                  key={`${account.id}:${account.status}`}
+                  account={account}
+                  current={current.includes(account.id)}
+                  located={locatedId === account.id}
+                  flipped={!selection.active && flippedIds.has(account.id)}
+                  onFlip={(next) => setFlipped(account.id, next)}
+                  selecting={selection.active}
+                  selected={selection.selected.has(account.id)}
+                  disabled={batchBusy}
+                  selectionLabel={hidden ? `选择账号 ${index + 1}` : `选择账号 ${account.baseName}`}
+                  onToggle={() => { if (!batchRunning.current) selection.toggle(account.id) }}
+                  onRemove={() => setRemoving(account)}
+                  onPromote={() => setPromoting(account)}
+                  onEdit={() => setEditing(account)}
+                  onReauth={() => onConnect(connectionProviderId(account) ?? "claude")}
+                  onOpenPool={onOpenPool}
+                  routing={routing}
+                  onRoutingChanged={() => { routing.reload(); void conn.reload() }}
+                  onResume={() => {
+                    void conn.setPaused(account.id, false)
+                      .then(() => toast.success(`已恢复 ${account.baseName} 的查询`))
+                      .catch((reason) => toast.danger("恢复查询失败", String(reason)))
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        ) : accounts.length > 0 && (
+          <EmptyState
+            title="没有找到匹配的账号"
+            desc="切换账号类型、入池状态、供应商，或清除搜索条件。"
+            action={
+              <>
+                <UiButton kind="ghost" size="sm" disabled={batchBusy} onClick={() => { setQuery(""); setPlatform(null); setKind(null); setPoolFilter("all") }}>清除筛选</UiButton>
+                <UiButton kind="soft" size="sm" icon="add" disabled={selection.active || batchBusy} onClick={() => onConnect(platform ?? "claude")}>添加账号</UiButton>
+              </>
             }
-            toast.success(`已保存 ${name}`, secret ? (model ? "密钥与默认模型已更新" : "密钥已更换并通过验证") : undefined)
-            setEditing(null)
-          }}
-        />
-      )}
+          />
+        )}
+
+        <p className="flex shrink-0 items-center justify-between gap-3 text-[11px] text-jn-text-3">
+          <span>点击任意账号卡 3D 翻转查看额度明细、模型池开关与操作；仅显示供应商实际提供的信息。</span>
+          <span className="shrink-0">共 {visible.length} 个{visible.length > 8 ? " · 滚轮查看更多" : ""}</span>
+        </p>
+
+        {batchTargets && (
+          <BatchAccountDeleteDialog
+            targets={batchTargets}
+            hidden={hidden}
+            onClose={() => { if (!batchRunning.current) setBatchTargets(null) }}
+            onConfirm={async (ids) => {
+              if (batchRunning.current) throw new Error("正在删除账号，请稍候")
+              const allowed = new Set(batchTargets.map((account) => account.id))
+              if (ids.some((id) => !allowed.has(id))) throw new Error("删除目标已变化，请关闭确认后重新选择")
+              batchRunning.current = true
+              setBatchBusy(true)
+              try {
+                const result = await removeAccounts(ids, api.removeConnection)
+                selection.discard(result.deletedIds)
+                routing.reload()
+                await conn.reload()
+                return result
+              } finally {
+                batchRunning.current = false
+                setBatchBusy(false)
+              }
+            }}
+          />
+        )}
+
+        {removing && (
+          <RemoveDialog
+            account={removing}
+            current={current.includes(removing.id)}
+            alternatives={accounts.filter((a) => connectionProviderId(removing) !== null && connectionProviderId(a) === connectionProviderId(removing) && a.id !== removing.id)}
+            poolRemainingCount={
+              removing.serve_enabled
+                ? accounts.filter((a) => a.id !== removing.id && a.serve_enabled && (a.poolSlug ?? a.slug) === (removing.poolSlug ?? removing.slug)).length
+                : null
+            }
+            islandUsers={islandUsers(removing.id, cfg.settings)}
+            onClose={() => setRemoving(null)}
+            onConfirm={async (replacement) => {
+              await removeAccountWithReplacement(removing.id, replacement, { enable: api.enableConnection, remove: conn.remove })
+              toast.success(`已删除 ${removing.baseName}`, replacement ? "已切换到替代账号；历史统计保留" : "配置与凭据已移除，历史统计保留")
+              setRemoving(null)
+              routing.reload()
+              await conn.reload()
+            }}
+          />
+        )}
+
+        {promoting && (
+          <PromoteDialog
+            account={promoting}
+            onClose={() => setPromoting(null)}
+            onConfirm={async () => {
+              const note = await api.enableConnection(promoting.id)
+              toast.success(`已将「${promoting.baseName}」设为当前账号`, note)
+              setPromoting(null)
+              await conn.reload()
+            }}
+          />
+        )}
+
+        {editing && (
+          <EditDialog
+            account={accounts.find((a) => a.id === editing.id) ?? editing}
+            routing={
+              <RoutingEditSection
+                account={accounts.find((a) => a.id === editing.id) ?? editing}
+                onChanged={() => { routing.reload(); void conn.reload() }}
+                onOpenPool={onOpenPool ? (slug) => { setEditing(null); onOpenPool(slug) } : undefined}
+              />
+            }
+            onBillingOverridesChanged={() => void conn.reload()}
+            others={accounts.filter((a) => a.id !== editing.id)}
+            onClose={() => setEditing(null)}
+            onSave={async (name, secret, model, billing) => {
+              const baseChanged = name !== editing.baseName || Boolean(secret)
+              if (secret && model) {
+                await api.updateConnection({ id: editing.id, name, base_url: editing.baseUrl, secret, model, effort: editing.effort, context_1m: editing.context1m })
+              } else {
+                if (name !== editing.baseName) await conn.rename(editing.id, name)
+                if (secret) await conn.replaceApiKey(editing.id, secret)
+              }
+              if (billing) {
+                await api.connectionUpdateBilling(editing.id, billing.mode, billing.multiplier)
+              }
+              if (baseChanged || billing) {
+                await conn.reload()
+              }
+              const detail = secret
+                ? (model ? "密钥与默认模型已更新" : "密钥已更换并通过验证")
+                : billing
+                  ? "计费规则已同步更新，费用统计将按新规则重算"
+                  : undefined
+              toast.success(`已保存 ${name}`, detail)
+              setEditing(null)
+            }}
+          />
+        )}
       </div>
     </PrivacyContext.Provider>
   )
@@ -300,37 +474,54 @@ function islandUsers(id: string, settings: ReturnType<typeof useSettings>["setti
   return users
 }
 
-function Header({ total, current, onAdd, hidden, onTogglePrivacy, batchControl, addDisabled = false, disabled = false }: { total: number; current: number; onAdd: () => void; hidden: boolean; onTogglePrivacy: () => void; batchControl?: ReactNode; addDisabled?: boolean; disabled?: boolean }) {
+function Header({
+  total,
+  current,
+  flippedCount = 0,
+  onCollapseAll,
+  onAdd,
+  hidden,
+  onTogglePrivacy,
+  batchControl,
+  addDisabled = false,
+  disabled = false,
+}: {
+  total: number
+  current: number
+  flippedCount?: number
+  onCollapseAll?: () => void
+  onAdd: () => void
+  hidden: boolean
+  onTogglePrivacy: () => void
+  batchControl?: ReactNode
+  addDisabled?: boolean
+  disabled?: boolean
+}) {
   return (
     <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-3">
-      <div className="flex items-baseline gap-2.5">
+      <div className="flex flex-wrap items-baseline gap-2.5">
         <span className="text-[15px] font-bold text-jn-text">账号管理</span>
-        <span className="text-xs text-jn-text-3">{total} 个账号 · {current} 个当前使用</span>
+        <span className="text-xs text-jn-text-3">
+          {total} 个账号 · {current} 个当前使用
+          {flippedCount > 0 ? ` · 已翻开 ${flippedCount} 张背面档案` : ""}
+        </span>
+        {flippedCount > 1 && onCollapseAll && (
+          <button type="button" onClick={onCollapseAll} className="text-xs font-semibold text-jn-primary-ink hover:underline">
+            全部翻回封面
+          </button>
+        )}
       </div>
       <div className="flex items-center gap-2">
         {batchControl}
         <JoluButton size="sm" variant="outline" disabled={disabled} aria-pressed={hidden} onClick={onTogglePrivacy}>
-          {hidden ? <ScanEye aria-hidden strokeWidth={1.6} /> : <EyeClosed aria-hidden strokeWidth={1.6} />}{hidden ? "显示敏感信息" : "隐藏敏感信息"}
+          {hidden ? <ScanEye aria-hidden strokeWidth={1.6} /> : <EyeClosed aria-hidden strokeWidth={1.6} />}
+          {hidden ? "显示敏感信息" : "隐藏敏感信息"}
         </JoluButton>
-        <JoluButton size="sm" variant="primary" disabled={disabled || addDisabled} onClick={onAdd}><Plus aria-hidden className="text-jn-on-primary" />添加账号</JoluButton>
+        <JoluButton size="sm" variant="primary" disabled={disabled || addDisabled} onClick={onAdd}>
+          <Plus aria-hidden className="text-jn-on-primary" />添加账号
+        </JoluButton>
       </div>
     </div>
-  )
-}
-
-function FilterChip({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={cn(
-        "jn-interactive flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold outline-none",
-        active ? "border-jn-primary bg-jn-primary-soft text-jn-primary-ink" : "border-jn-line bg-jn-surface text-jn-text-2 hover:bg-jn-well hover:text-jn-text",
-      )}
-    >
-      {children}
-    </button>
   )
 }
 
@@ -344,8 +535,8 @@ function KindSegment({ kind, onChange }: { kind: "auth" | "api" | null; onChange
     <div ref={hoverGlide} role="group" aria-label="账号类型" className="relative inline-flex h-9 items-center gap-0.5 rounded-full bg-jn-well p-1">
       {([
         [null, "全部类型"],
-        ["auth", "Auth官方订阅"],
-        ["api", "第三方ApiKey"],
+        ["auth", "官方订阅"],
+        ["api", "第三方 API Key"],
       ] as const).map(([value, label]) => {
         const active = kind === value
         return (
@@ -368,10 +559,48 @@ function KindSegment({ kind, onChange }: { kind: "auth" | "api" | null; onChange
   )
 }
 
-/** 「更多供应商」：全部选项三列网格，带账号数量；0 个账号的供应商仍可选（画板 25） */
-function MoreFilter({ accounts, value, onChange }: { accounts: readonly Connection[]; value: ProviderId | null; onChange: (platform: ProviderId | null) => void }) {
+/** S-04 入池状态筛选栏（全部 / 已入池 / 未入池） */
+function PoolFilterSegment({
+  value,
+  inPool,
+  outPool,
+  onChange,
+}: {
+  value: PoolFilter
+  inPool: number
+  outPool: number
+  onChange: (next: PoolFilter) => void
+}) {
+  return (
+    <div role="group" aria-label="模型池状态" className="relative inline-flex h-9 items-center gap-0.5 rounded-full bg-jn-well p-1">
+      {([
+        ["all", "全部"],
+        ["serving", `已入池 ${inPool}`],
+        ["unpooled", `未入池 ${outPool}`],
+      ] as const).map(([key, label]) => {
+        const active = value === key
+        return (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(key)}
+            className={cn(
+              "jn-interactive jn-no-press relative isolate inline-flex h-7 items-center rounded-full px-2.5 text-xs font-semibold outline-none",
+              active ? "text-jn-text" : "text-jn-text-2 hover:text-jn-text",
+            )}
+          >
+            {active && <SlideIndicator layoutId="accounts-pool-seg" radius={9999} className="-z-10 bg-jn-surface shadow-jn-surface" />}
+            {label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function ProviderFilter({ accounts, value, onChange }: { accounts: readonly Connection[]; value: ProviderId | null; onChange: (platform: ProviderId | null) => void }) {
   const count = (id: ProviderId) => accounts.filter((a) => connectionProviderId(a) === id).length
-  const inMore = value !== null && !QUICK_FILTERS.includes(value)
   const item = (key: string, label: string, selected: boolean, onSelect: () => void, platform?: ProviderId) => (
     <Menu.Item
       key={key}
@@ -390,11 +619,13 @@ function MoreFilter({ accounts, value, onChange }: { accounts: readonly Connecti
       <Menu.Trigger
         className={cn(
           "jn-interactive flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold outline-none data-[state=open]:bg-jn-well",
-          inMore ? "border-jn-primary bg-jn-primary-soft text-jn-primary-ink" : "border-jn-line bg-jn-surface text-jn-text-2 hover:bg-jn-well hover:text-jn-text",
+          value !== null ? "border-jn-primary bg-jn-primary-soft text-jn-primary-ink" : "border-jn-line bg-jn-surface text-jn-text-2 hover:bg-jn-well hover:text-jn-text",
         )}
       >
-        {inMore && <span aria-hidden className="grid size-4 shrink-0 place-items-center"><PlatformLogo platform={value} size={16} /></span>}
-        {inMore ? providerEntry(value).name : "更多供应商"}
+        {value !== null
+          ? <span aria-hidden className="grid size-4 shrink-0 place-items-center"><PlatformLogo platform={value} size={16} /></span>
+          : <Blocks aria-hidden className="size-3.5 shrink-0 text-jn-text-3" />}
+        {value !== null ? providerEntry(value).name : "全部供应商"}
         <ChevronDown aria-hidden className="jn-chevron size-3.5 text-jn-text-3" />
       </Menu.Trigger>
       <Menu.Portal>
@@ -417,12 +648,36 @@ function EmptyState({ title, desc, action }: { title: string; desc: string; acti
   )
 }
 
-function AccountCard({ account, current, located, selecting = false, selected = false, disabled = false, selectionLabel, onToggle, onRemove, onPromote, onEdit, onResume, routing, onRoutingChanged }: {
+/**
+ * B-CardFlip + S-04 竖版长方形光泽 3D 翻面卡（固定高 340px，正反等高原地翻转）。
+ */
+function AccountFlipCard({
+  account,
+  current,
+  located,
+  flipped,
+  onFlip,
+  selecting = false,
+  selected = false,
+  disabled = false,
+  selectionLabel,
+  onToggle,
+  onRemove,
+  onPromote,
+  onEdit,
+  onReauth,
+  onOpenPool,
+  onResume,
+  routing,
+  onRoutingChanged,
+}: {
   account: Connection
   routing: RoutingIndex
   onRoutingChanged: () => void
   current: boolean
   located?: boolean
+  flipped: boolean
+  onFlip: (next: boolean) => void
   selecting?: boolean
   selected?: boolean
   disabled?: boolean
@@ -431,74 +686,494 @@ function AccountCard({ account, current, located, selecting = false, selected = 
   onRemove: () => void
   onPromote: () => void
   onEdit: () => void
+  onReauth: () => void
+  onOpenPool?: (poolSlug: string | null) => void
   onResume: () => void
 }) {
   const hidden = useContext(PrivacyContext)
-  const [detailsOpen,setDetailsOpen]=useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const entry = connectionProviderEntry(account)
   const paused = account.status === "paused"
   const canPromote = !current && CLI_PLATFORMS.includes(account.platformId) && !account.id.startsWith("browser:")
   const queries = accountQueries(account)
   const quota = useQuota(queries.quota)
   const balance = useBalance(queries.balance)
-  const policy = accountCardPolicy(account,quota.state,balance.state)
+  const policy = accountCardPolicy(account, quota.state, balance.state)
   const isApi = account.kind === "api"
-  const email=account.accountEmail ?? (quota.state?.state === "ok" ? quota.state.account?.email : null)
+  const email = account.accountEmail ?? (quota.state?.state === "ok" ? quota.state.account?.email : null)
+  const hostText = useMemo(() => {
+    if (!account.baseUrl) return null
+    try { return new URL(account.baseUrl).host } catch { return account.baseUrl }
+  }, [account.baseUrl])
+
+  const unauthorized =
+    account.status === "expired" ||
+    account.status === "invalid" ||
+    quota.state?.state === "unauthorized" ||
+    balance.state?.state === "unauthorized"
+
   const refresh = !queries.quota && !queries.balance ? null : {
     ...(policy.showQuota ? quota : balance),
     loading: quota.loading || balance.loading,
     stale: quota.stale || balance.stale,
     refresh: async () => { await Promise.all([queries.quota && quota.refresh(), queries.balance && balance.refresh()]) },
   }
-  const emptyReason=isApi && balance.state && balance.state.state!=="ok" ? balance.state.reason : quota.state && quota.state.state!=="ok" ? quota.state.reason : "供应商未返回可展示的额度或余额"
+
+  const emptyReason = isApi && balance.state && balance.state.state !== "ok"
+    ? balance.state.reason
+    : quota.state && quota.state.state !== "ok"
+      ? quota.state.reason
+      : "供应商未返回可展示的额度或余额"
+
   const name = displayName(account, hidden)
-  // 高度交给 grid 默认 stretch，且不能写 min-h-0：min-h-0 + 额度区 flex-1/overflow-hidden
-  // 会让卡片固有高度不含额度区，行高塌陷后额度盒整块被裁（窄窗两列时额度盒消失，E1 实验证实）
+  const logoId = connectionLogoId(account)
+  const poolKey = account.poolSlug ?? account.slug ?? ""
+  const poolPeers = poolKey ? (routing.poolsBySlug.get(poolKey)?.channels.length ?? 1) : 1
+
+  const statusTone: StatusTone = paused
+    ? "neutral"
+    : unauthorized
+      ? "danger"
+      : current
+        ? "success"
+        : "info"
+  const statusText = paused
+    ? "已暂停"
+    : unauthorized
+      ? "认证失效"
+      : current
+        ? "当前使用"
+        : isApi
+          ? "已连接"
+          : "正常"
+
+  const subscription = subscriptionDisplay(quota.state?.state === "ok" ? quota.state.account : null)
+  const hasBuckets = account.platformId === "zcode" && policy.windows.some((w) => !isPlanWindowKey(w.key))
+  const firstWin = policy.windows[0] ?? null
+  const secondWin = policy.windows[1] ?? null
+  const firstRemaining = firstWin && typeof firstWin.used_percent === "number" && Number.isFinite(firstWin.used_percent)
+    ? remainingPercent(firstWin.used_percent)
+    : null
+
+  const badgeTone = badgeToneFor(logoId, account.platformId, unauthorized)
+
+  const frontFace = (
+    <div
+      data-badge-tone={badgeTone}
+      data-badge-current={current && !unauthorized ? "true" : undefined}
+      onClick={() => {
+        if (selecting) onToggle?.()
+        else onFlip(true)
+      }}
+      className={cn(
+        "jn-badge-front group relative flex h-[340px] w-full cursor-pointer select-none flex-col justify-between overflow-hidden rounded-[22px] border-[1.5px] px-[15px] pt-4 pb-[14px]",
+        located && "ring-2 ring-jn-primary ring-inset",
+      )}
+    >
+      {/* 1 · 1px 高光内框 */}
+      <span aria-hidden className="pointer-events-none absolute inset-[1px] rounded-[21px] border border-white/65 dark:border-white/10" />
+      {/* 2 · 工牌挂孔暗纹 */}
+      <span aria-hidden className="pointer-events-none absolute top-[7px] left-1/2 h-[4.5px] w-9 -translate-x-1/2 rounded-full bg-jn-text/10" />
+      {/* 3 · 右上珠光球 */}
+      <span aria-hidden className="jn-badge-orb pointer-events-none absolute -top-[58px] -right-[42px] h-[180px] w-[190px] rounded-full" />
+      {/* 4 · Glare 双道 24° 斜向高光带 */}
+      <span aria-hidden className="jn-badge-glare-main pointer-events-none absolute -top-[44px] left-[18px] h-[430px] w-[82px] rotate-[24deg]" />
+      <span aria-hidden className="jn-badge-glare-sub pointer-events-none absolute -top-[44px] left-[118px] h-[430px] w-[20px] rotate-[24deg]" />
+      {/* 5 · 双层 -12° 品牌大水印（柔雾 + 锐廓） */}
+      <span aria-hidden className="pointer-events-none absolute top-[92px] -right-[14px] -rotate-[12deg] opacity-[0.20] blur-[12px] transition-transform duration-300 group-hover:scale-105">
+        <PlatformLogo platform={logoId} size={146} />
+      </span>
+      <span aria-hidden className="pointer-events-none absolute top-[98px] -right-[8px] -rotate-[12deg] opacity-[0.14] blur-[0.8px] transition-transform duration-300 group-hover:scale-105">
+        <PlatformLogo platform={logoId} size={132} />
+      </span>
+
+      {/* 正面顶栏：状态胶囊 + 翻面按钮 */}
+      <div className="relative z-10 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          {selecting && (
+            <span onClick={(e) => e.stopPropagation()}>
+              <UiCheckbox aria-label={selectionLabel ?? "选择账号"} checked={selected} disabled={disabled} onChange={() => onToggle?.()} />
+            </span>
+          )}
+          <StatusPill tone={statusTone}>{statusText}</StatusPill>
+        </div>
+        {!selecting && (
+          <button
+            type="button"
+            aria-label={`翻转 ${account.baseName} 查看背面详情`}
+            onClick={(e) => { e.stopPropagation(); onFlip(true) }}
+            className="jn-interactive inline-flex h-6 items-center gap-1 rounded-full border border-white/80 bg-white/85 px-2.5 text-[10.5px] font-semibold text-jn-text-2 shadow-[0_1px_4px_rgba(11,31,21,0.06)] backdrop-blur-xs hover:bg-white hover:text-jn-text dark:border-white/10 dark:bg-jn-surface/85 dark:hover:bg-jn-surface"
+          >
+            <Icon name="refresh" size="xs" />
+            翻面
+          </button>
+        )}
+      </div>
+
+      {/* 正面中区：浮雕白底品牌图标 + 套餐标 + 账号名 + 轻池标 */}
+      <div className="relative z-10 flex flex-col gap-2 pt-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="grid size-11 shrink-0 place-items-center rounded-[14px] border border-white/90 bg-white/92 shadow-[0_4px_12px_rgba(11,31,21,0.08)] dark:border-white/12 dark:bg-jn-surface/92">
+            <PlatformLogo platform={logoId} size={24} />
+          </span>
+          <span className="inline-flex max-w-[132px] items-center truncate rounded-full border border-white/80 bg-white/85 px-2.5 py-0.5 text-[10.5px] font-semibold text-jn-text-2 shadow-[0_1px_3px_rgba(11,31,21,0.05)] backdrop-blur-xs dark:border-white/10 dark:bg-jn-surface/85">
+            <span className="truncate">{policy.plan ?? (isApi ? (account.protocol ? protocolLabel(account.protocol) : "API Key") : "官方订阅")}</span>
+          </span>
+        </div>
+        <div className="flex flex-col gap-0.5 pt-1">
+          <span className="truncate text-[18.5px] leading-snug font-bold tracking-[-0.015em] text-jn-text" title={hidden ? undefined : account.baseName}>
+            {name !== account.baseName ? <PrivacyMosaic label="账号名称" length={account.baseName.length} /> : name}
+          </span>
+          <span className="truncate text-[11.5px] text-jn-text-2">
+            {entry.name}
+            {(email || hostText || account.masked) && " · "}
+            {hidden && (email || hostText || account.masked)
+              ? "已隐藏"
+              : (email ?? hostText ?? account.masked)}
+          </span>
+        </div>
+        {account.serve_enabled && (
+          <span className="inline-flex max-w-full items-center gap-1 self-start rounded-full border border-jn-primary-soft/90 bg-white/80 px-2.5 py-0.5 text-[10.5px] font-semibold text-jn-primary-ink backdrop-blur-xs dark:bg-jn-primary-wash/90">
+            <Icon name="layers" size="xs" className="shrink-0 text-jn-primary" />
+            <span className="truncate">
+              {poolPeers > 1 ? `已入模型池 · ${poolPeers} ${isApi ? "Key" : "号"}轮替` : "已加入模型池"}
+            </span>
+          </span>
+        )}
+      </div>
+
+      {/* 正面底部磨砂光泽底舱 */}
+      <div className="jn-badge-tray relative z-10 flex flex-col gap-1.5 rounded-[15px] p-3 backdrop-blur-sm">
+        {paused ? (
+          <div className="flex items-center justify-between text-[11.5px] text-jn-text-3">
+            <span>已暂停额度查询</span>
+            <span className="font-semibold text-jn-primary-ink">翻面恢复 →</span>
+          </div>
+        ) : unauthorized ? (
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11.5px]">
+              <span className="text-jn-text-2">连接状态</span>
+              <span className="font-bold text-jn-danger">认证已失效</span>
+            </div>
+            <div className="h-[5px] overflow-hidden rounded-full bg-jn-track">
+              <div className="h-full w-3 rounded-full bg-jn-danger" />
+            </div>
+            <span className="text-[10.5px] text-jn-text-3">点击卡片翻面可一键重新授权</span>
+          </div>
+        ) : policy.showBalance && policy.balanceAmount !== null ? (
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-jn-text-3">可用 API 余额</span>
+              <span className="tnum font-mono text-[13px] font-bold text-jn-text">
+                {formatMoney(policy.balanceAmount, policy.balanceCurrency ?? "")}
+              </span>
+            </div>
+            <div className="h-[5px] overflow-hidden rounded-full bg-jn-track">
+              <div className="h-full w-3/4 rounded-full bg-jn-info" />
+            </div>
+            <div className="flex items-center justify-between text-[10.5px] text-jn-text-3">
+              <span>{billingSummaryText(account)}</span>
+              <span>{account.lastSyncText}</span>
+            </div>
+          </div>
+        ) : firstWin ? (
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="truncate text-jn-text-3">{quotaTitle(firstWin.key, firstWin.window_name)}</span>
+              <span className={cn("tnum font-mono text-[12.5px] font-bold", firstRemaining !== null && firstRemaining <= 15 ? "text-jn-warning" : "text-jn-primary-ink")}>
+                {quotaValue(firstWin)}
+              </span>
+            </div>
+            {firstRemaining !== null && (
+              <div className="h-[5px] overflow-hidden rounded-full bg-jn-track">
+                <div
+                  className={cn("h-full rounded-full", firstRemaining <= 15 ? "bg-jn-warning" : "bg-jn-primary")}
+                  style={{ width: `${firstRemaining}%` }}
+                />
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2 text-[10.5px] text-jn-text-3">
+              <span className="truncate">
+                {secondWin ? `${quotaTitle(secondWin.key, secondWin.window_name)} ${quotaValue(secondWin)}` : (formatResetAt(firstWin.resets_at) ?? "")}
+              </span>
+              {policy.expiresAt && <span className="shrink-0">续期 {subscription.expires}</span>}
+            </div>
+          </div>
+        ) : (
+          <p className="line-clamp-2 text-[11px] leading-relaxed text-jn-text-3">
+            {quota.loading || balance.loading ? "正在同步最新额度…" : (hidden ? redactAccountMessage(emptyReason) : emptyReason)}
+          </p>
+        )}
+      </div>
+    </div>
+  )
+
+  const backFace = (
+    <div
+      className={cn(
+        "jn-badge-back flex h-[340px] w-full flex-col justify-between gap-[7px] overflow-hidden rounded-[22px] border-[1.5px] bg-jn-surface p-[13px]",
+        unauthorized
+          ? "border-jn-danger"
+          : current
+            ? "border-jn-primary"
+            : isApi
+              ? "border-jn-info/70"
+              : "border-jn-line",
+        located && "ring-2 ring-jn-primary ring-inset",
+      )}
+      data-account-back
+    >
+      {/* 1 · 背面头 */}
+      <div className="flex h-7 shrink-0 items-center gap-2">
+        <span className="grid size-6 shrink-0 place-items-center rounded-[8px] bg-jn-well">
+          <PlatformLogo platform={logoId} size={15} />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-[12.5px] leading-tight font-bold text-jn-text">
+            {name !== account.baseName ? <PrivacyMosaic label="账号名称" length={account.baseName.length} /> : name}
+          </span>
+          <span className="truncate font-mono text-[9.5px] leading-tight text-jn-text-3">
+            {hidden ? "敏感信息已隐藏" : (email ?? hostText ?? entry.name)}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => onFlip(false)}
+          className={cn(
+            "jn-interactive inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full px-2 text-[9.5px] font-bold",
+            isApi ? "bg-jn-info-soft text-jn-info" : "bg-jn-primary-wash text-jn-primary-ink",
+          )}
+        >
+          <Icon name="retry" size="xs" />
+          封面
+        </button>
+      </div>
+
+      {/* 2 · 中部档案盒（覆盖订阅、ZCode双桶、API余额+倍率、异常重登与暂停恢复） */}
+      <div className="flex min-h-0 flex-1 flex-col justify-between gap-1.5 overflow-hidden rounded-[13px] bg-jn-well p-2.5" data-account-summary>
+        {paused ? (
+          <div className="flex flex-1 flex-col items-start justify-center gap-2 px-1">
+            <span className="text-[11.5px] leading-relaxed text-jn-text-2">已暂停查询，本机凭据与历史用量完整保留。</span>
+            <UiButton size="sm" kind="soft" disabled={!isTauri || selecting || disabled} onClick={onResume}>
+              恢复额度查询
+            </UiButton>
+          </div>
+        ) : unauthorized ? (
+          <div className="flex flex-1 flex-col items-start justify-center gap-2 rounded-[10px] bg-jn-danger-soft/60 p-2.5">
+            <span className="text-[11.5px] font-semibold text-jn-danger">认证已失效或已过期</span>
+            <span className="line-clamp-2 text-[10.5px] leading-relaxed text-jn-text-2">
+              {isApi ? "请点击下方铅笔更换有效的 API Key。" : "重新完成官方授权即可恢复额度同步与模型池调度。"}
+            </span>
+            {isApi ? (
+              <UiButton size="sm" kind="danger" disabled={disabled} onClick={onEdit}>更换 API Key</UiButton>
+            ) : (
+              <UiButton size="sm" kind="danger" disabled={disabled} onClick={onReauth}>重新授权登录</UiButton>
+            )}
+          </div>
+        ) : hasBuckets ? (
+          <div className="flex min-h-0 flex-1 flex-col justify-between gap-1.5 overflow-y-auto">
+            <ZcodeBucketQuota windows={policy.windows} plan={policy.plan} />
+            <ZcodeChannelRow account={account} compact onChanged={onRoutingChanged} />
+          </div>
+        ) : isApi && (policy.showBalance || queries.balance) ? (
+          <div className="flex flex-1 flex-col justify-between gap-1.5">
+            <div className="flex flex-col gap-0.5">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="text-jn-text-3">账户可用余额</span>
+                {balance.stale && <span className="text-jn-danger">上次数据</span>}
+              </div>
+              {policy.balanceAmount !== null ? (
+                <span className="tnum font-mono text-[19px] leading-tight font-bold text-jn-text">
+                  {formatMoney(policy.balanceAmount, policy.balanceCurrency ?? "")}
+                </span>
+              ) : (
+                <span className="line-clamp-2 text-[11px] text-jn-text-3">
+                  {balance.loading ? "正在获取余额…" : (hidden ? redactAccountMessage(emptyReason) : emptyReason)}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-col gap-1 rounded-[9px] border border-jn-line bg-jn-surface px-2.5 py-1.5 text-[9.5px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-jn-text-3">累计已消费</span>
+                <span className="tnum font-mono font-semibold text-jn-text">
+                  {policy.used !== null ? formatMoney(policy.used, policy.balanceCurrency ?? "") : "—"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-jn-text-3">计费口径与倍率</span>
+                <span className="font-mono font-semibold text-jn-text">{billingSummaryText(account)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-jn-text-3">密钥掩码</span>
+                <span className="truncate font-mono font-semibold text-jn-text">
+                  {hidden ? "••••" : (account.masked || "—")}
+                </span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-1 flex-col justify-between gap-1.5">
+            {policy.windows.length > 0 ? (
+              <div className="flex flex-col gap-2">
+                {policy.windows.slice(0, 2).map((w) => (
+                  <QuotaBar key={w.key} window={w} compact showReset />
+                ))}
+              </div>
+            ) : (
+              <p className="line-clamp-3 text-[11px] leading-relaxed text-jn-text-3">
+                {quota.loading ? "正在读取额度…" : (hidden ? redactAccountMessage(emptyReason) : emptyReason)}
+              </p>
+            )}
+            <div className="flex items-center justify-between gap-2 border-t border-jn-line pt-1.5 text-[9.5px]">
+              <span className="truncate font-medium text-jn-text-2">
+                {policy.expiresAt ? `续期 ${subscription.expires}` : "订阅状态正常"}
+                {policy.plan ? ` · ${policy.plan}` : ""}
+              </span>
+              {(policy.windows.length > 2 || Boolean(policy.resetCredits)) && (
+                <button
+                  type="button"
+                  onClick={() => setDetailsOpen(true)}
+                  className="shrink-0 font-bold text-jn-primary-ink hover:underline"
+                >
+                  共 {policy.windows.length} 项额度 →
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 3 · 紧凑参与模型池条（S-04） */}
+      <RoutingCardRow
+        account={account}
+        index={routing}
+        readOnly={selecting || disabled}
+        onChanged={onRoutingChanged}
+        onOpenPool={onOpenPool}
+      />
+
+      {/* 4 · 操作底栏（S-04：当前使用 / 设为使用 + 详情 / 刷新 / 编辑 / 删除） */}
+      <div className="flex h-[25px] shrink-0 items-center gap-1">
+        {current ? (
+          <span className="inline-flex h-6 items-center gap-1 rounded-full bg-jn-primary-soft px-2 text-[10px] font-bold text-jn-primary-ink">
+            <Icon name="check" size="xs" />
+            当前使用
+          </span>
+        ) : canPromote && !selecting && !disabled ? (
+          <button
+            type="button"
+            disabled={!isTauri}
+            onClick={onPromote}
+            className="jn-interactive inline-flex h-6 items-center gap-1 rounded-full border border-jn-line bg-jn-well px-2.5 text-[10px] font-semibold text-jn-text hover:border-jn-primary hover:text-jn-primary-ink disabled:opacity-45"
+          >
+            <Icon name="terminal" size="xs" />
+            设为使用
+          </button>
+        ) : (
+          <span className={cn("min-w-0 truncate text-[9.5px]", refresh?.stale ? "text-jn-danger" : "text-jn-text-3")}>
+            {paused ? "已暂停" : refresh?.stale ? "刷新失败" : refresh?.fetchedAt ? formatSyncedAt(refresh.fetchedAt, new Date(), policy.showQuota ? "" : "余额") : account.lastSyncText}
+          </span>
+        )}
+        <span className="min-w-0 flex-1" />
+        {!selecting && !disabled && (
+          <div className="flex shrink-0 items-center gap-1">
+            <Tip label="查看完整详情">
+              <button
+                type="button"
+                aria-label="查看账号详情"
+                onClick={() => setDetailsOpen(true)}
+                className="jn-interactive grid size-6 place-items-center rounded-[7px] bg-jn-well text-jn-text-2 hover:bg-jn-track hover:text-jn-text"
+              >
+                <Icon name="fileText" size="xs" />
+              </button>
+            </Tip>
+            {refresh && <MiniRefreshButton label={policy.showQuota ? "刷新当前账号" : "刷新余额"} result={refresh} />}
+            <Tip label="编辑连接">
+              <button
+                type="button"
+                aria-label="编辑连接"
+                onClick={onEdit}
+                className="jn-interactive grid size-6 place-items-center rounded-[7px] bg-jn-well text-jn-text-2 hover:bg-jn-track hover:text-jn-text"
+              >
+                <Pencil aria-hidden className="size-3" />
+              </button>
+            </Tip>
+            <Tip label="删除账号">
+              <button
+                type="button"
+                aria-label="删除账号"
+                onClick={onRemove}
+                className="jn-interactive grid size-6 place-items-center rounded-[7px] bg-jn-danger-soft text-jn-danger hover:brightness-95"
+              >
+                <Trash2 aria-hidden className="size-3" />
+              </button>
+            </Tip>
+          </div>
+        )}
+      </div>
+
+      {/* 完整账号详情弹窗（承接 >2 个窗口、重置卡、完整 URL 等） */}
+      {detailsOpen && (
+        <ConfirmShell
+          title="账号详情"
+          subtitle={`${displayName(account, hidden)} · ${entry.name}`}
+          onClose={() => setDetailsOpen(false)}
+          busy={false}
+          footer={<JoluButton variant="neutral" onClick={() => setDetailsOpen(false)}>关闭</JoluButton>}
+        >
+          <div className="flex max-h-[calc(100dvh-250px)] min-h-0 flex-col gap-4 overflow-y-auto pr-1" data-account-details>
+            {email && <SensitiveValue label="邮箱 / 账号" value={email} />}
+            {(!isApi || policy.expiresAt) && <SubscriptionExpiry account={account} quota={quota} />}
+            {paused ? (
+              <p className="text-xs text-jn-text-3">已暂停查询，额度与余额不更新。</p>
+            ) : (
+              <>
+                {(policy.showQuota || account.kind === "auth") && <SubscriptionMetrics account={account} quota={quota} />}
+                {queries.balance && <ApiMetrics account={account} balance={balance} />}
+                {policy.resetCredits && <ResetCreditsMetrics quota={quota} disabled={disabled} />}
+              </>
+            )}
+            {account.baseUrl && <SensitiveValue label="Base URL" icon={Globe} value={account.baseUrl} />}
+            {account.protocol && <Stat label="服务协议" value={protocolLabel(account.protocol)} />}
+            {account.model && <Stat label="默认模型" value={account.model} />}
+            {account.kind === "api" && account.masked && <SensitiveValue label="Key 标识" icon={KeyRound} value={account.masked} />}
+          </div>
+        </ConfirmShell>
+      )}
+    </div>
+  )
+
   return (
-    <article role="listitem" data-account-card data-account-id={account.id} data-account-located={located ? "true" : undefined} className={cn("rounded-jn-card shadow-jn-surface flex min-w-0 flex-col gap-1.5 border bg-jn-surface p-3", current ? "border-jn-primary" : "border-jn-line", located && "ring-2 ring-jn-primary ring-inset")}>
-      <div className="flex h-8 shrink-0 items-center gap-2">
-        {selecting && <UiCheckbox aria-label={selectionLabel ?? "选择账号"} checked={selected} disabled={disabled} onChange={() => onToggle?.()} />}
-        <span className="grid size-7 shrink-0 place-items-center rounded-[10px] bg-jn-well"><PlatformLogo platform={connectionLogoId(account)} size={20} /></span>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate text-[13px] font-semibold text-jn-text" title={hidden ? undefined : account.baseName}>{name !== account.baseName ? <PrivacyMosaic label="账号名称" length={account.baseName.length} /> : name}</span>
-          <span className="truncate text-[11px] text-jn-text-3">{entry.name} · {isApi ? `ApiKey${account.protocol ? ` · ${protocolLabel(account.protocol)}` : ""}` : "Auth 官方订阅"}</span>
-        </div>
-        {current && <StatusPill tone="success">当前使用</StatusPill>}
-      </div>
-      {account.kind === "auth" && email && <SensitiveValue label="邮箱 / 账号" value={email} compact />}
-      {isApi && account.baseUrl && <SensitiveValue label="服务地址" icon={Globe} value={account.baseUrl} compact />}
-      <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden" data-account-summary>
-        {(!isApi || policy.expiresAt) && <SubscriptionExpiry account={account} quota={quota} compact />}
-        {paused ? <div className="flex flex-col items-start gap-2 rounded-lg bg-jn-surface p-2.5 text-[12px] text-jn-text-3"><span>已暂停查询，配置与历史保留。</span><JoluButton size="sm" variant="soft" disabled={!isTauri || selecting || disabled} onClick={onResume}>恢复查询</JoluButton></div> : <>
-          {policy.showBalance && <ApiMetrics account={account} balance={balance} compact />}
-          {policy.showQuota && (!isApi || !policy.showBalance) && <SubscriptionMetrics account={account} quota={quota} compact limit={isApi ? 1 : 2} />}
-          {!isApi && policy.resetCredits && <ResetCreditsMetrics quota={quota} compact disabled={disabled} />}
-          {!policy.showQuota && !policy.showBalance && !policy.resetCredits && <p className="line-clamp-3 text-[12px] leading-relaxed text-jn-text-3">{hidden ? redactAccountMessage(emptyReason) : emptyReason}</p>}
-        </>}
-        {isApi && <div className="mt-auto flex min-w-0 shrink-0 flex-col gap-1.5">
-          {account.model && <Stat label="模型" value={account.model} />}
-          {account.masked && <SensitiveValue label="Key 标识" icon={KeyRound} value={account.masked} compact />}
-        </div>}
-      </div>
-      <RoutingCardRow account={account} index={routing} readOnly={selecting || disabled} onChanged={onRoutingChanged} />
-      {account.platformId === "zcode" && <ZcodeChannelRow account={account} onChanged={onRoutingChanged} />}
-      <CardActions account={account} paused={paused} refresh={refresh} hasQuota={policy.showQuota} canPromote={canPromote} readOnly={selecting || disabled} onPromote={onPromote} onEdit={onEdit} onRemove={onRemove} onDetails={()=>setDetailsOpen(true)} />
-      {detailsOpen && <ConfirmShell title="账号详情" subtitle={`${displayName(account,hidden)} · ${entry.name}`} onClose={()=>setDetailsOpen(false)} busy={false} footer={<JoluButton variant="neutral" onClick={()=>setDetailsOpen(false)}>关闭</JoluButton>}>
-        <div className="flex max-h-[calc(100dvh-250px)] min-h-0 flex-col gap-4 overflow-y-auto pr-1" data-account-details>
-          {email && <SensitiveValue label="邮箱 / 账号" value={email} />}
-          {(!isApi || policy.expiresAt) && <SubscriptionExpiry account={account} quota={quota} />}
-          {paused ? <p className="text-xs text-jn-text-3">已暂停查询，额度与余额不更新。</p> : <>
-            {(policy.showQuota || account.kind === "auth") && <SubscriptionMetrics account={account} quota={quota} />}
-            {queries.balance && <ApiMetrics account={account} balance={balance} />}
-            {policy.resetCredits && <ResetCreditsMetrics quota={quota} disabled={disabled} />}
-          </>}
-          {account.baseUrl && <SensitiveValue label="Base URL" icon={Globe} value={account.baseUrl} />}
-          {account.protocol && <Stat label="服务协议" value={protocolLabel(account.protocol)} />}
-          {account.model && <Stat label="默认模型" value={account.model} />}
-          {account.kind === "api" && account.masked && <SensitiveValue label="Key 标识" icon={KeyRound} value={account.masked} />}
-        </div>
-      </ConfirmShell>}
+    <article
+      role="listitem"
+      data-account-card
+      data-account-id={account.id}
+      data-account-located={located ? "true" : undefined}
+      className="h-[340px] min-w-0"
+    >
+      <CardFlip flipped={flipped} front={frontFace} back={backFace} className="h-full w-full" />
     </article>
+  )
+}
+
+function MiniRefreshButton({ label, result }: { label: string; result: QuotaResult | BalanceResult }) {
+  const [busy, setBusy] = useState(false)
+  const loading = busy || result.loading
+  return (
+    <Tip label={label}>
+      <button
+        type="button"
+        aria-label={label}
+        disabled={loading || !isTauri}
+        onClick={() => {
+          setBusy(true)
+          void result.refresh().finally(() => setBusy(false))
+        }}
+        className="jn-interactive grid size-6 place-items-center rounded-[7px] bg-jn-well text-jn-text-2 hover:bg-jn-track hover:text-jn-text disabled:opacity-45"
+      >
+        {loading ? <LoaderCircle aria-hidden className="size-3 animate-spin" /> : <RefreshCw aria-hidden className="size-3" />}
+      </button>
+    </Tip>
   )
 }
 
@@ -511,162 +1186,127 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: "da
   )
 }
 
-/** Auth 固定显示订阅到期；ApiKey 仅有真实套餐日期时显示套餐到期。 */
-function SubscriptionExpiry({ account, quota, compact=false }: { account: Connection; quota: QuotaResult; compact?:boolean }) {
-  const policy=accountCardPolicy(account,quota.state)
-  const subscription=subscriptionDisplay(quota.state?.state==="ok" ? quota.state.account : null)
-  const state=(quota.stale ? quota.failure?.state : null) ?? quota.state?.state
-  const value=account.status==="paused" ? "已暂停查询"
+function SubscriptionExpiry({ account, quota, compact = false }: { account: Connection; quota: QuotaResult; compact?: boolean }) {
+  const policy = accountCardPolicy(account, quota.state)
+  const subscription = subscriptionDisplay(quota.state?.state === "ok" ? quota.state.account : null)
+  const state = (quota.stale ? quota.failure?.state : null) ?? quota.state?.state
+  const value = account.status === "paused" ? "已暂停查询"
     : policy.expiresAt ? `${subscription.expires}${policy.expiryIsSnapshot ? " · 本机" : ""}${quota.stale ? " · 上次数据" : ""}`
-    : state==="unauthorized" ? "登录失效"
-    : state==="failed" ? "查询失败"
-    : state==="forbidden" ? "无查询权限"
-    : state==="rate_limited" ? "请求受限"
-    : state==="ok" || state==="unsupported" ? "未提供"
+    : state === "unauthorized" ? "登录失效"
+    : state === "failed" ? "查询失败"
+    : state === "forbidden" ? "无查询权限"
+    : state === "rate_limited" ? "请求受限"
+    : state === "ok" || state === "unsupported" ? "未提供"
     : quota.loading ? "查询中…" : "尚未查询"
-  return <>
-    <Stat label={account.kind === "api" ? "套餐到期" : "订阅到期"} value={value} tone={state==="unauthorized" || state==="failed" || state==="forbidden" || state==="rate_limited" || quota.stale ? "danger" : "muted"} />
-    {!compact && subscription.note && <p className="text-[12px] leading-relaxed text-jn-text-3">{subscription.note}</p>}
-  </>
+  return (
+    <>
+      <Stat label={account.kind === "api" ? "套餐到期" : "订阅到期"} value={value} tone={state === "unauthorized" || state === "failed" || state === "forbidden" || state === "rate_limited" || quota.stale ? "danger" : "muted"} />
+      {!compact && subscription.note && <p className="text-[12px] leading-relaxed text-jn-text-3">{subscription.note}</p>}
+    </>
+  )
 }
 
-/** 按真实响应显示套餐与额度；主卡限主要窗口，详情完整保留。 */
-function SubscriptionMetrics({ account, quota, compact=false, limit=2 }: { account: Connection; quota: QuotaResult; compact?:boolean; limit?:number }) {
+function SubscriptionMetrics({ account, quota, compact = false, limit = 2 }: { account: Connection; quota: QuotaResult; compact?: boolean; limit?: number }) {
   const hidden = useContext(PrivacyContext)
   const state = quota.state
   const unauthorized = state?.state === "unauthorized"
-  const policy=accountCardPolicy(account,state)
-  const windows=compact ? policy.windows.slice(0,limit) : policy.windows
-  // 有桶的 ZCode 账号走按桶渲染（方案 A）：套餐窗口（5h / 7d）不进来，其它平台仍用 QuotaBar。
-  // 同一连接若同时返回套餐窗口与日额度桶，套餐窗口继续用原 QuotaBar，不丢窗口。
-  const hasBuckets=account.platformId === "zcode" && policy.windows.some(window=>!isPlanWindowKey(window.key))
-  const restWindows=hasBuckets ? policy.windows.filter(window=>isPlanWindowKey(window.key)) : windows
-  return <>
-    {policy.plan && !hasBuckets && (compact ? <span className="truncate text-[11px] font-medium leading-4 text-jn-text" title={policy.plan}>{policy.plan}</span> : <Stat label="等级 / 套餐" value={policy.plan} />)}
-    {hasBuckets && <ZcodeBucketQuota windows={policy.windows} plan={policy.plan} />}
-    {restWindows.length > 0 && <div className="grid grid-cols-1 gap-2">{restWindows.map(window=><QuotaBar key={window.key} window={window} compact={compact} showReset={!compact} />)}</div>}
-    {!hasBuckets && compact && policy.windows.length > windows.length && <span className="text-[11px] text-jn-text-3">共 {policy.windows.length} 项额度，完整内容见详情</span>}
-    {state?.state !== "ok" && <div className={cn("rounded-lg bg-jn-surface px-2 py-1.5 text-[12px] text-jn-text-3",compact&&"line-clamp-2")}>
-      {quota.loading && !state ? "正在读取额度…" : state ? `额度 · ${unauthorized ? "账号认证已失效，重新登录后同步" : hidden ? redactAccountMessage(state.reason) : state.reason}` : "额度尚未查询"}
-    </div>}
-    {!compact && quota.stale && quota.failure && <p role="status" className="flex items-center gap-1.5 text-[12px] text-jn-danger"><AlertTriangle aria-hidden className="size-3.5" />刷新失败 · {formatSyncedAt(quota.fetchedAt).replace("同步", "数据")}</p>}
-  </>
+  const policy = accountCardPolicy(account, state)
+  const windows = compact ? policy.windows.slice(0, limit) : policy.windows
+  const hasBuckets = account.platformId === "zcode" && policy.windows.some((window) => !isPlanWindowKey(window.key))
+  const restWindows = hasBuckets ? policy.windows.filter((window) => isPlanWindowKey(window.key)) : windows
+  return (
+    <>
+      {policy.plan && !hasBuckets && (compact ? <span className="truncate text-[11px] font-medium leading-4 text-jn-text" title={policy.plan}>{policy.plan}</span> : <Stat label="等级 / 套餐" value={policy.plan} />)}
+      {hasBuckets && <ZcodeBucketQuota windows={policy.windows} plan={policy.plan} />}
+      {restWindows.length > 0 && <div className="grid grid-cols-1 gap-2">{restWindows.map((window) => <QuotaBar key={window.key} window={window} compact={compact} showReset={!compact} />)}</div>}
+      {!hasBuckets && compact && policy.windows.length > windows.length && <span className="text-[11px] text-jn-text-3">共 {policy.windows.length} 项额度，完整内容见详情</span>}
+      {state?.state !== "ok" && (
+        <div className={cn("rounded-lg bg-jn-surface px-2 py-1.5 text-[12px] text-jn-text-3", compact && "line-clamp-2")}>
+          {quota.loading && !state ? "正在读取额度…" : state ? `额度 · ${unauthorized ? "账号认证已失效，重新登录后同步" : hidden ? redactAccountMessage(state.reason) : state.reason}` : "额度尚未查询"}
+        </div>
+      )}
+      {!compact && quota.stale && quota.failure && (
+        <p role="status" className="flex items-center gap-1.5 text-[12px] text-jn-danger">
+          <AlertTriangle aria-hidden className="size-3.5" />刷新失败 · {formatSyncedAt(quota.fetchedAt).replace("同步", "数据")}
+        </p>
+      )}
+    </>
+  )
 }
 
-/** 没有真实重置卡对象就不挂载此区域，零值仍正常显示。 */
-function ResetCreditsMetrics({ quota,compact=false,disabled=false }: { quota: QuotaResult; compact?:boolean;disabled?:boolean }) {
+function ResetCreditsMetrics({ quota, compact = false, disabled = false }: { quota: QuotaResult; compact?: boolean; disabled?: boolean }) {
   const [checkingCards, setCheckingCards] = useState(false)
   const credits = quota.state?.state === "ok" ? quota.state.account?.reset_credits : null
-  if(!credits) return null
-  const text=resetCreditsText(credits,compact)
-  return <div className="flex shrink-0 items-center gap-1.5 rounded-[7px] bg-jn-surface px-2 py-1 text-[11px] text-jn-text-3">
-    <Ticket aria-hidden className="size-3.5 shrink-0" /><span className="shrink-0">重置卡</span><span className="min-w-0 flex-1 truncate" title={resetCreditsText(credits)}>{text}</span>
-    <JoluButton size="sm" variant="soft" className={compact?"!size-6 !p-0":undefined} aria-label="查询重置卡" disabled={disabled || !isTauri || checkingCards || quota.loading} onClick={()=>{setCheckingCards(true);void quota.refresh().finally(()=>setCheckingCards(false))}}>{checkingCards ? <LoaderCircle aria-hidden className="animate-spin" /> : <RefreshCw aria-hidden />}{!compact&&"查询"}</JoluButton>
-  </div>
+  if (!credits) return null
+  const text = resetCreditsText(credits, compact)
+  return (
+    <div className="flex shrink-0 items-center gap-1.5 rounded-[7px] bg-jn-surface px-2 py-1 text-[11px] text-jn-text-3">
+      <Ticket aria-hidden className="size-3.5 shrink-0" />
+      <span className="shrink-0">重置卡</span>
+      <span className="min-w-0 flex-1 truncate" title={resetCreditsText(credits)}>{text}</span>
+      <JoluButton
+        size="sm"
+        variant="soft"
+        className={compact ? "!size-6 !p-0" : undefined}
+        aria-label="查询重置卡"
+        disabled={disabled || !isTauri || checkingCards || quota.loading}
+        onClick={() => { setCheckingCards(true); void quota.refresh().finally(() => setCheckingCards(false)) }}
+      >
+        {checkingCards ? <LoaderCircle aria-hidden className="animate-spin" /> : <RefreshCw aria-hidden />}
+        {!compact && "查询"}
+      </JoluButton>
+    </div>
+  )
 }
 
-function QuotaBar({ window,compact=false,showReset=true }: { window: QuotaWindowDto;compact?:boolean;showReset?:boolean }) {
+function QuotaBar({ window, compact = false, showReset = true }: { window: QuotaWindowDto; compact?: boolean; showReset?: boolean }) {
   const used = window.used_percent
   const remaining = used == null || !Number.isFinite(used) || used < 0 || used > 100 ? null : remainingPercent(used)
   const reset = formatResetAt(window.resets_at)
   return (
     <div className="flex min-w-0 flex-col gap-[3px]">
-      <div className="flex items-center justify-between text-[12px]">
-        <span className={cn("min-w-0 text-jn-text-3",compact?"truncate":"break-all")} title={window.window_name}>{quotaTitle(window.key, window.window_name)}</span>
-        <span className="text-right font-semibold text-jn-text">{quotaValue(window)}</span>
+      <div className="flex items-center justify-between text-[11px]">
+        <span className={cn("min-w-0 font-semibold text-jn-text", compact ? "truncate" : "break-all")} title={window.window_name}>
+          {quotaTitle(window.key, window.window_name)}
+        </span>
+        <span className="tnum font-mono text-[11px] font-bold text-jn-primary-ink">{quotaValue(window)}</span>
       </div>
-      {/* 未知额度不用空进度条表示（画板 23） */}
       {remaining !== null && (
-        <div className="h-[5px] overflow-hidden rounded-[3px] bg-jn-track">
-          <div className="motion-quota-bar h-full rounded-[3px] bg-jn-primary" style={{ width: `${remaining}%` }} />
+        <div className="h-[5px] overflow-hidden rounded-full bg-jn-track">
+          <div className={cn("motion-quota-bar h-full rounded-full", remaining <= 15 ? "bg-jn-warning" : "bg-jn-primary")} style={{ width: `${remaining}%` }} />
         </div>
       )}
-      {showReset && (reset || !compact) && <span className="text-[11px] text-jn-text-3">{reset ?? "重置时间未提供"}</span>}
+      {showReset && (reset || !compact) && <span className="text-[9.5px] text-jn-text-3">{reset ?? "重置时间未提供"}</span>}
     </div>
   )
 }
 
-/** API账号显示真实余额与消费；不占位显示来源没有提供的今日消费/充值。 */
-function ApiMetrics({ account, balance,compact=false }: { account: Connection; balance: BalanceResult;compact?:boolean }) {
+function ApiMetrics({ account, balance, compact = false }: { account: Connection; balance: BalanceResult; compact?: boolean }) {
   const hidden = useContext(PrivacyContext)
   const state = balance.state
-  const policy=accountCardPolicy(account,null,state)
-  return <>
-    {policy.showBalance ? <div className={cn("flex flex-col gap-1 rounded-lg bg-jn-primary-wash px-2.5 py-2",compact&&"py-1.5")}>
-      <div className="flex items-center justify-between text-[11px]"><span className="text-jn-primary-ink">可用余额</span>{balance.stale&&<span className="text-jn-danger">刷新失败 · 上次金额</span>}</div>
-      {policy.balanceAmount!==null ? <div className="flex items-baseline gap-1"><span className={cn("tnum font-semibold text-jn-text",compact?"text-lg":"text-[22px]")}>{formatMoney(policy.balanceAmount,policy.balanceCurrency??"")}</span><span className="text-[11px] text-jn-text-3">{policy.balanceCurrency}</span></div>
-        : <span className={cn("text-[12px] text-jn-text-3",compact&&"line-clamp-2")}>{balance.loading&&!state ? "正在获取余额…" : state&&state.state!=="ok" ? `${state.state==="unauthorized"?"凭证失效":state.state==="forbidden"?"查询权限不足":"余额查询失败"}：${hidden?redactAccountMessage(state.reason):state.reason}` : "余额尚未查询"}</span>}
-    </div> : !compact && state?.state==="unsupported" && <p className="text-[12px] text-jn-text-3">余额 · {hidden?redactAccountMessage(state.reason):state.reason}</p>}
-    {policy.used!==null&&<Stat label="累计消费" value={`${formatMoney(policy.used,policy.balanceCurrency??"")} ${policy.balanceCurrency??""}`} />}
-  </>
-}
-
-function CardActions({ account, paused, refresh, hasQuota, canPromote, readOnly = false, onPromote, onEdit, onRemove,onDetails }: {
-  account: Connection
-  paused: boolean
-  refresh: QuotaResult | BalanceResult | null
-  hasQuota: boolean
-  canPromote: boolean
-  readOnly?: boolean
-  onPromote: () => void
-  onEdit: () => void
-  onRemove: () => void
-  onDetails: () => void
-}) {
+  const policy = accountCardPolicy(account, null, state)
   return (
-    <div className="flex shrink-0 items-center justify-end gap-1 border-t border-jn-line pt-2">
-      <span className={cn("min-w-0 flex-1 truncate text-[11px]",refresh?.stale?"text-jn-danger":"text-jn-text-3")}>
-        {paused ? "暂停查询" : refresh?.stale ? "刷新失败 · 上次结果" : refresh?.fetchedAt ? formatSyncedAt(refresh.fetchedAt, new Date(), hasQuota ? "" : "余额") : account.lastSyncText}
-      </span>
-      <JoluButton size="sm" variant="neutral" className="!px-2" aria-label="查看账号详情" onClick={onDetails}>详情</JoluButton>
-      {!readOnly && <>
-      {canPromote && <Tip label="设置为使用"><JoluButton size="sm" variant="soft" className="!w-8 !px-0" aria-label="设置为使用" disabled={!isTauri} onClick={onPromote}><Check aria-hidden /><span className="sr-only">设置为使用</span></JoluButton></Tip>}
-      {refresh && <RefreshButton label={hasQuota ? "刷新当前账号" : "刷新余额"} result={refresh} />}
-      {/* 编辑入口位置待确认：Jolu.pen 画板 27 有编辑弹窗，但账号卡片上未画入口 */}
-      <Tip label="编辑连接">
-        <button
-          type="button"
-          aria-label="编辑连接"
-          onClick={onEdit}
-          className="grid size-8 shrink-0 place-items-center rounded-lg bg-jn-surface text-jn-text-3 outline-none hover:bg-jn-stage active:bg-jn-track focus-visible:outline-2 focus-visible:outline-jn-focus"
-        >
-          <Pencil aria-hidden className="size-4" />
-        </button>
-      </Tip>
-      <Tip label="删除账号">
-        <button
-          type="button"
-          aria-label="删除账号"
-          onClick={onRemove}
-          className="grid size-8 shrink-0 place-items-center rounded-lg bg-jn-danger-soft text-jn-danger outline-none hover:brightness-[0.98] active:bg-jn-danger-soft focus-visible:outline-2 focus-visible:outline-jn-focus"
-        >
-          <Trash2 aria-hidden className="size-4" />
-        </button>
-      </Tip>
-      </>}
-    </div>
-  )
-}
-
-/** 刷新只影响当前卡片；请求中禁用防重复点击，结果直接体现在卡片上（画板 23「正在刷新」） */
-function RefreshButton({ label, result }: { label: string; result: QuotaResult | BalanceResult }) {
-  const [busy, setBusy] = useState(false)
-  const loading = busy || result.loading
-  return (
-    <Tip label={label}><JoluButton
-      size="sm"
-      variant="neutral"
-      className="!w-8 !px-0"
-      aria-label={label}
-      disabled={loading || !isTauri}
-      onClick={() => {
-        setBusy(true)
-        void result.refresh().finally(() => setBusy(false))
-      }}
-    >
-      {loading ? <LoaderCircle aria-hidden className="animate-spin" /> : <RefreshCw aria-hidden />}
-      <span className="sr-only">{loading ? "正在刷新…" : label}</span>
-    </JoluButton></Tip>
+    <>
+      {policy.showBalance ? (
+        <div className={cn("flex flex-col gap-1 rounded-lg bg-jn-primary-wash px-2.5 py-2", compact && "py-1.5")}>
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-jn-primary-ink">可用余额</span>
+            {balance.stale && <span className="text-jn-danger">刷新失败 · 上次金额</span>}
+          </div>
+          {policy.balanceAmount !== null ? (
+            <div className="flex items-baseline gap-1">
+              <span className={cn("tnum font-semibold text-jn-text", compact ? "text-lg" : "text-[22px]")}>{formatMoney(policy.balanceAmount, policy.balanceCurrency ?? "")}</span>
+              <span className="text-[11px] text-jn-text-3">{policy.balanceCurrency}</span>
+            </div>
+          ) : (
+            <span className={cn("text-[12px] text-jn-text-3", compact && "line-clamp-2")}>
+              {balance.loading && !state ? "正在获取余额…" : state && state.state !== "ok" ? `${state.state === "unauthorized" ? "凭证失效" : state.state === "forbidden" ? "查询权限不足" : "余额查询失败"}：${hidden ? redactAccountMessage(state.reason) : state.reason}` : "余额尚未查询"}
+            </span>
+          )}
+        </div>
+      ) : !compact && state?.state === "unsupported" && <p className="text-[12px] text-jn-text-3">余额 · {hidden ? redactAccountMessage(state.reason) : state.reason}</p>}
+      {policy.used !== null && <Stat label="累计消费" value={`${formatMoney(policy.used, policy.balanceCurrency ?? "")} ${policy.balanceCurrency ?? ""}`} />}
+    </>
   )
 }
 
@@ -709,11 +1349,20 @@ function useConfirm(onConfirm: () => Promise<void>) {
 
 const NONE = "__none__"
 
-/** 删除账号：正在使用时需选择替代账号或暂不使用（画板 25） */
-function RemoveDialog({ account, current, alternatives, islandUsers, onClose, onConfirm }: {
+/** S-06 ③ 删除账号弹窗：含当前使用替代选择 + 模型池分级影响提示 */
+function RemoveDialog({
+  account,
+  current,
+  alternatives,
+  poolRemainingCount,
+  islandUsers,
+  onClose,
+  onConfirm,
+}: {
   account: Connection
   current: boolean
   alternatives: Connection[]
+  poolRemainingCount: number | null
   islandUsers: string[]
   onClose: () => void
   onConfirm: (replacement: string | null) => Promise<void>
@@ -727,13 +1376,15 @@ function RemoveDialog({ account, current, alternatives, islandUsers, onClose, on
       subtitle={`${entry.name} · ${account.baseName}`}
       onClose={onClose}
       busy={confirm.busy}
-      footer={<>
-        <JoluButton variant="outline" disabled={confirm.busy} onClick={onClose}>取消</JoluButton>
-        <JoluButton variant="danger" disabled={confirm.busy} onClick={() => void confirm.run()}>
-          {confirm.busy && <LoaderCircle aria-hidden className="animate-spin" />}
-          {current && replacement ? "删除并切换" : "删除账号"}
-        </JoluButton>
-      </>}
+      footer={
+        <>
+          <JoluButton variant="outline" disabled={confirm.busy} onClick={onClose}>取消</JoluButton>
+          <JoluButton variant="danger" disabled={confirm.busy} onClick={() => void confirm.run()}>
+            {confirm.busy && <LoaderCircle aria-hidden className="animate-spin" />}
+            {current && replacement ? "删除并切换" : "删除账号"}
+          </JoluButton>
+        </>
+      }
     >
       <p className="text-xs leading-relaxed text-jn-text">
         {current
@@ -742,41 +1393,61 @@ function RemoveDialog({ account, current, alternatives, islandUsers, onClose, on
             ? "将移除本地连接配置及保存的凭据。远端 API Key 仍然有效，需要停用时请到供应商后台撤销。"
             : "将从 Jolu 移除此连接及保存的凭据，不会注销远端账号。历史统计保留。"}
       </p>
+
       {current && (
         <div className="flex flex-col gap-1.5">
           <SelectField
+            variant="form"
+            width="full"
             label="替代账号"
             value={replacement || NONE}
             onValueChange={(value) => setReplacement(value === NONE ? "" : value)}
-            className="jn-interactive h-10 w-full rounded-lg border-jn-line bg-jn-well px-3 text-jn-text hover:bg-jn-track"
+            className="border border-jn-line bg-jn-well text-jn-text hover:bg-jn-track"
             options={[
-              ...alternatives.map((a) => ({ value: a.id, label: `${a.baseName} · ${a.kind === "api" ? "API Key" : "订阅"}` })),
+              ...alternatives.map((a) => ({ value: a.id, label: `${a.baseName} · ${a.kind === "api" ? "API Key" : "官方订阅"}` })),
               { value: NONE, label: `暂不使用 ${entry.name}` },
             ]}
           />
           <span className="text-[12px] text-jn-text-3">也可选择「暂不使用 {entry.name}」。不会注销远端账号。</span>
         </div>
       )}
+
+      {poolRemainingCount !== null && (
+        poolRemainingCount > 0 ? (
+          <div className="flex items-center gap-2 rounded-[11px] bg-jn-primary-wash px-3 py-2 text-[11.5px] leading-relaxed text-jn-primary-ink">
+            <Icon name="shield" size="sm" className="shrink-0 text-jn-primary" />
+            <span>有替补不中断：删除后 {entry.name} 模型池仍有 {poolRemainingCount} 个账号/Key 继续服务，正在进行的对话不掉线。</span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 rounded-[11px] bg-jn-warning-soft px-3 py-2 text-[11.5px] leading-relaxed text-jn-text">
+            <Icon name="warning" size="sm" className="shrink-0 text-jn-warning" />
+            <span>这是 {entry.name} 模型池最后 1 个可用来源：删除后对应模型将从模型池下架，已选该模型的 Agent 需重新指定。</span>
+          </div>
+        )
+      )}
+
       {islandUsers.length > 0 && (
-        <p className="rounded-lg bg-jn-surface px-3 py-2 text-[12px] text-jn-text-3">受影响：{islandUsers.join("、")}正在显示此账号，删除后需重新选择连接。</p>
+        <p className="rounded-lg bg-jn-well px-3 py-2 text-[12px] text-jn-text-3">
+          受影响：{islandUsers.join("、")}正在显示此账号，删除后需重新选择连接。
+        </p>
       )}
       {confirm.error && <p role="alert" className="text-xs text-jn-danger">{confirm.error}</p>}
     </ConfirmShell>
   )
 }
 
-/**
- * 编辑已保存的连接（画板 27）：留空不覆盖已保存密钥；更换后重新获取模型；仅改名称无需重新验证。
- * 其他平台更换密钥由后端验证；自定义供应商的后端只看「有模型」（D-11），所以更换密钥后必须用新密钥
- * 重新获取模型，或在模型接口不可用时手填模型 ID 并「验证模型」，才能保存（editSaveState）。
- */
-function EditDialog({ account, others, onClose, onSave, routing }: {
+function EditDialog({ account, others, onClose, onSave, routing, onBillingOverridesChanged }: {
   account: Connection
-  /** R2 / V5-5 模型路由分区：改动立即生效，不跟随「保存」 */
   routing: ReactNode
+  onBillingOverridesChanged: () => void
   others: Connection[]
   onClose: () => void
-  onSave: (name: string, secret: string | null, model: string | null) => Promise<void>
+  onSave: (
+    name: string,
+    secret: string | null,
+    model: string | null,
+    billing: { mode: BillingMode; multiplier: number } | null,
+  ) => Promise<void>
 }) {
   const entry = connectionProviderEntry(account)
   const [name, setName] = useState(account.baseName)
@@ -784,49 +1455,68 @@ function EditDialog({ account, others, onClose, onSave, routing }: {
   const [secret, setSecret] = useState("")
   const [model, setModel] = useState(account.model ?? "")
   const [modelReady, setModelReady] = useState(false)
+  const [billingMode, setBillingMode] = useState<BillingMode>(account.billingMode ?? "auto")
+  const [multDraft, setMultDraft] = useState(String(account.priceMultiplier ?? 1))
+
   const nameError = validateConnectionName(name, others, connectionProviderId(account) ?? account.platformId, account.kind)
   const newSecret = replacing ? secret.trim() : ""
   const save = editSaveState({
     platformId: account.platformId, kind: account.kind, nameChanged: name.trim() !== account.baseName,
     nameValid: !nameError, newSecret, model, modelReady,
   })
-  const confirm = useConfirm(() => onSave(name.trim(), newSecret || null, save.needsModel ? model.trim() : null))
+  const parsedMult = parseBillingMultiplier(multDraft)
+  const effectiveMult = billingMode === "free" ? 1 : parsedMult.value
+  const billingValid = billingMode === "free" || parsedMult.valid
+  const billingDirty =
+    billingMode !== (account.billingMode ?? "auto") ||
+    (billingMode !== "free" && parsedMult.valid && Math.abs(parsedMult.value - (account.priceMultiplier ?? 1)) > 1e-6)
+  const coreDirty = name.trim() !== account.baseName || Boolean(newSecret)
+  const canSubmit = billingValid && (coreDirty ? save.canSave : billingDirty)
+
+  const confirm = useConfirm(() =>
+    onSave(
+      name.trim(),
+      newSecret || null,
+      save.needsModel ? model.trim() : null,
+      billingDirty ? { mode: billingMode, multiplier: effectiveMult } : null,
+    ),
+  )
   return (
     <ConfirmShell
       title="编辑已保存的连接"
       subtitle={`${entry.name} · ${account.kind === "api" ? "API Key" : "订阅授权"}`}
       onClose={onClose}
       busy={confirm.busy}
-      footer={<>
-        <JoluButton variant="outline" disabled={confirm.busy} onClick={onClose}>取消</JoluButton>
-        <JoluButton variant="primary" disabled={confirm.busy || !save.canSave} onClick={() => void confirm.run()}>
-          {confirm.busy && <LoaderCircle aria-hidden className="animate-spin" />}
-          保存
-        </JoluButton>
-      </>}
+      footer={
+        <>
+          <JoluButton variant="outline" disabled={confirm.busy} onClick={onClose}>取消</JoluButton>
+          <JoluButton variant="primary" disabled={confirm.busy || !canSubmit} onClick={() => void confirm.run()}>
+            {confirm.busy && <LoaderCircle aria-hidden className="animate-spin" />}
+            保存
+          </JoluButton>
+        </>
+      }
     >
       <label className="flex flex-col gap-[7px]">
         <span className="text-xs font-medium text-jn-text">连接名称 *</span>
-        <input value={name} onChange={(event) => setName(event.target.value)} spellCheck={false} autoComplete="off" className="jn-interactive h-10 rounded-lg border border-jn-line bg-jn-stage px-3 text-[13px] text-jn-text outline-none focus:border-jn-primary" />
+        <input value={name} onChange={(event) => setName(event.target.value)} spellCheck={false} autoComplete="off" className="jn-interactive h-10 rounded-lg border border-jn-line bg-jn-well px-3 text-[13px] text-jn-text outline-none focus:border-jn-primary" />
         {nameError && name !== account.baseName && <span className="text-[12px] text-jn-danger">{nameError}</span>}
       </label>
       {account.kind === "api" && (
         <div className="flex flex-col gap-[7px]">
           <span className="text-xs font-medium text-jn-text">API Key</span>
           {replacing ? (
-            <input type="password" value={secret} onChange={(event) => { setSecret(event.target.value); setModelReady(false) }} placeholder="粘贴新的 API Key" spellCheck={false} autoComplete="off" className="jn-interactive h-10 rounded-lg border border-jn-line bg-jn-stage px-3 font-mono text-[13px] text-jn-text outline-none focus:border-jn-primary" />
+            <input type="password" value={secret} onChange={(event) => { setSecret(event.target.value); setModelReady(false) }} placeholder="粘贴新的 API Key" spellCheck={false} autoComplete="off" className="jn-interactive h-10 rounded-lg border border-jn-line bg-jn-well px-3 font-mono text-[13px] text-jn-text outline-none focus:border-jn-primary" />
           ) : (
-            <div className="jn-interactive flex h-10 items-center justify-between rounded-lg border border-jn-line bg-jn-surface px-3 text-[13px] text-jn-text-3">
-              <span>已保存 · {account.masked || "••••"}</span>
-              <JoluButton size="sm" variant="neutral" className="h-7" onClick={() => setReplacing(true)}>更换密钥</JoluButton>
+            <div className="jn-interactive flex h-10 items-center justify-between rounded-lg border border-jn-line bg-jn-well px-3 text-[13px] text-jn-text-3">
+              <span className="font-mono">已保存 · {account.masked || "••••"}</span>
+              <JoluButton size="sm" variant="soft" className="h-7" onClick={() => setReplacing(true)}>更换密钥</JoluButton>
             </div>
           )}
-          <span className="text-[12px] text-jn-text-3">{save.needsModel || account.platformId === "custom" ? "留空不覆盖已保存密钥；更换后重新获取模型。仅改名称无需重新验证。" : "留空不覆盖已保存密钥；仅改名称无需重新验证。"}</span>
         </div>
       )}
       {save.needsModel && account.baseUrl && (
         <CustomModelSection
-          // 密钥变化后旧的获取 / 验证结果作废：用 key 重置整个区域
           key={newSecret}
           baseUrl={account.baseUrl}
           secret={newSecret}
@@ -835,17 +1525,22 @@ function EditDialog({ account, others, onClose, onSave, routing }: {
           onModel={(next, ready) => { setModel(next); setModelReady(ready) }}
         />
       )}
+      <BillingEditSection
+        account={account}
+        billingMode={billingMode}
+        multDraft={multDraft}
+        dirty={billingDirty}
+        onBillingModeChange={setBillingMode}
+        onMultDraftChange={setMultDraft}
+        onChanged={onBillingOverridesChanged}
+      />
       {routing}
-      {save.reason && <p className="text-[12px] text-jn-text-3">{save.reason}</p>}
+      {coreDirty && save.reason && <p className="text-[12px] text-jn-text-3">{save.reason}</p>}
       {confirm.error && <p role="alert" className="text-xs text-jn-danger">{confirm.error}</p>}
     </ConfirmShell>
   )
 }
 
-/**
- * 自定义供应商更换密钥后的模型区（画板 27「地址或密钥已变更」「接口不支持模型列表」）：
- * 用新密钥重新获取模型并选择；模型接口不可用时手填模型 ID，确认后「验证模型」（可能产生少量 API 用量）。
- */
 function CustomModelSection({ baseUrl, secret, protocol, model, onModel }: {
   baseUrl: string
   secret: string
@@ -858,16 +1553,12 @@ function CustomModelSection({ baseUrl, secret, protocol, model, onModel }: {
   const [manual, setManual] = useState(false)
   const [askVerify, setAskVerify] = useState(false)
   const [verifyResult, setVerifyResult] = useState<{ ok: boolean; text: string } | null>(null)
-  // 获取与验证共用一个闸门：Key 变化会让本组件以新 key 重新挂载，卸载时作废进行中的请求，
-  // 旧 Key 的获取 / 验证结果回来后不会把新 Key 标记为已验证。
-  // 忙碌状态只有一个（modelBusyAfter）：新请求开始即替换，过期请求结束不改状态，不会残留「获取中」
   const gate = useRef(requestGate()).current
   const [busy, setBusy] = useState<ModelBusy>("idle")
   const fetching = busy === "fetching"
   const verifying = busy === "verifying"
   const start = (kind: "fetching" | "verifying") => setBusy((b) => modelBusyAfter(b, { type: "start", kind }))
   const finish = (id: number) => {
-    // 请求结束这一刻判断是否仍是最新请求，再交给状态更新
     const current = gate.isCurrent(id)
     setBusy((b) => modelBusyAfter(b, { type: "end", current }))
   }
@@ -884,7 +1575,6 @@ function CustomModelSection({ baseUrl, secret, protocol, model, onModel }: {
       if (!gate.isCurrent(id)) return
       setModels(list)
       setManual(false)
-      // 新列表包含原默认模型时保留选择，否则需要重新选择
       onModel(list.includes(model) ? model : "", list.includes(model))
     } catch (reason) {
       if (!gate.isCurrent(id)) return
@@ -929,14 +1619,13 @@ function CustomModelSection({ baseUrl, secret, protocol, model, onModel }: {
         {manual ? (
           <input
             value={model}
-            // 验证期间锁定模型 ID，避免验证结果对应的不是当前填写的模型
             disabled={verifying}
             onChange={(event) => { onModel(event.target.value, false); setVerifyResult(null) }}
             placeholder="输入服务支持的完整模型 ID"
             aria-label="模型 ID"
             spellCheck={false}
             autoComplete="off"
-            className="jn-interactive h-10 min-w-0 flex-1 rounded-lg border border-jn-line bg-jn-stage px-3 font-mono text-[13px] text-jn-text outline-none placeholder:text-jn-text-3 focus:border-jn-primary disabled:bg-jn-surface disabled:text-jn-text-3"
+            className="jn-interactive h-10 min-w-0 flex-1 rounded-lg border border-jn-line bg-jn-well px-3 font-mono text-[13px] text-jn-text outline-none placeholder:text-jn-text-3 focus:border-jn-primary disabled:opacity-60"
           />
         ) : (
           <ModelPicker models={models} value={models.length ? model : ""} onChange={(next) => onModel(next, true)} />
@@ -969,7 +1658,7 @@ function CustomModelSection({ baseUrl, secret, protocol, model, onModel }: {
         <span role="alert" className="text-[12px] text-jn-danger">{modelFetchErrorText(fetchError)}</span>
       ) : (
         <span className="text-[12px] text-jn-text-3">
-          {manual ? "模型接口不支持枚举时才展示。验证可能产生少量 API 用量，先提示再执行。" : "旧模型列表标记失效；重新获取后再选择默认模型。"}
+          {manual ? "模型接口不支持枚举时才展示。" : "重新获取后再选择默认模型。"}
         </span>
       )}
     </div>
@@ -985,15 +1674,17 @@ function PromoteDialog({ account, onClose, onConfirm }: { account: Connection; o
       subtitle={`仅更改 ${entry.name} 的当前账号`}
       onClose={onClose}
       busy={confirm.busy}
-      footer={<>
-        <JoluButton variant="outline" disabled={confirm.busy} onClick={onClose}>取消</JoluButton>
-        <JoluButton variant="primary" disabled={confirm.busy} onClick={() => void confirm.run()}>
-          {confirm.busy ? <LoaderCircle aria-hidden className="animate-spin" /> : <Check aria-hidden className="text-jn-on-primary" />}
-          设为当前
-        </JoluButton>
-      </>}
+      footer={
+        <>
+          <JoluButton variant="outline" disabled={confirm.busy} onClick={onClose}>取消</JoluButton>
+          <JoluButton variant="primary" disabled={confirm.busy} onClick={() => void confirm.run()}>
+            {confirm.busy ? <LoaderCircle aria-hidden className="animate-spin" /> : <Check aria-hidden className="text-jn-on-primary" />}
+            设为当前
+          </JoluButton>
+        </>
+      }
     >
-      <div className="flex items-center gap-2 rounded-lg bg-jn-surface px-3 py-2.5 text-xs text-jn-text">
+      <div className="flex items-center gap-2 rounded-lg bg-jn-well px-3 py-2.5 text-xs text-jn-text">
         <PlatformLogo platform={connectionLogoId(account)} />
         {account.baseName} · {account.kind === "api" ? "API Key" : "订阅授权"}
       </div>

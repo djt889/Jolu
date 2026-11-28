@@ -31,6 +31,8 @@ pub(crate) enum PlanProvider {
     MiniMaxEn,
     ZenMux,
     OpencodeGo,
+    OllamaCloud,
+    MimoTokenPlan,
     Volcengine,
 }
 
@@ -48,10 +50,12 @@ pub(crate) fn detect_provider(base_url: &str) -> Option<PlanProvider> {
         "api.kimi.com" if under("/coding") => Some(PlanProvider::Kimi),
         "open.bigmodel.cn" | "bigmodel.cn" => Some(PlanProvider::ZhipuCn),
         "api.z.ai" => Some(PlanProvider::ZhipuEn),
-        "api.minimaxi.com" => Some(PlanProvider::MiniMaxCn),
+        "api.minimaxi.com" | "api.minimax.cn" => Some(PlanProvider::MiniMaxCn),
         "api.minimax.io" => Some(PlanProvider::MiniMaxEn),
         "zenmux.ai" | "api.zenmux.ai" => Some(PlanProvider::ZenMux),
-        "opencode.ai" if under("/zen/go") => Some(PlanProvider::OpencodeGo),
+        "opencode.ai" if under("/zen/go") || under("/inference/go") => Some(PlanProvider::OpencodeGo),
+        "ollama.com" => Some(PlanProvider::OllamaCloud),
+        "token-plan-cn.xiaomimimo.com" => Some(PlanProvider::MimoTokenPlan),
         host if host.ends_with(".volces.com") && (under("/api/plan") || under("/api/coding")) => Some(PlanProvider::Volcengine),
         _ => None,
     }
@@ -66,6 +70,8 @@ pub(crate) fn coding_plan_quota(base_url: &str, api_key: &str) -> QuotaState {
         Some(PlanProvider::MiniMaxEn) => query_minimax(api_key, false),
         Some(PlanProvider::ZenMux) => query_zenmux(base_url, api_key),
         Some(PlanProvider::OpencodeGo) => query_opencode_go(api_key),
+        Some(PlanProvider::OllamaCloud) => crate::ollama_quota::api_quota(base_url, api_key),
+        Some(PlanProvider::MimoTokenPlan) => query_mimo_token_plan(api_key),
         // 火山控制面 OpenAPI 只认 AK/SK 签名，推理 Key 无法查询；Jolu 不保存这类高权限凭证
         Some(PlanProvider::Volcengine) => QuotaState::Unsupported {
             reason: "火山方舟套餐额度需要控制面 AccessKey，Jolu 不保存此类凭证，暂不支持查询".into(),
@@ -85,6 +91,8 @@ pub(crate) fn query_plan_direct(provider: PlanProvider, api_key: &str) -> QuotaS
         PlanProvider::MiniMaxCn => query_minimax(api_key, true),
         PlanProvider::MiniMaxEn => query_minimax(api_key, false),
         PlanProvider::OpencodeGo => query_opencode_go(api_key),
+        PlanProvider::OllamaCloud => crate::ollama_quota::api_quota("https://ollama.com", api_key),
+        PlanProvider::MimoTokenPlan => query_mimo_token_plan(api_key),
         // 需要地址或独立凭证的平台：调用方不会传入，防御性返回
         PlanProvider::ZenMux | PlanProvider::Volcengine => QuotaState::Unsupported {
             reason: "该套餐无法自动识别，请将 base_url 填写为套餐官方地址".into(),
@@ -697,6 +705,75 @@ fn query_opencode_go(api_key: &str) -> QuotaState {
     }
 }
 
+/* ─────────────────────── 小米 MiMo Token Plan ─────────────────────── */
+
+fn parse_mimo_f64(value: &serde_json::Value) -> Option<f64> {
+    value.as_f64().or_else(|| value.as_str()?.trim().parse().ok()).filter(|n| n.is_finite())
+}
+
+fn mimo_period_time(value: &serde_json::Value) -> Option<String> {
+    if let Some(text) = value.as_str() {
+        if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(text.trim(), "%Y-%m-%d %H:%M:%S") {
+            return Some(naive.and_utc().to_rfc3339());
+        }
+    }
+    extract_reset_time(value)
+}
+
+fn parse_mimo_token_plan_windows(body: &serde_json::Value) -> Vec<QuotaWindow> {
+    let Some(quota) = body.get("quota") else { return Vec::new() };
+    let Some(total) = quota.get("total_credits").and_then(parse_mimo_f64).filter(|v| *v > 0.0) else {
+        return Vec::new();
+    };
+    let used = match quota.get("used_credits").and_then(parse_mimo_f64) {
+        Some(used) => used,
+        None => match quota.get("remaining_credits").and_then(parse_mimo_f64) {
+            Some(remaining) => total - remaining,
+            None => return Vec::new(),
+        },
+    };
+    let remaining = (total - used).max(0.0);
+    vec![QuotaWindow {
+        key: "credits".into(),
+        window_name: "本期套餐额度".into(),
+        used_percent: Some((used / total * 100.0).clamp(0.0, 100.0)),
+        amount_text: Some(format!("{used:.0} / {total:.0} credits")),
+        remaining_text: Some(format!("剩 {remaining:.0} credits")),
+        resets_at: body.get("period").and_then(|p| p.get("end_at")).and_then(mimo_period_time),
+    }]
+}
+
+fn query_mimo_token_plan(api_key: &str) -> QuotaState {
+    let c = match quota::client() { Ok(c) => c, Err(e) => return QuotaState::Failed { reason: e } };
+    match c.get("https://token-plan-cn.xiaomimimo.com/v1/platform/token_plan")
+        .header("Authorization", format!("Bearer {api_key}"))
+        .header("Accept", "application/json")
+        .send()
+    {
+        Ok(r) => match quota::read(r) {
+            quota::HttpOutcome::Body(body) => match serde_json::from_str::<serde_json::Value>(&body) {
+                Ok(v) => {
+                    let windows = parse_mimo_token_plan_windows(&v);
+                    if windows.is_empty() {
+                        QuotaState::Unsupported { reason: "当前 MiMo 账号未开通 Token Plan 额度".into() }
+                    } else {
+                        QuotaState::Ok { windows, plan: Some("MiMo Token Plan".into()), account: None }
+                    }
+                }
+                Err(e) => QuotaState::Failed { reason: format!("MiMo Token Plan 响应格式无法解析: {e}") },
+            },
+            quota::HttpOutcome::Unauthorized(_) => QuotaState::Unauthorized {
+                reason: "MiMo 认证失败（HTTP 401）：请确认填写的是 Token Plan 专属密钥（tp- 开头）".into(),
+            },
+            quota::HttpOutcome::Forbidden(reason) => QuotaState::Forbidden { reason },
+            quota::HttpOutcome::RateLimited(reason) => QuotaState::RateLimited { reason },
+            quota::HttpOutcome::Failed(reason) => QuotaState::Failed { reason: format!("MiMo 套餐查询失败: {reason}") },
+        },
+        Err(e) if e.is_timeout() => QuotaState::Failed { reason: "MiMo 套餐查询超时（15 秒）".into() },
+        Err(_) => QuotaState::Failed { reason: "MiMo 套餐查询失败，请检查网络后刷新".into() },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -776,14 +853,31 @@ mod tests {
         assert!(matches!(detect_provider("https://bigmodel.cn/api/anthropic"), Some(PlanProvider::ZhipuCn)));
         assert!(matches!(detect_provider("https://api.z.ai/api/anthropic"), Some(PlanProvider::ZhipuEn)));
         assert!(matches!(detect_provider("https://api.minimaxi.com/v1"), Some(PlanProvider::MiniMaxCn)));
+        assert!(matches!(detect_provider("https://api.minimax.cn/v1"), Some(PlanProvider::MiniMaxCn)));
         assert!(matches!(detect_provider("https://api.minimax.io/v1"), Some(PlanProvider::MiniMaxEn)));
         assert!(matches!(detect_provider("https://zenmux.ai/api/example"), Some(PlanProvider::ZenMux)));
         assert!(matches!(detect_provider("https://opencode.ai/zen/go"), Some(PlanProvider::OpencodeGo)));
         assert!(matches!(detect_provider("https://opencode.ai/zen/go/v1"), Some(PlanProvider::OpencodeGo)));
+        assert!(matches!(detect_provider("https://opencode.ai/inference/go/anthropic"), Some(PlanProvider::OpencodeGo)));
+        assert!(matches!(detect_provider("https://opencode.ai/inference/go/v1"), Some(PlanProvider::OpencodeGo)));
+        assert!(matches!(detect_provider("https://ollama.com/v1"), Some(PlanProvider::OllamaCloud)));
+        assert!(matches!(detect_provider("https://token-plan-cn.xiaomimimo.com/anthropic"), Some(PlanProvider::MimoTokenPlan)));
         assert!(matches!(detect_provider("https://ark.cn-beijing.volces.com/api/plan/v3"), Some(PlanProvider::Volcengine)));
         assert!(matches!(detect_provider("https://ark.cn-beijing.volces.com/api/coding/v3"), Some(PlanProvider::Volcengine)));
         // 大小写不敏感
         assert!(matches!(detect_provider("https://API.KIMI.COM/coding/v1"), Some(PlanProvider::Kimi)));
+    }
+
+    #[test]
+    fn mimo_token_plan_maps_credits_and_utc_period_end() {
+        let windows = parse_mimo_token_plan_windows(&serde_json::json!({
+            "quota": { "total_credits": 1000, "used_credits": 250 },
+            "period": { "end_at": "2026-12-31 23:59:59" }
+        }));
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].used_percent, Some(25.0));
+        assert_eq!(windows[0].resets_at.as_deref(), Some("2026-12-31T23:59:59+00:00"));
+        assert!(parse_mimo_token_plan_windows(&serde_json::json!({"quota": {"total_credits": 0}})).is_empty());
     }
 
     #[test]

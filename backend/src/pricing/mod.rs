@@ -13,6 +13,7 @@ pub mod budget;
 pub mod store;
 pub(crate) mod table;
 pub(crate) mod fx;
+pub mod upstream;
 mod normalize;
 
 use crate::gateway::models_dev::{self, CachedCatalog, ModelCost, ModelCostTier};

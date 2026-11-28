@@ -84,13 +84,22 @@ pub(crate) fn source_is_current(deps: &impl RouteDeps, entry: &PoolEntry) -> boo
 pub(crate) struct PoolIndex {
     refreshed_ms: i64,
     entries: Vec<PoolEntry>,
+    pool_slugs: std::collections::HashMap<String, String>,
 }
 
 const POOL_TTL_MS: i64 = 30_000;
 
 impl PoolIndex {
     pub(crate) fn new() -> Self {
-        Self { refreshed_ms: 0, entries: Vec::new() }
+        Self {
+            refreshed_ms: 0,
+            entries: Vec::new(),
+            pool_slugs: std::collections::HashMap::new(),
+        }
+    }
+
+    pub(crate) fn invalidate(&mut self) {
+        self.refreshed_ms = 0;
     }
 }
 
@@ -107,7 +116,7 @@ fn now_ms() -> i64 {
 pub(crate) fn load_pool(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<PoolEntry>> {
     let mut stmt = conn.prepare(
         "SELECT id, slug, name, platform, kind, protocol, base_url, secret, account_fp, model, status
-         FROM connections WHERE serve_enabled = 1 ORDER BY created_ms ASC",
+         FROM connections WHERE serve_enabled = 1 ORDER BY COALESCE(pool_rank, 0) ASC, created_ms ASC",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((
@@ -139,6 +148,37 @@ pub(crate) fn load_pool(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Poo
         out.push(entry);
     }
     Ok(out)
+}
+
+/// 读取启用连接的 `connection_id -> effective_pool_slug` 映射（未填 `pool_slug` 的旧测试夹具回退 `slug`）。
+pub(crate) fn load_pool_slugs(conn: &rusqlite::Connection) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT id, slug, pool_slug FROM connections WHERE serve_enabled = 1",
+    ) else {
+        return out;
+    };
+    let Ok(rows) = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, Option<String>>(2)?,
+        ))
+    }) else {
+        return out;
+    };
+    for (id, slug, pool_slug) in rows.flatten() {
+        let eff = pool_slug
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| slug.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+            .unwrap_or_default();
+        if !eff.is_empty() {
+            out.insert(id, eff.to_string());
+        }
+    }
+    out
 }
 
 /// 解析请求里的模型 id：`slug/model` → (slug, 模型名)；无斜杠时为 None。
@@ -200,6 +240,10 @@ impl Affinity {
         self.entries.get(session).map(|(id, _)| id.as_str())
     }
 
+    pub(crate) fn count_for(&self, connection_id: &str) -> usize {
+        self.entries.values().filter(|(id, _)| id == connection_id).count()
+    }
+
     /// 记录绑定；超上限时淘汰最久未使用的条目。
     pub(crate) fn bind(&mut self, session: &str, connection_id: &str, now: i64) {
         if self.entries.len() >= AFFINITY_CAP && !self.entries.contains_key(session) {
@@ -232,6 +276,10 @@ impl Cooldowns {
 
     pub(crate) fn remaining_ms(&self, cred_key: &str, now: i64) -> i64 {
         self.until.get(cred_key).map_or(0, |until| (*until - now).max(0))
+    }
+
+    pub(crate) fn clear(&mut self, cred_key: &str) {
+        self.until.remove(cred_key);
     }
 }
 
@@ -541,22 +589,66 @@ pub(crate) fn same_model_alternates(
     out
 }
 
+/// 按 `pool_slug` 或单连接 `slug` 挑出同厂商可用候选队列（会话已绑定的健康账号优先，跳过冷却中的账号）。
+pub(crate) fn select_pool_candidates<'a>(
+    entries: &'a [PoolEntry],
+    pool_slugs: &std::collections::HashMap<String, String>,
+    target_slug: &str,
+    bound_connection_id: Option<&str>,
+    cooldowns: &Cooldowns,
+    now: i64,
+) -> (Vec<&'a PoolEntry>, Vec<(&'a PoolEntry, i64)>) {
+    let mut ready = Vec::new();
+    let mut cooling = Vec::new();
+    for entry in entries {
+        let matches_slug = entry.slug == target_slug
+            || pool_slugs.get(&entry.connection_id).is_some_and(|ps| ps == target_slug);
+        if !matches_slug || entry.status != "connected" {
+            continue;
+        }
+        if entry.kind == "api"
+            && (entry.base_url.as_deref().map_or(true, str::is_empty)
+                || entry.secret.as_deref().map_or(true, str::is_empty))
+        {
+            continue;
+        }
+        let rem = cooldowns.remaining_ms(&entry.cred_key(), now);
+        if rem > 0 {
+            cooling.push((entry, rem));
+        } else {
+            ready.push(entry);
+        }
+    }
+    if let Some(bound_id) = bound_connection_id {
+        if let Some(pos) = ready.iter().position(|e| e.connection_id == bound_id) {
+            if pos > 0 {
+                let item = ready.remove(pos);
+                ready.insert(0, item);
+            }
+        }
+    }
+    (ready, cooling)
+}
+
 pub(crate) fn pool_snapshot(
     db: &Arc<Mutex<rusqlite::Connection>>,
     index: &Mutex<PoolIndex>,
 ) -> Vec<PoolEntry> {
+    pool_snapshot_with_slugs(db, index).0
+}
+
+pub(crate) fn pool_snapshot_with_slugs(
+    db: &Arc<Mutex<rusqlite::Connection>>,
+    index: &Mutex<PoolIndex>,
+) -> (Vec<PoolEntry>, std::collections::HashMap<String, String>) {
     let now = now_ms();
     let mut loaded_before = true;
     if let Ok(guard) = index.lock() {
         if guard.refreshed_ms > 0 && now - guard.refreshed_ms < POOL_TTL_MS {
-            return guard.entries.clone();
+            return (guard.entries.clone(), guard.pool_slugs.clone());
         }
         loaded_before = guard.refreshed_ms > 0;
     }
-    // 从没加载过时没有旧快照可沿用：此时拿不到锁就返回空池，会把「数据库正忙」
-    // 误报成「分组成员都不在模型池中」（P2 并发测试复现：冷启动时几个请求同时到达，
-    // 抢不到锁的全部 503）。所以只有这一次等锁；之后 TTL 到期仍按 try_lock + 旧快照，
-    // 不让请求线程排队等数据库。
     let conn = if loaded_before { db.try_lock().ok() } else { db.lock().ok() };
     if let Some(conn) = conn {
         let recovered = recover_exhausted(&conn, &chrono::Local::now().format("%Y-%m-%d").to_string());
@@ -564,18 +656,19 @@ pub(crate) fn pool_snapshot(
             eprintln!("[路由] {recovered} 个额度用尽的来源已到新的一天，恢复可用");
         }
         if let Ok(entries) = load_pool(&conn) {
+            let pool_slugs = load_pool_slugs(&conn);
             if let Ok(mut guard) = index.lock() {
                 guard.refreshed_ms = now;
                 guard.entries = entries.clone();
+                guard.pool_slugs = pool_slugs.clone();
             }
-            return entries;
+            return (entries, pool_slugs);
         }
     }
-    // 拿不到锁或读取失败：返回旧快照（可能为空），下次再刷新
     if let Ok(guard) = index.lock() {
-        return guard.entries.clone();
+        return (guard.entries.clone(), guard.pool_slugs.clone());
     }
-    Vec::new()
+    (Vec::new(), std::collections::HashMap::new())
 }
 
 #[cfg(test)]

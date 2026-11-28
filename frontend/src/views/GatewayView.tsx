@@ -5,8 +5,8 @@ import { dateKey, rangeToMillis, todayRange, type DateRange } from "@/lib/usageS
 import { EVENTS } from "@/lib/events"
 import { useLatestGate } from "@/hooks/useLatestGate"
 import {
-  gatewayApi, type AgentDiscoveryDto, type CatalogModelDto, type DayOverviewDto,
-  type ContextSessionRowDto, type GatewayStatusDto, type RouteLogDto,
+  gatewayApi, type AgentDiscoveryDto, type CatalogModelDto, type ClientKeySummaryDto, type DayOverviewDto,
+  type ContextSessionRowDto, type GatewayStatusDto, type RouteLogDto, type VendorPoolDto,
 } from "@/lib/gatewayApi"
 import type { RoutingGroupDto } from "@/components/gateway/routingGroups"
 import { agentLabel, canEscape, wiredCount } from "@/lib/gatewayPage"
@@ -22,31 +22,23 @@ import { Icon, type IconName } from "@/icons"
 import { RouteLogPanel } from "@/components/gateway/RouteLogPanel"
 import { OverviewPanel, type AttentionItem } from "@/components/gateway/OverviewPanel"
 import { SessionObservation } from "@/components/gateway/SessionObservation"
-import { GroupsPanel } from "@/components/gateway/GroupsPanel"
 import { PoolPanel } from "@/components/gateway/PoolPanel"
 import { AccessPanel } from "@/components/gateway/AccessPanel"
 import { MiddlewarePanel } from "@/components/gateway/MiddlewarePanel"
 
-/**
- * 模型路由（设计稿 jolu-new.pen R1-01/02 概览、R1-18 路由流水、R1-19 路由分组、
- * R1-20 模型池、R1-21 对外访问、R1-22 中间件）。
- *
- * 外壳按画板拆成三层：
- * 1. **六个页签在页头**（R1 的「页签」槽），内容区不再重复一行页签；
- * 2. **概览**用一张大「本机路由」卡（地址、状态、运行数据、停止 / 开启圆钮）；
- *    其余五个页签共用 56px 紧凑状态条（R1-18～22 顶部的「路由状态条」）；
- * 3. 页面操作（如中间件「添加规则」）通过 `PageActions` 送进页头。
- *
- * 工具的接入与档位在「Agent」页；模型池只读，加入 / 移出与前缀在供应商。
- */
+export type GatewayTab = "overview" | "log" | "pool" | "access" | "middleware"
 
-type Tab = "overview" | "log" | "groups" | "pool" | "access" | "middleware"
+export interface GatewayTarget {
+  tab?: GatewayTab
+  poolSlug?: string | null
+  groupSlug?: string | null
+  nonce: number
+}
 
-const TABS: readonly { id: Tab; label: string; icon: IconName }[] = [
+const TABS: readonly { id: GatewayTab; label: string; icon: IconName }[] = [
   { id: "overview", label: "概览", icon: "activity" },
   { id: "log", label: "路由流水", icon: "file" },
-  { id: "groups", label: "路由分组", icon: "blocks" },
-  { id: "pool", label: "模型池", icon: "shield" },
+  { id: "pool", label: "模型池", icon: "layers" },
   { id: "access", label: "对外访问", icon: "external" },
   { id: "middleware", label: "中间件", icon: "navSettings" },
 ]
@@ -92,14 +84,30 @@ export interface MoreItem {
   onClick: () => void
 }
 
-export function GatewayView({ onNavigate, onOpenConnection }: { onNavigate?: (page: MainPage) => void; onOpenConnection?: (connectionId?: string) => void }) {
+export function GatewayView({
+  target,
+  onTargetHandled,
+  onNavigate,
+  onOpenConnection,
+}: {
+  target?: GatewayTarget | null
+  onTargetHandled?: () => void
+  onNavigate?: (page: MainPage) => void
+  onOpenConnection?: (connectionId?: string) => void
+}) {
   const toast = useToast()
   const { connections, reload } = useConnections()
   const sessions = useGatewaySessions()
-  const [tab, setTab] = useState<Tab>("overview")
+  const [tab, setTab] = useState<GatewayTab>(target?.tab ?? "overview")
   const [status, setStatus] = useState<GatewayStatusDto | null>(null)
   const [routingGroups, setRoutingGroups] = useState<RoutingGroupDto[]>([])
+  const [pools, setPools] = useState<VendorPoolDto[]>([])
+  const [clientKeys, setClientKeys] = useState<ClientKeySummaryDto[]>([])
   const [catalog, setCatalog] = useState<CatalogModelDto[]>([])
+  const [poolEditing, setPoolEditing] = useState(false)
+  const [focusPoolSlug, setFocusPoolSlug] = useState<string | null>(target?.poolSlug ?? null)
+  const [focusGroupSlug, setFocusGroupSlug] = useState<string | null>(target?.groupSlug ?? null)
+  const handledNonce = useRef<number | null>(null)
   const [day, setDay] = useState<DayOverviewDto | null>(null)
   const [todayStats, setTodayStats] = useState<StatsOverviewDto | null>(null)
   const [activeMiddlewares, setActiveMiddlewares] = useState<number | null>(null)
@@ -131,7 +139,7 @@ export function GatewayView({ onNavigate, onOpenConnection }: { onNavigate?: (pa
     const range = dayRangeRef.current
     try {
       const statsWindow = rangeToMillis(statsRangeForOverview(range))
-      const [nextStatus, nextCatalog, nextSettings, nextDay, nextRows, nextContexts, nextRouting, nextMiddlewares, nextStats] = await Promise.all([
+      const [nextStatus, nextCatalog, nextSettings, nextDay, nextRows, nextContexts, nextRouting, nextMiddlewares, nextStats, nextPools, nextKeys] = await Promise.all([
         gatewayApi.status(), gatewayApi.catalog(),
         invoke<{ gateway_shared_lan?: boolean }>("get_settings").catch(() => null),
         gatewayApi.dayOverview(range).catch(() => null),
@@ -140,6 +148,8 @@ export function GatewayView({ onNavigate, onOpenConnection }: { onNavigate?: (pa
         gatewayApi.groupList().catch(() => [] as RoutingGroupDto[]),
         gatewayApi.middlewares().catch(() => null),
         api.statsOverview({ ...statsWindow, platform: null, connections: [] }).catch(() => null),
+        gatewayApi.pools().catch(() => [] as VendorPoolDto[]),
+        gatewayApi.clientKeys().catch(() => [] as ClientKeySummaryDto[]),
       ])
       if (!isLatest()) return
       if (nextSettings) setSharedLan(Boolean(nextSettings.gateway_shared_lan))
@@ -150,6 +160,8 @@ export function GatewayView({ onNavigate, onOpenConnection }: { onNavigate?: (pa
       setContexts(nextContexts)
       setUpdatedAt(Date.now())
       setRoutingGroups(nextRouting)
+      setPools(nextPools)
+      setClientKeys(nextKeys)
       setActiveMiddlewares(nextMiddlewares ? nextMiddlewares.filter((item) => item.enabled).length : null)
       setTodayStats(nextStats)
     } catch (error) {
@@ -210,15 +222,32 @@ export function GatewayView({ onNavigate, onOpenConnection }: { onNavigate?: (pa
     }
   }
 
+  useEffect(() => {
+    if (!target || handledNonce.current === target.nonce) return
+    handledNonce.current = target.nonce
+    if (target.tab) setTab(target.tab)
+    if (target.poolSlug !== undefined) setFocusPoolSlug(target.poolSlug ?? null)
+    if (target.groupSlug !== undefined) setFocusGroupSlug(target.groupSlug ?? null)
+    onTargetHandled?.()
+  }, [target, onTargetHandled])
+
   const agents = status?.wiring ?? []
   const wired = wiredCount(status)
   const running = Boolean(status?.enabled && status.mode === "relay")
   const serving = connections.filter((connection) => connection.serve_enabled)
-  const servingSlugs = new Set(serving.map((connection) => connection.slug).filter(Boolean))
-  const poolModels = catalog.filter((model) => model.slug && servingSlugs.has(model.slug)).length
+  const servingSlugs = useMemo(() => {
+    const s = new Set<string>()
+    for (const c of serving) {
+      if (c.slug) s.add(c.slug)
+      if (c.poolSlug) s.add(c.poolSlug)
+    }
+    for (const p of pools) s.add(p.pool_slug)
+    return s
+  }, [serving, pools])
+  const poolModels = catalog.filter((model) => model.slug && model.slug !== "group" && servingSlugs.has(model.slug)).length
   const modelIds = useMemo(() => {
     const ids = routingGroups.map((group) => `group/${group.slug}`)
-    for (const model of catalog) if (model.slug && servingSlugs.has(model.slug)) ids.push(`${model.slug}/${model.model}`)
+    for (const model of catalog) if (model.slug && model.slug !== "group" && servingSlugs.has(model.slug)) ids.push(`${model.slug}/${model.model}`)
     return [...new Set(ids)]
   }, [routingGroups, catalog, servingSlugs])
 
@@ -371,12 +400,13 @@ export function GatewayView({ onNavigate, onOpenConnection }: { onNavigate?: (pa
             onSharedLan={setShared}
             onSelectStrategy={(group, nextStrategy) => {
               if (nextStrategy === "intent" && !group.intent?.classifier) {
-                setTab("groups")
+                setTab("pool")
+                setFocusGroupSlug(group.slug)
                 return
               }
               void run(
                 () => gatewayApi.groupUpdate(group.slug, { strategy: nextStrategy, members: group.members }),
-                `已将 group/${group.slug} 切换为「${nextStrategy === "usage" ? "额度优先" : nextStrategy === "order" ? "按顺序" : "按意图"}」`,
+                `已将 group/${group.slug} 切换为「${nextStrategy === "usage" ? "余量多先用" : nextStrategy === "order" ? "按顺序兜底" : "按难易省钱"}」`,
               )
             }}
             onToggleRunning={() => toggleRunning(!running)}
@@ -385,13 +415,17 @@ export function GatewayView({ onNavigate, onOpenConnection }: { onNavigate?: (pa
               else onNavigate?.("providers")
             }}
             onOpenMiddleware={() => setTab("middleware")}
-            onOpenGroups={() => setTab("groups")}
+            onOpenGroups={(slug) => {
+              setTab("pool")
+              if (slug) setFocusGroupSlug(slug)
+              else if (routingGroups.length === 0) setFocusGroupSlug("new")
+            }}
             onRefresh={() => void refresh()}
             onOpenLog={() => setTab("log")}
             onOpenContext={(platform, sessionId) => setObserving({ platform, sessionId })}
           />
         )}
-        {tab !== "overview" && (
+        {tab !== "overview" && !(tab === "pool" && poolEditing) && (
           <GatewayStatusBar
             port={status?.port ?? null}
             running={running}
@@ -402,15 +436,18 @@ export function GatewayView({ onNavigate, onOpenConnection }: { onNavigate?: (pa
           />
         )}
         {tab === "log" && <RouteLogPanel desktop={isTauri} connections={connections} tick={tick} />}
-        {tab === "groups" && (
-          <GroupsPanel catalog={catalog} connections={connections} busy={busy} run={(work, title, throwOnFailure) => run(work, title, throwOnFailure)} onChanged={() => void refresh()} />
-        )}
         {tab === "pool" && (
           <PoolPanel
             connections={connections}
-            catalog={catalog}
-            defaultConnection={status?.default_connection ?? null}
+            pools={pools}
+            groups={routingGroups}
+            wiring={agents}
+            clientKeys={clientKeys}
             busy={busy}
+            focusPoolSlug={focusPoolSlug}
+            focusGroupSlug={focusGroupSlug}
+            onFocusHandled={() => { setFocusPoolSlug(null); setFocusGroupSlug(null) }}
+            onEditingChange={setPoolEditing}
             run={run}
             onOpenConnection={(id) => onOpenConnection?.(id)}
             onManage={openSources}

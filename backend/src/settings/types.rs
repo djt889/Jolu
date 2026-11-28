@@ -268,6 +268,8 @@ pub struct Settings {
     pub global_budget_monthly_usd: Option<f64>,
     #[serde(default = "default_global_budget_warn_percent")]
     pub global_budget_warn_percent: u8,
+    #[serde(default)]
+    pub auto_checkin_enabled: bool,
 }
 
 fn default_kind() -> String { "api".into() }
@@ -438,6 +440,7 @@ impl Default for Settings {
             global_budget_daily_usd: None,
             global_budget_monthly_usd: None,
             global_budget_warn_percent: default_global_budget_warn_percent(),
+            auto_checkin_enabled: false,
         }
     }
 }

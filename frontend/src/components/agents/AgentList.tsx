@@ -1,119 +1,234 @@
-import { useState } from "react"
-import { AGENT_FILTERS, agentGridRows, type AgentFilter, type AgentRow } from "@/lib/agentPage"
+import { useMemo, useState } from "react"
+import { AGENT_FILTERS, agentGridRows, isCustomAgent, type AgentFilter, type AgentRow } from "@/lib/agentPage"
 import { cn } from "@/lib/utils"
 import { Icon } from "@/icons"
 import { Collapse, TactileButton } from "@/motion"
 import { AgentBadge } from "./AgentBadge"
+import type { AgentSceneProps } from "./agentScene"
 import { Button, Input, StatusPill, Switch as JnSwitch, Tabs, type StatusTone } from "@/ui"
 
 /**
- * Agent 页 · 列表态 —— 设计稿 R1-08「Agent（浅色）」。
+ * Agent 页 · 单一卡片网格视图（核心默认实现，消费 `AgentSceneProps` 契约）。
  *
- * 结构（自顶向下）：
- * 1. **说明行**：左侧一句副标题 + 右侧接入状态大分段 + 搜索；
- * 2. **工具栅格**：三列工具卡（容器宽度不够时降为两列 / 一列）；
- * 3. **暂不能接入**折叠条（画板未画，沿用 V8 的信息结构，标「待确认」）；
- * 4. **接入安全提示**一行。
+ * 布局层次（自顶向下）：
+ * 1. **路由概览条**：本机路由运行态/端口、已接入占比、今日路由总量与可点击配置漂移告警；
+ * 2. **筛选与搜索行**：全部 / 已接入 / 可接入大分段 + 隐藏恢复入口 + 搜索；
+ * 3. **分组工具卡片栅格**：按「已接入」与「可接入」分区展示，按容器宽度自适应 1/2/3/4 列；
+ * 4. **暂不能接入**可折叠区 + 底部接入安全提示。
  *
- * 工具卡（画板 328×218 量级）：标识 + 名称 + 开关；模型摘要三行；
- * 底栏 = 状态胶囊 + 「详细」。卡片不再用 `.agent-card` 旧 CSS 类，
- * 悬停浮起与选中描边都走 `jn-*` 令牌。
- *
- * 「重新检测 / 添加工具」在页头（设计稿 R1-08 的「页面操作」槽），
- * 由 `AgentsView` 通过 `PageActions` 送进页头，不在本文件渲染。
+ * 点击卡片或「详细 ›」统一由宿主切换至二级整页详情（带工具快切），不挤压列表网格。
  */
-
-export function AgentDirectory({ rows, selected, modelsCount, tierCount, busy, search, onSearch, hidden, showHidden, onShowHidden, onSelect, onToggle }: {
-  rows: AgentRow[]
-  selected?: string | null
-  /** /model 菜单模型数（可接入卡摘要「N 个模型」） */
-  modelsCount: number
-  /** Claude Code 摘要里的档位项数（主模型 + 四档 + 子代理，画板示例写 6） */
-  tierCount: number
-  busy: boolean
-  search: string
-  onSearch: (value: string) => void
-  hidden: string[]
-  showHidden: boolean
-  onShowHidden: (value: boolean) => void
-  onSelect: (agent: string) => void
-  onToggle: (row: AgentRow) => void
-}) {
-  const [filter, setFilter] = useState<AgentFilter>("all")
+export function AgentDirectory({
+  rows,
+  versions,
+  routesByAgent,
+  routing,
+  port,
+  selected,
+  modelsCount,
+  tierCount,
+  busy,
+  filter,
+  onFilter,
+  search,
+  onSearch,
+  hidden,
+  showHidden,
+  onShowHidden,
+  onSelect,
+  onToggle,
+  onRewire,
+}: AgentSceneProps) {
   const [blockedOpen, setBlockedOpen] = useState(false)
+
+  const versionMap = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const item of versions) {
+      if (item.found && item.version) map.set(item.agent, item.version)
+    }
+    return map
+  }, [versions])
+
   const grid = agentGridRows(rows, filter, search, hidden, showHidden)
   const counts: Record<AgentFilter, number> = {
     all: grid.rows.length + grid.blocked.length,
     wired: rows.filter((row) => row.group === "wired").length,
     available: rows.filter((row) => row.group === "available").length,
   }
+
+  const wiredAll = useMemo(() => rows.filter((row) => row.group === "wired"), [rows])
+  const supportedTotal = useMemo(
+    () => rows.filter((row) => row.group === "wired" || (row.group === "available" && row.supported)).length,
+    [rows],
+  )
+  const driftRows = useMemo(
+    () => wiredAll.filter((row) => row.tone === "danger" || Boolean(row.wiring?.drift && row.wiring.drift !== "model_changed")),
+    [wiredAll],
+  )
+  const totalTodayRoutes = useMemo(() => {
+    if (!routesByAgent) return null
+    return Object.values(routesByAgent).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0)
+  }, [routesByAgent])
+
+  const wiredCards = grid.rows.filter((row) => row.group === "wired")
+  const availableCards = grid.rows
+    .filter((row) => row.group === "available")
+    .sort((a, b) => (a.supported === b.supported ? 0 : a.supported ? -1 : 1))
+  const splitSections = filter === "all" && wiredCards.length > 0 && availableCards.length > 0
+
+  const renderGrid = (items: AgentRow[]) => (
+    <div className="grid grid-cols-1 gap-3.5 @[640px]:grid-cols-2 @[940px]:grid-cols-3 @[1360px]:grid-cols-4">
+      {items.map((row) => (
+        <ToolCard
+          key={row.agent}
+          row={row}
+          version={versionMap.get(row.agent) ?? null}
+          todayRoutes={routesByAgent ? (routesByAgent[row.agent] ?? 0) : null}
+          selected={selected === row.agent}
+          modelsCount={modelsCount}
+          tierCount={tierCount}
+          busy={busy}
+          onSelect={() => onSelect(row.agent)}
+          onToggle={() => onToggle(row)}
+          onRewire={() => onRewire(row.agent)}
+        />
+      ))}
+    </div>
+  )
+
   return (
     // 子元素必须 shrink-0：flex-col 默认允许压缩，压缩后内容溢出被裁、滚动容器反而不触发滚动
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3.5 overflow-y-auto px-0.5 pb-2 pt-0.5 [&>*]:shrink-0">
-      {/* 说明行：副标题 + 大分段 + 搜索。窄窗口时整体折行 */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
-        <span className="whitespace-nowrap text-[15px] font-bold text-jn-text">接入模型路由，为每个工具配置顺手的模型</span>
+    <div className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-3.5 overflow-y-auto px-0.5 pb-3 pt-0.5 [&>*]:shrink-0">
+      {/* 1 · 路由状态与概览条（单行紧凑，不与下方卡片形成套娃外框） */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[18px] border border-jn-line bg-jn-surface px-4 py-2.5 shadow-jn-surface">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <span className="whitespace-nowrap text-[14px] font-bold text-jn-text">
+            接入模型路由，为每个工具配置顺手的模型
+          </span>
+          <span className={cn(
+            "inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-semibold",
+            routing ? "bg-jn-primary-soft text-jn-primary-ink" : "bg-jn-well text-jn-text-3",
+          )}>
+            <span className={cn("size-1.5 rounded-full", routing ? "bg-jn-primary" : "bg-jn-text-3")} />
+            {routing ? `本机路由${port ? ` :${port}` : ""} · 中转中` : "中转未开启"}
+          </span>
+        </div>
         <span className="min-w-0 flex-1" />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex h-[26px] items-center gap-1 rounded-full border border-jn-line bg-jn-well px-2.5 text-[11px] text-jn-text-2">
+            已接入
+            <b className="tnum font-bold text-jn-text">{wiredAll.length}</b>
+            <span className="text-jn-text-3">/ {Math.max(supportedTotal, wiredAll.length)}</span>
+          </span>
+          {totalTodayRoutes !== null && (
+            <span className="inline-flex h-[26px] items-center gap-1 rounded-full border border-jn-line bg-jn-well px-2.5 text-[11px] text-jn-text-2">
+              今日路由
+              <b className="tnum font-bold text-jn-text">{totalTodayRoutes.toLocaleString("zh-CN")}</b>
+              次
+            </span>
+          )}
+          {driftRows.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onSelect(driftRows[0].agent)}
+              className="jn-interactive inline-flex h-[26px] items-center gap-1.5 rounded-full border border-jn-danger/25 bg-jn-danger-soft px-2.5 text-[11px] font-semibold text-jn-danger"
+            >
+              <span className="size-1.5 rounded-full bg-jn-danger" />
+              {driftRows.length === 1 ? `${driftRows[0].name} 配置异常` : `${driftRows.length} 处配置异常`}
+              <Icon name="next" size="xs" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 2 · 筛选分段 + 隐藏恢复 + 搜索 */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Tabs
           style="segment-lg"
           value={filter}
-          onChange={setFilter}
+          onChange={onFilter}
           items={AGENT_FILTERS.map((item) => ({ key: item.id, label: `${item.label} ${counts[item.id]}` }))}
         />
+        {(grid.hiddenCount > 0 || showHidden) && (
+          <Button kind="ghost" size="sm" icon="eyeOff" aria-pressed={showHidden} onClick={() => onShowHidden(!showHidden)}>
+            {showHidden ? "收起已隐藏" : `已隐藏 ${grid.hiddenCount}`}
+          </Button>
+        )}
+        <span className="min-w-0 flex-1" />
         <Input
           size="md"
           icon="search"
           value={search}
           onChange={(event) => onSearch(event.target.value)}
-          placeholder="搜索工具"
+          placeholder="搜索工具、路径或模型"
           aria-label="搜索工具"
-          className="w-[200px] shrink-0"
+          className="w-[216px] shrink-0"
         />
       </div>
 
-      {/* 隐藏的工具单独计数（画板未画，沿用 V8 的「已隐藏」入口，标「待确认」） */}
-      {(grid.hiddenCount > 0 || showHidden) && (
-        <div className="flex items-center gap-2">
-          <Button kind="ghost" size="sm" icon="eyeOff" aria-pressed={showHidden} onClick={() => onShowHidden(!showHidden)}>
-            {showHidden ? "收起已隐藏" : `已隐藏 ${grid.hiddenCount}`}
-          </Button>
+      {/* 3 · 分组卡片栅格（已接入 / 可接入） */}
+      {grid.rows.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 rounded-jn-card border border-dashed border-jn-line bg-jn-surface px-4 py-10 text-center">
+          <span className="text-[13px] font-medium text-jn-text-2">
+            {search ? `没有匹配「${search}」的工具` : filter === "wired" ? "还没有已接入的工具" : "这个筛选下没有工具"}
+          </span>
+          {(search || filter !== "all") && (
+            <Button kind="ghost" size="sm" onClick={() => { onSearch(""); onFilter("all") }}>
+              显示全部工具
+            </Button>
+          )}
         </div>
+      ) : splitSections ? (
+        <div className="flex flex-col gap-4">
+          <section className="flex flex-col gap-2.5" aria-label="已接入工具">
+            <SectionHeader
+              title="已接入"
+              count={wiredCards.length}
+              tone="active"
+              note="配置实时受 Jolu 托管，断开时逐键还原"
+            />
+            {renderGrid(wiredCards)}
+          </section>
+          <section className="flex flex-col gap-2.5" aria-label="可接入工具">
+            <SectionHeader
+              title="可接入"
+              count={availableCards.length}
+              tone="neutral"
+              note="点开关直接接入本机模型路由，或点卡片预览改动"
+            />
+            {renderGrid(availableCards)}
+          </section>
+        </div>
+      ) : (
+        renderGrid(filter === "wired" ? wiredCards : availableCards.length > 0 ? availableCards : grid.rows)
       )}
 
-      {/* 工具卡片栅格：三列需要约 1000px 内容宽（328×3 + 间距 + 页边距），不够就 2 列、再窄 1 列 */}
-      <div className="@container">
-        <div className="grid grid-cols-1 gap-3.5 @[680px]:grid-cols-2 @[940px]:grid-cols-3">
-          {grid.rows.map((row) => (
-            <ToolCard key={row.agent} row={row} selected={selected === row.agent} modelsCount={modelsCount} tierCount={tierCount} busy={busy}
-              onSelect={() => onSelect(row.agent)} onToggle={() => onToggle(row)} />
-          ))}
-        </div>
-        {grid.rows.length === 0 && (
-          <p className="rounded-jn-card border border-dashed border-jn-line px-4 py-10 text-center text-[12px] text-jn-text-3">
-            {search ? "没有匹配的工具" : filter === "wired" ? "还没有已接入的工具" : "这个筛选下没有工具"}
-          </p>
-        )}
-      </div>
-
-      {/* 暂不能接入折叠条（画板 V8-01 的信息结构；R1-08 未画，标「待确认」） */}
+      {/* 4 · 暂不能接入折叠条 */}
       {grid.blocked.length > 0 && (
-        <div className="flex flex-col overflow-hidden rounded-[16px] bg-jn-well">
-          <TactileButton variant="control" type="button" aria-expanded={blockedOpen} onClick={() => setBlockedOpen((value) => !value)}
-            className="jn-interactive flex h-12 shrink-0 items-center gap-2.5 px-4 text-left">
+        <div className="flex flex-col overflow-hidden rounded-[16px] border border-jn-line bg-jn-surface shadow-jn-surface">
+          <TactileButton
+            variant="control"
+            type="button"
+            aria-expanded={blockedOpen}
+            onClick={() => setBlockedOpen((value) => !value)}
+            className="jn-interactive flex h-11 shrink-0 items-center gap-2.5 bg-jn-well px-4 text-left"
+          >
             <Icon name="expand" size="sm" className={cn("jn-chevron shrink-0 text-jn-text-3", !blockedOpen && "-rotate-90")} />
-            <span className="text-[13px] font-semibold text-jn-text">暂不能接入</span>
-            <span className="rounded-full bg-jn-surface px-2 py-0.5 text-[11px] font-semibold tabular-nums text-jn-text-3">{grid.blocked.length}</span>
+            <span className="text-[12.5px] font-semibold text-jn-text">暂不能接入</span>
+            <span className="tnum rounded-full border border-jn-line bg-jn-surface px-2 py-0.5 text-[11px] font-semibold text-jn-text-3">
+              {grid.blocked.length}
+            </span>
             <span className="flex-1" />
-            <span className="text-[11px] text-jn-text-3">{blockedOpen ? "收起" : "原因"}</span>
+            <span className="text-[11px] text-jn-text-3">{blockedOpen ? "收起" : "查看原因"}</span>
           </TactileButton>
           <Collapse open={blockedOpen}>
-            <div className="grid grid-cols-1 gap-2.5 bg-jn-surface p-3 @[680px]:grid-cols-2 @[940px]:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2.5 bg-jn-surface p-3 @[640px]:grid-cols-2 @[940px]:grid-cols-3 @[1360px]:grid-cols-4">
               {grid.blocked.map((row) => (
-                <div key={row.agent} className="flex items-center gap-3 rounded-[14px] border border-jn-line px-3.5 py-3">
+                <div key={row.agent} className="flex items-center gap-3 rounded-[14px] border border-jn-line px-3.5 py-2.5">
                   <AgentBadge agent={row.agent} name={row.name} size={34} />
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="truncate text-[13px] font-semibold text-jn-text">{row.name}</span>
-                    <span className="truncate text-[11px] text-jn-text-3">{row.subtitle}</span>
+                    <span className="truncate text-[11px] text-jn-text-3" title={row.subtitle}>{row.subtitle}</span>
                   </span>
                 </div>
               ))}
@@ -122,76 +237,196 @@ export function AgentDirectory({ rows, selected, modelsCount, tierCount, busy, s
         </div>
       )}
 
-      {/* 接入安全提示（画板 R1-08 底部一行） */}
+      {/* 5 · 接入安全提示 */}
       <div className="flex items-center gap-2 px-0.5 text-[11px] text-jn-text-3">
         <Icon name="shield" size="sm" className="shrink-0" />
-        <span>开启前预览配置改动，关闭时可还原 Jolu 管理的字段。</span>
+        <span>开启前预览配置改动，关闭时可逐键还原 Jolu 管理的字段。</span>
       </div>
     </div>
   )
 }
 
-/** 工具卡（R1-08）：标题行（标识 + 名称 + 开关）→ 模型摘要 → 底栏（状态 + 详细）。 */
-function ToolCard({ row, selected, modelsCount, tierCount, busy, onSelect, onToggle }: {
+function SectionHeader({
+  title,
+  count,
+  tone,
+  note,
+}: {
+  title: string
+  count: number
+  tone: "active" | "neutral"
+  note: string
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-0.5">
+      <span className={cn(
+        "size-2 shrink-0 rounded-full",
+        tone === "active" ? "bg-jn-primary shadow-[0_0_0_3px_var(--jn-primary-soft)]" : "bg-jn-text-3 shadow-[0_0_0_3px_var(--jn-well)]",
+      )} />
+      <span className="text-[12.5px] font-bold text-jn-text">{title}</span>
+      <span className={cn(
+        "tnum inline-grid h-5 min-w-5 place-items-center rounded-full px-1.5 text-[11px] font-bold",
+        tone === "active" ? "bg-jn-primary-soft text-jn-primary-ink" : "border border-jn-line bg-jn-well text-jn-text-2",
+      )}>
+        {count}
+      </span>
+      <span className="ml-auto hidden text-[11px] text-jn-text-3 @[680px]:inline">{note}</span>
+    </div>
+  )
+}
+
+/** 单张工具卡：头部（标识 + 名称 + 版本 + 路径 + 开关）→ 中部摘要舱（默认模型 + 今日路由 + 档位说明）→ 底栏（状态 + 就地修复 + 详细）。 */
+function ToolCard({
+  row,
+  version,
+  todayRoutes,
+  selected,
+  modelsCount,
+  tierCount,
+  busy,
+  onSelect,
+  onToggle,
+  onRewire,
+}: {
   row: AgentRow
+  version: string | null
+  todayRoutes: number | null
   selected?: boolean
   modelsCount: number
   tierCount: number
   busy: boolean
   onSelect: () => void
   onToggle: () => void
+  onRewire: () => void
 }) {
   const wired = row.group === "wired"
   const claude = row.agent === "claude-code"
   const model = row.wiring?.current_resolved || row.wiring?.current_model || ""
-  const statusTone: StatusTone = !wired ? (row.supported ? "neutral" : "muted") : row.tone === "danger" ? "danger" : row.tone === "warn" ? "warning" : "success"
+  const configPath = row.configPath ?? row.wiring?.config_path ?? null
+  const canInlineRepair = wired && row.tone === "danger" && (Boolean(row.wiring?.drift) || isCustomAgent(row.agent))
+  const statusTone: StatusTone = !wired
+    ? (row.supported ? "neutral" : "muted")
+    : row.tone === "danger"
+      ? "danger"
+      : row.tone === "warn"
+        ? "warning"
+        : "success"
+
   return (
     <div className={cn(
-      "flex min-h-[218px] flex-col gap-3.5 rounded-jn-card border bg-jn-surface p-[18px] pb-3.5 shadow-jn-surface transition-[border-color,box-shadow,transform] duration-200",
-      selected ? "border-jn-primary shadow-[0_0_0_1px_var(--jn-focus)]" : "border-jn-line hover:-translate-y-0.5 hover:border-jn-mint-2",
+      "group flex min-h-[214px] flex-col gap-3 rounded-jn-card border bg-jn-surface p-4 pb-3 shadow-jn-surface transition-[border-color,box-shadow,transform] duration-200",
+      selected
+        ? "border-jn-primary shadow-[0_0_0_2px_var(--jn-focus)]"
+        : row.tone === "danger"
+          ? "border-jn-danger/40 hover:-translate-y-0.5 hover:border-jn-danger/70"
+          : row.tone === "warn" && wired
+            ? "border-jn-warning/40 hover:-translate-y-0.5 hover:border-jn-warning/70"
+            : "border-jn-line hover:-translate-y-0.5 hover:border-jn-mint-2",
+      !wired && !row.supported && "opacity-90",
     )}>
-      {/* 身份与开关 */}
+      {/* 1 · 身份、版本、路径与接入开关 */}
       <div className="flex items-center gap-2.5">
         <AgentBadge agent={row.agent} name={row.name} size={40} />
         <TactileButton variant="row" type="button" onClick={onSelect} className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
-          <span className="truncate text-[15px] font-bold text-jn-text">{row.name}</span>
-          {/* 只有需要处理时（漂移 / 配置文件被删等）才占第二行 */}
-          {row.tone === "danger" && <span className="truncate text-[11px] text-jn-danger">{row.subtitle}</span>}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-[14.5px] font-bold text-jn-text">{row.name}</span>
+            {version && (
+              <span className="shrink-0 rounded-full bg-jn-well px-1.5 py-[1px] font-mono text-[9.5px] font-semibold text-jn-text-3">
+                {version.startsWith("v") ? version : `v${version}`}
+              </span>
+            )}
+          </span>
+          {configPath ? (
+            <span className="truncate font-mono text-[10.5px] text-jn-text-3" title={configPath}>
+              {configPath}
+            </span>
+          ) : row.tone === "danger" ? (
+            <span className="truncate text-[10.5px] text-jn-danger">{row.subtitle}</span>
+          ) : null}
         </TactileButton>
-        {/* 暂不支持的也有开关形状（track 底），只是禁用不可拨 */}
-        <JnSwitch checked={row.toggle === "on"} disabled={busy || !row.toggle} label={row.toggle ? `${row.toggle === "on" ? "断开" : "接入"} ${row.name}` : `${row.name} 暂不支持接入`} onChange={() => onToggle()} />
+        <JnSwitch
+          checked={row.toggle === "on"}
+          disabled={busy || !row.toggle}
+          label={row.toggle ? `${row.toggle === "on" ? "断开" : "接入"} ${row.name}` : `${row.name} 暂不支持接入`}
+          onChange={() => onToggle()}
+        />
       </div>
-      {/* 模型摘要三行（画板：标签 11 / 值 14 粗 / 注 11.5） */}
-      <TactileButton variant="tile" type="button" onClick={onSelect}
-        className="jn-interactive flex min-h-[70px] flex-1 flex-col items-start justify-center gap-[3px] rounded-[16px] bg-jn-well px-3.5 py-3 text-left">
+
+      {/* 2 · 模型摘要舱 */}
+      <TactileButton
+        variant="tile"
+        type="button"
+        onClick={onSelect}
+        className="jn-interactive flex min-h-[78px] flex-1 flex-col justify-center gap-1 rounded-[15px] border border-transparent bg-jn-well px-3 py-2.5 text-left group-hover:border-jn-line/80"
+      >
         {wired ? (
           <>
-            <span className="text-[11px] font-medium text-jn-text-3">新会话默认</span>
-            <span className="max-w-full truncate text-[14px] font-bold text-jn-text" title={model || undefined}>{model || "工具自己上次的选择"}</span>
-            <span className="max-w-full truncate text-[11.5px] text-jn-text-3">
-              {claude ? `${tierCount} 个档位 · ${modelsCount} 个菜单模型` : row.wiring?.codex_mode === "oauth" ? "保留 ChatGPT 登录" : `${modelsCount} 个菜单模型`}
+            <div className="flex w-full items-center justify-between gap-2 text-[10.5px] text-jn-text-3">
+              <span>{row.tone === "danger" ? "接入状态异常" : "新会话默认"}</span>
+              {todayRoutes !== null && (
+                <span className={cn(
+                  "tnum shrink-0 rounded-full px-1.5 py-[1px] text-[10px] font-semibold",
+                  todayRoutes > 0 ? "bg-jn-primary-soft text-jn-primary-ink" : "border border-jn-line bg-jn-surface text-jn-text-3",
+                )}>
+                  今日 {todayRoutes} 次
+                </span>
+              )}
+            </div>
+            <span
+              className={cn(
+                "max-w-full truncate font-mono text-[13.5px] font-bold",
+                row.tone === "danger" ? "text-jn-danger" : "text-jn-text",
+              )}
+              title={row.tone === "danger" ? row.status : (model || undefined)}
+            >
+              {row.tone === "danger" ? row.status : (model || "工具自己上次的选择")}
+            </span>
+            <span className="max-w-full truncate text-[11px] text-jn-text-3">
+              {row.tone === "danger"
+                ? "请点「修复」重新对齐配置，或进详细查看差异"
+                : claude
+                  ? `${tierCount} 个档位 · ${modelsCount} 个菜单模型`
+                  : row.wiring?.codex_mode === "oauth"
+                    ? "保留 ChatGPT 登录"
+                    : `${modelsCount} 个菜单模型`}
             </span>
           </>
         ) : row.supported ? (
           <>
-            <span className="text-[11px] font-medium text-jn-text-3">现在</span>
-            <span className="max-w-full truncate text-[14px] font-bold text-jn-text" title={row.subtitle}>{row.subtitle}</span>
-            <span className="max-w-full truncate text-[11.5px] text-jn-text-3">接入后可用 {modelsCount} 个模型</span>
+            <span className="text-[10.5px] font-medium text-jn-text-3">当前状态</span>
+            <span className="max-w-full truncate text-[13.5px] font-bold text-jn-text" title={row.subtitle}>{row.subtitle}</span>
+            <span className="max-w-full truncate text-[11px] text-jn-text-3">接入后可用 {modelsCount} 个模型</span>
           </>
         ) : (
           <>
-            <span className="text-[11px] font-medium text-jn-text-3">暂无专用接入</span>
-            <span className="max-w-full truncate text-[14px] font-bold text-jn-text">按「添加工具」通用接入</span>
-            <span className="max-w-full truncate text-[11.5px] text-jn-text-3">{row.subtitle}</span>
+            <span className="text-[10.5px] font-medium text-jn-text-3">暂无专用接入</span>
+            <span className="max-w-full truncate text-[13.5px] font-bold text-jn-text">按「添加工具」通用接入</span>
+            <span className="max-w-full truncate text-[11px] text-jn-text-3">{row.subtitle}</span>
           </>
         )}
       </TactileButton>
-      {/* 底栏：状态 + 详细 */}
-      <div className="flex h-6 shrink-0 items-center gap-2">
-        <StatusPill tone={statusTone} className="max-w-[210px] overflow-hidden">{row.status}</StatusPill>
+
+      {/* 3 · 底栏：状态胶囊 + 就地修复 + 详细 */}
+      <div className="flex h-6 shrink-0 items-center gap-1.5">
+        <StatusPill tone={statusTone} className="max-w-[175px] overflow-hidden">{row.status}</StatusPill>
         <span className="min-w-0 flex-1" />
-        <TactileButton variant="button" type="button" onClick={onSelect} title={row.supported ? undefined : "Jolu 还没有它的专用接入，可按「添加工具」走通用接入"}
-          className="jn-interactive inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-1 text-[12.5px] font-semibold text-jn-primary-ink">
+        {canInlineRepair && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onRewire}
+            className="jn-interactive inline-flex h-6 shrink-0 items-center rounded-full bg-jn-danger-soft px-2 text-[11px] font-semibold text-jn-danger hover:brightness-95 disabled:opacity-45"
+          >
+            修复
+          </button>
+        )}
+        <TactileButton
+          variant="button"
+          type="button"
+          onClick={onSelect}
+          title={row.supported ? undefined : "Jolu 还没有它的专用接入，可按「添加工具」走通用接入"}
+          className="jn-interactive inline-flex h-6 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[12px] font-semibold text-jn-primary-ink hover:bg-jn-primary-wash"
+        >
           详细
           <Icon name="next" size="xs" />
         </TactileButton>

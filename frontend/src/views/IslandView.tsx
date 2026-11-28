@@ -12,6 +12,7 @@ import * as Menu from "@radix-ui/react-dropdown-menu"
 import { api, isTauri, resolveIslandLinkage, type AppSettings, type DockEdgeDto, type IslandStyle } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { PLATFORMS } from "@/lib/platforms"
+import { IGNORED_UNREGISTERED_STORAGE_KEY, readIgnoredUnregistered, writeIgnoredUnregistered } from "@/lib/islandDynamicFollow"
 import { useToast } from "@/components/ui/Toast"
 import { useSettings } from "@/hooks/useSettings"
 import { useConnections } from "@/hooks/useConnections"
@@ -45,6 +46,7 @@ const POSITION_OPTIONS: SelectOption[] = [
 ]
 
 export function IslandView() {
+  const toast = useToast()
   const cfg = useSettings()
   const s = cfg.settings
   const savePreferences = cfg.setDisplayPreferences
@@ -52,6 +54,23 @@ export function IslandView() {
   const linkage = resolveIslandLinkage(s.island_linkage)
   const linkageSaving = cfg.isSaving("island_linkage")
   const cloneCount = s.island_clones.length
+
+  const [ignoredCount, setIgnoredCount] = useState(() => readIgnoredUnregistered().size)
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === null || event.key === IGNORED_UNREGISTERED_STORAGE_KEY) {
+        setIgnoredCount(readIgnoredUnregistered().size)
+      }
+    }
+    window.addEventListener("storage", sync)
+    return () => window.removeEventListener("storage", sync)
+  }, [])
+
+  const clearIgnoredUnregistered = () => {
+    writeIgnoredUnregistered(new Set())
+    setIgnoredCount(0)
+    toast.success("已恢复未收录凭证提醒")
+  }
 
   return (
     <div className="@container flex w-full flex-col gap-3.5">
@@ -171,6 +190,17 @@ export function IslandView() {
                     />
                   }
                 />
+                {ignoredCount > 0 && (
+                  <Row
+                    title="已忽略的未收录凭证"
+                    desc={`当前已忽略 ${ignoredCount} 个本机未收录凭证，灵动岛不再弹出收录提示；更换新凭证后会自动重新提醒`}
+                    control={
+                      <Button kind="ghost" size="sm" onClick={clearIgnoredUnregistered}>
+                        恢复提醒
+                      </Button>
+                    }
+                  />
+                )}
                 <Row
                   title="后台等待确认提醒（Claude Hooks / Codex Notify）"
                   desc="默认关闭；开启后向本机 Claude Code 与 Codex 注入受控轻量级通知钩子，后台终端等待权限确认时在灵动岛琥珀色置顶提醒，关闭或卸载时零残留还原"

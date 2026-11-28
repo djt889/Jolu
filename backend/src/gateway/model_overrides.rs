@@ -90,6 +90,7 @@ mod tests {
             context_window: Some(384_000),
             max_output: Some(384_000),
             label: None,
+            channel_count: 1,
         };
         apply(&mut entry, lookup("workbuddy", "deepseek-v4.1-flash").unwrap());
         assert_eq!(entry.max_output, Some(128_000));

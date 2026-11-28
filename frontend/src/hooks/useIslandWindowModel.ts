@@ -25,7 +25,11 @@ import { SIGNAL_LABEL, SIGNAL_SHOW_MS, emptySignals, stepSignals, type ActiveSig
 import {
   cycleDynamicFocus,
   emptyDynamicFollowState,
+  IGNORED_UNREGISTERED_STORAGE_KEY,
+  readIgnoredUnregistered,
   stepDynamicFollow,
+  unregisteredCredentialKey,
+  writeIgnoredUnregistered,
 } from "@/lib/islandDynamicFollow"
 import { islandIdFromSearch, islandProfile } from "@/lib/islandProfile"
 import { authQuotaRows } from "@/lib/authQuotaRows"
@@ -188,6 +192,17 @@ export function useIslandWindowModel({ capsule, mode, peek, dragging }: IslandWi
   const followActiveEnabled = primaryDynamicScope && linkage.follow_active && !followed
   const baselineConnection = islandActiveConnection(ownProfile.connection_id, connections, ownProfile.platform)
 
+  const [ignoredUnregKeys, setIgnoredUnregKeys] = useState<Set<string>>(() => readIgnoredUnregistered())
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === IGNORED_UNREGISTERED_STORAGE_KEY) {
+        setIgnoredUnregKeys(readIgnoredUnregistered())
+      }
+    }
+    window.addEventListener("storage", onStorage)
+    return () => window.removeEventListener("storage", onStorage)
+  }, [])
+
   const dynamicOut = useMemo(() => {
     const out = stepDynamicFollow(
       followStateRef.current,
@@ -201,6 +216,7 @@ export function useIslandWindowModel({ capsule, mode, peek, dragging }: IslandWi
         currentConnectionId: followStateRef.current.focusedPlatform
           ? (connections.find((c) => c.platformId === followStateRef.current.focusedPlatform && c.status !== "paused")?.id ?? baselineConnection?.id ?? null)
           : (baselineConnection?.id ?? null),
+        ignoredUnregistered: ignoredUnregKeys,
         nowMs: Math.max(quotaNow, dynamicClock),
       },
       (plat) => platformConfig(plat as PlatformId).name,
@@ -220,6 +236,7 @@ export function useIslandWindowModel({ capsule, mode, peek, dragging }: IslandWi
     hookAlerts,
     connections,
     baselineConnection?.id,
+    ignoredUnregKeys,
     quotaNow,
     dynamicClock,
   ])
@@ -254,6 +271,10 @@ export function useIslandWindowModel({ capsule, mode, peek, dragging }: IslandWi
     ? connections.find((c) => c.id === dynamicOut.targetConnectionId && c.status !== "paused") ?? null
     : null
 
+  const suppressForLocalOnly = Boolean(
+    dynamicOut.localOnlyMode && (followActiveEnabled || !ownProfile.connection_id),
+  )
+
   const profile = followed
     ? { ...ownProfile, platform: followed.platformId, kind: followed.kind, connection_id: followed.id, connection_name: followed.name }
     : followActiveEnabled
@@ -263,10 +284,10 @@ export function useIslandWindowModel({ capsule, mode, peek, dragging }: IslandWi
           kind: dynamicOut.unregisteredLocal
             ? dynamicOut.unregisteredLocal.kind
             : (dynamicConnection?.kind ?? ownProfile.kind),
-          connection_id: dynamicOut.unregisteredLocal
+          connection_id: dynamicOut.unregisteredLocal || suppressForLocalOnly
             ? null
             : (dynamicConnection?.id ?? (dynamicOut.targetPlatform === ownProfile.platform ? ownProfile.connection_id : null)),
-          connection_name: dynamicOut.unregisteredLocal
+          connection_name: dynamicOut.unregisteredLocal || suppressForLocalOnly
             ? null
             : (dynamicConnection?.name ?? (dynamicOut.targetPlatform === ownProfile.platform ? ownProfile.connection_name : null)),
         }
@@ -283,6 +304,9 @@ export function useIslandWindowModel({ capsule, mode, peek, dragging }: IslandWi
     dynamicOut.unregisteredLocal.platform === islandPlatform &&
     (followActiveEnabled || !ownProfile.connection_id),
   )
+  const effectiveLocalOnlyMode = !safeguardUnregistered && suppressForLocalOnly
+    ? dynamicOut.localOnlyMode
+    : null
   const [enrollingLocal, setEnrollingLocal] = useState(false)
   const [enrollNotice, setEnrollNotice] = useState<{ tone: "ok" | "warn" | "err"; text: string } | null>(null)
   useEffect(() => {
@@ -293,6 +317,30 @@ export function useIslandWindowModel({ capsule, mode, peek, dragging }: IslandWi
     const timer = window.setTimeout(() => setEnrollNotice(null), 5_000)
     return () => window.clearTimeout(timer)
   }, [enrollNotice])
+
+  const handleDismissUnregistered = useCallback(() => {
+    const unreg = dynamicOut.unregisteredLocal
+    if (!unreg) return
+    const key = unregisteredCredentialKey(unreg)
+    setIgnoredUnregKeys((prev) => {
+      const next = new Set(prev)
+      next.add(key)
+      writeIgnoredUnregistered(next)
+      return next
+    })
+    setEnrollNotice({ tone: "ok", text: "已忽略此凭证，当前仅展示本机统计" })
+  }, [dynamicOut.unregisteredLocal])
+
+  const handleRestoreIgnoredUnregistered = useCallback(() => {
+    const key = dynamicOut.ignoredCredentialKey
+    if (!key) return
+    setIgnoredUnregKeys((prev) => {
+      const next = new Set(prev)
+      next.delete(key)
+      writeIgnoredUnregistered(next)
+      return next
+    })
+  }, [dynamicOut.ignoredCredentialKey])
 
   const handleEnrollLocal = useCallback(() => {
     const unreg = dynamicOut.unregisteredLocal
@@ -620,6 +668,10 @@ export function useIslandWindowModel({ capsule, mode, peek, dragging }: IslandWi
         enrollingLocal,
         enrollNotice,
         onEnrollLocal: safeguardUnregistered ? handleEnrollLocal : undefined,
+        onDismissUnregistered: safeguardUnregistered ? handleDismissUnregistered : undefined,
+        localOnlyMode: effectiveLocalOnlyMode,
+        onRestoreIgnoredUnregistered:
+          effectiveLocalOnlyMode === "ignored_unregistered" ? handleRestoreIgnoredUnregistered : undefined,
         concurrentPeers: concurrentPeersView,
         onCycleConcurrent: concurrentPeersView.length > 0 ? handleCycleConcurrent : undefined,
         crossPlatformSessions,
@@ -684,9 +736,13 @@ export function useIslandWindowModel({ capsule, mode, peek, dragging }: IslandWi
         carriedCountKey,
         status: safeguardUnregistered && dynamicOut.unregisteredLocal
           ? { tone: "warn", label: `本机未保存凭证（${dynamicOut.unregisteredLocal.masked}）` }
-          : nativeMonitor && active?.status === "connected"
-            ? { tone: "success", label: "本机监控" }
-            : islandConnectionStatus(active?.status ?? null, false, Boolean(profile.connection_id)),
+          : effectiveLocalOnlyMode === "external_proxy"
+            ? { tone: "success", label: "外部代理托管 · 仅本机统计" }
+            : effectiveLocalOnlyMode === "ignored_unregistered"
+              ? { tone: "success", label: "已忽略此凭证 · 仅本机统计" }
+              : nativeMonitor && active?.status === "connected"
+                ? { tone: "success", label: "本机监控" }
+                : islandConnectionStatus(active?.status ?? null, false, Boolean(profile.connection_id)),
         sourceText: `${collection.status && !collection.status.ok ? `采集异常：${collection.status.errors.join("；")} · ` : ""}${officialApiUsage.state?.state === "ok" ? `API 用量来源：${officialApiUsage.state.source} · ` : ""}统计来源：本机 ${PLATFORM_NAMES[islandPlatform] ?? islandPlatform} 会话记录（无法按账号区分）· ${live.activityKind === "running" ? "按本轮开始／结束事件及会话存活状态判断；思考、等待输入及压缩期间保留会话与 Token" : islandPlatform === "zcode" ? `${live.activeWindowSeconds} 秒内有新记录视为最近活跃；完成 / 失败 / 运行中按本机库的请求状态标注` : `${live.activeWindowSeconds} 秒内有新记录视为最近活跃`}`,
       }
     : {

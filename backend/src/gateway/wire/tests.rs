@@ -859,6 +859,114 @@
         assert_eq!(calls.load(Ordering::Relaxed), 1);
     }
 
+    #[tokio::test]
+    async fn same_vendor_pool_fails_over_on_429_and_keeps_affinity_across_transient_503() {
+        let deps = crate::proxy::test_support::bare_deps();
+        let mode_k1 = Arc::new(AtomicU32::new(200));
+        let mode_k1_srv = mode_k1.clone();
+        let l1 = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let base1 = format!("http://{}", l1.local_addr().unwrap());
+        tokio::spawn(async move {
+            let service = axum::Router::new().fallback(move || {
+                let code = mode_k1_srv.load(Ordering::SeqCst);
+                async move {
+                    match code {
+                        429 => Response::builder().status(StatusCode::TOO_MANY_REQUESTS).body(axum::body::Body::from("rate limit")).unwrap(),
+                        503 => Response::builder().status(StatusCode::SERVICE_UNAVAILABLE).body(axum::body::Body::from("busy")).unwrap(),
+                        _ => Response::builder()
+                            .status(StatusCode::OK)
+                            .header("content-type", "application/json")
+                            .body(axum::body::Body::from(r#"{"id":"k1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"from-k1"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}"#))
+                            .unwrap(),
+                    }
+                }
+            });
+            let _ = axum::serve(l1, service).await;
+        });
+
+        let l2 = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let base2 = format!("http://{}", l2.local_addr().unwrap());
+        tokio::spawn(async move {
+            let service = axum::Router::new().fallback(|| async {
+                (
+                    [("content-type", "application/json")],
+                    r#"{"id":"k2","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"from-k2"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}"#,
+                )
+            });
+            let _ = axum::serve(l2, service).await;
+        });
+
+        {
+            let conn = deps.db.lock().unwrap();
+            conn.execute(
+                "INSERT INTO connections(id,platform,kind,name,secret,base_url,protocol,status,serve_enabled,created_ms,slug,pool_slug,pool_rank,account_fp,models_json)
+                 VALUES('ds-1','custom','api','主用 Key','sk-1',?1,'openai','connected',1,1,'deepseek-1','deepseek',0,'fp-ds1','[\"deepseek-v4-pro\"]')",
+                [&base1],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO connections(id,platform,kind,name,secret,base_url,protocol,status,serve_enabled,created_ms,slug,pool_slug,pool_rank,account_fp,models_json)
+                 VALUES('ds-2','custom','api','备用 Key','sk-2',?1,'openai','connected',1,2,'deepseek-2','deepseek',1,'fp-ds2','[\"deepseek-v4-pro\"]')",
+                [&base2],
+            ).unwrap();
+        }
+
+        let mut headers = HeaderMap::new();
+        headers.insert("session-id", "sess-pool-test".parse().unwrap());
+        let req_body = axum::body::Bytes::from_static(br#"{"model":"deepseek/deepseek-v4-pro","messages":[{"role":"user","content":"hi"}]}"#);
+
+        // 第 1 轮：命中 ds-1 并建立会话亲和
+        let sess_key = "hdr:codex-session:sess-pool-test";
+        let r1 = handle(CallerProtocol::Chat, deps.clone(), headers.clone(), req_body.clone(), "/v1/chat/completions", None).await;
+        assert_eq!(r1.status(), StatusCode::OK);
+        let _ = axum::body::to_bytes(r1.into_body(), 4096).await.unwrap();
+        assert_eq!(deps.affinity.as_ref().unwrap().lock().unwrap().get(sess_key), Some("ds-1"));
+
+        // 第 2 轮：ds-1 偶发 503 → 本轮由 ds-2 代打成功，但会话亲和仍保持 ds-1（保护 Prompt Cache）
+        mode_k1.store(503, Ordering::SeqCst);
+        let r2 = handle(CallerProtocol::Chat, deps.clone(), headers.clone(), req_body.clone(), "/v1/chat/completions", None).await;
+        assert_eq!(r2.status(), StatusCode::OK);
+        let txt2 = String::from_utf8(axum::body::to_bytes(r2.into_body(), 4096).await.unwrap().to_vec()).unwrap();
+        assert!(txt2.contains("from-k2"));
+        assert_eq!(deps.affinity.as_ref().unwrap().lock().unwrap().get(sess_key), Some("ds-1"), "5xx 临时故障不改绑会话");
+
+        // 第 3 轮：ds-1 返回 429 → ds-2 接管并永久改绑会话到 ds-2
+        mode_k1.store(429, Ordering::SeqCst);
+        let r3 = handle(CallerProtocol::Chat, deps.clone(), headers.clone(), req_body, "/v1/chat/completions", None).await;
+        assert_eq!(r3.status(), StatusCode::OK);
+        let _ = axum::body::to_bytes(r3.into_body(), 4096).await.unwrap();
+        assert_eq!(deps.affinity.as_ref().unwrap().lock().unwrap().get(sess_key), Some("ds-2"), "429 限流应改绑会话到备用 Key");
+    }
+
+    #[test]
+    fn hide_members_removes_member_models_from_catalog_while_keeping_group_entry() {
+        let deps = crate::proxy::test_support::bare_deps();
+        let conn = deps.db.lock().unwrap();
+        conn.execute(
+            "INSERT INTO connections(id,platform,kind,name,secret,base_url,protocol,status,serve_enabled,created_ms,slug,pool_slug,models_json)
+             VALUES('ds-a','custom','api','Key A','sk-a','https://api.deepseek.com/v1','openai','connected',1,1,'ds-a','deepseek','[\"deepseek-v4-pro\",\"deepseek-chat\"]')",
+            [],
+        ).unwrap();
+        let members = vec![crate::gateway::routing_groups::GroupMember {
+            slug: "deepseek".into(),
+            model: "deepseek-v4-pro".into(),
+            paused_until_ms: None,
+            weight: None,
+            tier: None,
+        }];
+        crate::gateway::routing_groups::create(&conn, "coding", "日常主力", "order", &members, None).unwrap();
+        crate::gateway::routing_groups::set_hide_members(&conn, "coding", true).unwrap();
+
+        let listed: Vec<String> = crate::gateway::catalog::list_with_meta(&conn, &|_| None)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert!(listed.contains(&"group/coding".to_string()));
+        assert!(listed.contains(&"deepseek/deepseek-chat".to_string()));
+        assert!(!listed.contains(&"deepseek/deepseek-v4-pro".to_string()), "开启收起单模型后，组内模型不再单列");
+    }
+
+
 
     fn deps_with_circuit(threshold: u32, hits: Arc<AtomicU32>, enabled: bool) -> Arc<ProxyDeps> {
         let mut deps = Arc::try_unwrap(crate::proxy::test_support::bare_deps()).unwrap_or_else(|_| {

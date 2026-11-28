@@ -14,14 +14,15 @@ import { CONNECTIONS, DEMO_FX, NOW, HOUR, demoApiUsage, demoBalance, demoCandida
 import { DEMO_CONTINUE_CHECK, demoMessages, demoStatsActivity, demoStatsCalls, demoStatsOverview, demoSessions } from "./snapshotUsage"
 import {
   DEMO_AUTOMATION_MODELS, demoAutomationAccounts, demoAutomationOverview, demoAutomationQuota, demoAutomationRunDetail,
-  demoAutomationRuns, demoAutomationSkills, demoAutomationTask, demoCheckinClaim, demoCheckinOverview, demoCheckinStatus,
+  demoAutomationRuns, demoAutomationSkills, demoAutomationTask, demoCheckinClaim, demoCheckinOverview, demoCheckinSetAccountAuto,
+  demoCheckinSetAutoEnabled, demoCheckinStatus,
   demoSkillDetail, demoSkillFile, demoSkillImportScan, demoSkillsOverview,
 } from "./snapshotModules"
 import {
   DEMO_CLEANUP_PREVIEW, DEMO_IMPORT_PREVIEW, DEMO_IMPORT_SUMMARY, DEMO_OTLP_RESULT, DEMO_UPDATE_CHECK, DEMO_WARMUP_OUTCOME,
-  demoAgentVersions, demoCatalog, demoClientKeys, demoContextHistory, demoContextItems,
+  demoAgentDiscovery, demoAgentVersions, demoCatalog, demoClientKeys, demoContextHistory, demoContextItems,
   demoContextSessions, demoContextSnapshot, demoContextToolItems, demoDataInfo, demoDayOverview, demoGatewayGroups,
-  demoGatewayStatus, demoLibraryList, demoLibrarySharedState, demoMiddlewares, demoNetworkDiagnosis, demoPrivacyRecords,
+  demoGatewayStatus, demoLibraryList, demoLibrarySharedState, demoMiddlewares, demoNetworkDiagnosis, demoPools, demoPrivacyRecords,
   demoProfiles, demoRouteLog, demoRouteLogPage, demoRoutingGroups, demoSearchVendors, demoSessionsOverview,
   demoSourceCapabilities, demoSourceUsage, demoStorageCounts, demoTodayCounts, demoTuneAdvice, demoWiringPreview,
   demoWslProbe, demoWslWiringState,
@@ -238,6 +239,8 @@ export function routeCommand(cmd: string, args: Args): unknown {
     case "daily_checkin_overview": return demoCheckinOverview()
     case "daily_checkin_status": return demoCheckinStatus(str(args.id))
     case "daily_checkin_claim": return demoCheckinClaim(str(args.id))
+    case "daily_checkin_set_auto_enabled": return demoCheckinSetAutoEnabled(Boolean(args.enabled))
+    case "daily_checkin_set_account_auto": return demoCheckinSetAccountAuto(str(args.id), Boolean(args.enabled))
 
     /* ─────────── Skills ─────────── */
     case "skills_overview": return demoSkillsOverview(str(args.platform))
@@ -295,6 +298,21 @@ export function routeCommand(cmd: string, args: Args): unknown {
 
     /* ─────────── Agent 与模型路由 ─────────── */
     case "gateway_status": return statusWithWiring()
+    case "agent_discover": return demoAgentDiscovery()
+    case "zcode_version_check": return { installed: "1.4.2", expected: "1.4.2", newer: false }
+    case "pricing_catalog": return { builtin: [], global_overrides: [], connection_overrides: [], aliases: [], rules: { model_source: "upstream", models_dev_auto_sync: true } }
+    case "connection_update_billing": return null
+    case "connection_sync_upstream_pricing": return {
+      source: "new-api",
+      group_used: str(args.group) || "default",
+      group_ratio: str(args.group) === "vip" ? 0.5 : 1,
+      available_groups: [{ name: "default", ratio: 1 }, { name: "vip", ratio: 0.5 }],
+      synced: 4,
+      skipped_per_call: 0,
+      discount_applied: typeof args.discountMultiplier === "number" ? args.discountMultiplier : 1,
+      note: `已从 new-api 同步 4 个模型到手价 · 分组 ${str(args.group) || "default"}`,
+    }
+    case "open_zcode_client": return null
     case "gateway_set_mode": return { mode: str(args.mode), enabled: args.mode === "relay" }
     case "gateway_set_default_source": return args.connectionId ?? null
     case "gateway_wiring_set": {
@@ -311,10 +329,51 @@ export function routeCommand(cmd: string, args: Args): unknown {
     case "gateway_wiring_accept": return null
     case "gateway_escape": return "已还原全部接线并停止模型路由"
     case "gateway_catalog": return demoCatalog()
+    case "gateway_pools": return demoPools()
+    case "gateway_pool_prioritize": {
+      const id = str(args.connectionId)
+      for (const p of demoPools()) {
+        const idx = p.channels.findIndex((c) => c.connection_id === id)
+        if (idx > 0) {
+          const [picked] = p.channels.splice(idx, 1)
+          p.channels.unshift(picked)
+          p.channels.forEach((c, i) => { c.rank = i })
+        }
+      }
+      return null
+    }
+    case "gateway_pool_restore_cooldown": {
+      const id = str(args.connectionId)
+      for (const p of demoPools()) {
+        const ch = p.channels.find((c) => c.connection_id === id)
+        if (ch) ch.cooldown_remaining_ms = 0
+      }
+      return null
+    }
+    case "gateway_pool_set_model_enabled": {
+      const pool = demoPools().find((p) => p.pool_slug === str(args.poolSlug))
+      const model = pool?.models.find((m) => m.model === str(args.model))
+      if (model) model.enabled = Boolean(args.enabled)
+      return null
+    }
+    case "gateway_pool_set_all_models": {
+      const pool = demoPools().find((p) => p.pool_slug === str(args.poolSlug))
+      if (pool) pool.models.forEach((m) => { m.enabled = Boolean(args.enabled) })
+      return null
+    }
+    case "gateway_pool_add_manual_model": {
+      const pool = demoPools().find((p) => p.pool_slug === str(args.poolSlug))
+      const modelName = str(args.model).trim()
+      if (pool && modelName && !pool.models.some((m) => m.model === modelName)) {
+        pool.models.push({ model: modelName, label: null, context_window: null, enabled: true, manual: true, avg_duration_ms: null, channel_count: pool.channels.length })
+      }
+      return null
+    }
     case "gateway_groups": return demoGatewayGroups()
     case "gateway_routing_group_list": return demoRoutingGroups()
     case "gateway_routing_group_create":
     case "gateway_routing_group_update":
+    case "gateway_routing_group_set_hide_members":
     case "gateway_routing_group_delete": return null
     case "gateway_group_create": return { id: `g-${Date.now()}`, name: str(args.name), sort: 9, members: [] }
     case "gateway_group_rename":

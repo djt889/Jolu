@@ -60,6 +60,14 @@ pub struct ConnectionDto {
     /// 模型入口的持久化菜单 id 前缀（`<slug>/<model>`）；改名不变。
     #[serde(default)]
     pub slug: Option<String>,
+    /// 同厂商自动合并池前缀（如 `deepseek`、`claude`）。
+    #[serde(default)]
+    pub pool_slug: Option<String>,
+    /// 厂商池内的先后顺序（越小越优先）。
+    #[serde(default)]
+    pub pool_rank: i64,
+    /// 单账号自动签到开关（默认 true）。
+    pub auto_checkin: bool,
     /// 连接级计费口径：`auto` / `api` / `subscription` / `free`
     #[serde(default = "default_billing_mode")]
     pub billing_mode: String,
@@ -171,6 +179,9 @@ pub fn row_to_dto(r: &rusqlite::Row, now: i64) -> rusqlite::Result<ConnectionDto
         service: r.get("service")?,
         serve_enabled: r.get::<_, Option<i64>>("serve_enabled")?.unwrap_or(0) != 0,
         slug: r.get("slug")?,
+        pool_slug: r.get::<_, Option<String>>("pool_slug").ok().flatten(),
+        pool_rank: r.get::<_, Option<i64>>("pool_rank").ok().flatten().unwrap_or(0),
+        auto_checkin: r.get::<_, Option<i64>>("auto_checkin").ok().flatten().unwrap_or(1) != 0,
         start_channel: r.get("start_channel")?,
         billing_mode: r.get::<_, Option<String>>("billing_mode").ok().flatten().unwrap_or_else(default_billing_mode),
         price_multiplier: r.get::<_, Option<f64>>("price_multiplier").ok().flatten().unwrap_or(1.0),
@@ -238,7 +249,7 @@ pub fn list_with_account_lookup(
 ) -> rusqlite::Result<Vec<ConnectionDto>> {
     let now = chrono::Local::now().timestamp_millis();
     let mut stmt = conn.prepare(
-        "SELECT id, platform, kind, name, label, masked, status, last_sync_ms, base_url, model, effort, context_1m, protocol, service, account_email, serve_enabled, secret, slug, start_channel, billing_mode, price_multiplier, budget_daily_usd, budget_monthly_usd, budget_action
+        "SELECT id, platform, kind, name, label, masked, status, last_sync_ms, base_url, model, effort, context_1m, protocol, service, account_email, serve_enabled, secret, slug, pool_slug, pool_rank, auto_checkin, start_channel, billing_mode, price_multiplier, budget_daily_usd, budget_monthly_usd, budget_action
          FROM connections ORDER BY created_ms ASC",
     )?;
     let rows = stmt
@@ -363,6 +374,15 @@ pub fn normalized_base_for(platform: &str, base: Option<String>) -> Option<Strin
 
 /// 仅写入已经完成凭证解析与网络验证的连接。
 pub fn add(conn: &Sql, c: NewConnection) -> Result<String, String> {
+    add_with_options(conn, c, false, None)
+}
+
+pub fn add_with_options(
+    conn: &Sql,
+    c: NewConnection,
+    auto_serve: bool,
+    fetched_models: Option<&[String]>,
+) -> Result<String, String> {
     if c.secret.as_deref().map_or(true, |secret| secret.is_empty()) {
         return Err("连接尚未验证".into());
     }
@@ -378,17 +398,24 @@ pub fn add(conn: &Sql, c: NewConnection) -> Result<String, String> {
     let slug_name = c.slug_base.as_deref().filter(|base| !base.trim().is_empty()).unwrap_or(&c.name);
     let slug = crate::gateway::identity::allocate_slug(conn, &id, &c.platform, slug_name, account_fp.as_deref())
         .map_err(|error| format!("分配连接标识失败：{error}"))?;
+    let pool_slug = crate::gateway::identity::pool_slug_for(&c.platform, base.as_deref(), Some(&slug));
+    let models_json = fetched_models
+        .filter(|list| !list.is_empty())
+        .and_then(|list| serde_json::to_string(list).ok());
 
     conn.execute_batch("SAVEPOINT jolu_add_connection").map_err(|e| e.to_string())?;
     let result = (|| -> Result<(), String> {
     conn.execute(
         "INSERT INTO connections
-           (id, platform, kind, name, label, secret, masked, base_url, model, effort, context_1m, status, last_sync_ms, created_ms, protocol, service, account_email, slug, account_fp)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'connected', ?12, ?12, ?13, ?14, ?15, ?16, ?17)",
-        params![id, c.platform, c.kind, c.name, label, c.secret, masked, base, c.model, c.effort, c.context_1m, now, c.protocol, c.service, account_email, slug, account_fp],
+           (id, platform, kind, name, label, secret, masked, base_url, model, effort, context_1m, status, last_sync_ms, created_ms, protocol, service, account_email, slug, pool_slug, models_json, account_fp)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'connected', ?12, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+        params![id, c.platform, c.kind, c.name, label, c.secret, masked, base, c.model, c.effort, c.context_1m, now, c.protocol, c.service, account_email, slug, pool_slug, models_json, account_fp],
     ).map_err(|e| e.to_string())?;
     if c.kind == "auth" {
         crate::auth_snapshot::capture(conn, &id, &c.platform, c.secret.as_deref().unwrap_or_default())?;
+    }
+    if auto_serve {
+        let _ = set_serve(conn, &id, true);
     }
         Ok(())
     })();

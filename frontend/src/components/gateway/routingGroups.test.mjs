@@ -136,3 +136,18 @@ test("按意图：档位切换与保存前检查和后端同规则", async () =>
   assert.deepEqual(intentConfig("judge/mini", "3000"), { classifier: "judge/mini", timeout_ms: 3000 })
   assert.match(strategyOrderNote("intent"), /判不出时走强档/)
 })
+
+test("极简三步模式映射与自动调用名生成：纯中文回退 combo，重名自动加序号", async () => {
+  const { autoGroupSlug, simpleModeLabel, toSimpleGroupMode, SIMPLE_GROUP_MODES } = await import("./routingGroups.ts")
+  assert.equal(SIMPLE_GROUP_MODES.length, 3)
+  assert.equal(toSimpleGroupMode("order"), "order")
+  assert.equal(toSimpleGroupMode("smart"), "pace")
+  assert.equal(toSimpleGroupMode("pace"), "pace")
+  assert.equal(toSimpleGroupMode("intent"), "intent")
+  assert.equal(simpleModeLabel("intent"), "按难易省钱")
+  assert.equal(simpleModeLabel("pace"), "余量多先用")
+  assert.equal(autoGroupSlug("日常主力", []), "combo")
+  assert.equal(autoGroupSlug("日常主力", ["combo"]), "combo-2")
+  assert.equal(autoGroupSlug("Daily Coding!", ["daily-coding"]), "daily-coding-2")
+})
+
