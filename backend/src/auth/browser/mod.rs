@@ -1,6 +1,7 @@
 //! 浏览器授权凭证仅在后端保管，验证成功后才允许用户保存连接。
 
 pub(crate) mod cli;
+pub(crate) mod croli;
 pub(crate) mod grok;
 pub(crate) mod trae;
 pub(crate) mod workbuddy;
@@ -25,10 +26,11 @@ pub(crate) enum Credential {
     Trae { edition: String, session: crate::trae_browser_auth::Session },
     Grok { session: crate::grok_browser_auth::Session },
     Zcode { session: crate::zcode_browser_auth::Session },
+    Croli { session: crate::croli_browser_auth::Session },
     Cli { session: crate::cli_browser_auth::Session },
 }
 impl Credential {
-    fn platform(&self) -> &str { match self { Self::Workbuddy { .. } => "workbuddy", Self::Qoder { .. } => "qoder",Self::Trae{..}=>"trae",Self::Grok{..}=>"grok",Self::Zcode{..}=>"zcode",Self::Cli{session}=>&session.platform } }
+    fn platform(&self) -> &str { match self { Self::Workbuddy { .. } => "workbuddy", Self::Qoder { .. } => "qoder",Self::Trae{..}=>"trae",Self::Grok{..}=>"grok",Self::Zcode{..}=>"zcode",Self::Croli{..}=>"croli",Self::Cli{session}=>&session.platform } }
     fn edition(&self)->Option<&str> {match self {Self::Workbuddy{edition,..}|Self::Qoder{edition,..}|Self::Trae{edition,..}=>Some(edition),Self::Zcode{session}=>Some(session.family()),_=>None}}
     fn identity(&self) -> Option<(&str, Option<&str>)> {
         match self {
@@ -37,6 +39,7 @@ impl Credential {
             Self::Trae { session, .. } => Some((session.user_id.as_str(), None)),
             Self::Grok { session } => Some((session.user_id.as_str(), None)),
             Self::Zcode { session } => Some((session.user_id.as_str(), None)),
+            Self::Croli { session } => Some((session.user_id.as_str(), None)),
             Self::Cli { session } if session.platform == "claude" => session.credentials.pointer("/oauthAccount/accountUuid").and_then(serde_json::Value::as_str)
                 .map(|id| (id, session.credentials.pointer("/oauthAccount/organizationUuid").and_then(serde_json::Value::as_str)))
                 .or_else(|| session.account.as_deref().map(|id| (id,None))),
@@ -51,6 +54,7 @@ impl Credential {
             Self::Trae { session, .. } => session.account.as_deref(),
             Self::Grok { session } => session.account.as_deref(),
             Self::Zcode { session } => session.account.as_deref(),
+            Self::Croli { session } => session.account.as_deref(),
             Self::Cli { session } => session.account.as_deref(),
         };
         account.and_then(safe_account)
@@ -76,11 +80,13 @@ impl Credential {
             Self::Workbuddy { edition, session } => { crate::workbuddy_browser_auth::verify_session(edition, session)?; true },
             Self::Qoder { edition, session } => { crate::qoder_desktop::verify_session(edition, session)?; true },
             Self::Trae { edition, session } => { crate::trae_browser_auth::verify_session(edition, session)?; true },
+            Self::Croli { session } => { crate::croli_quota::fetch_models_blocking(&session.gateway_key)?; true },
             _ => false,
         };
         let state = self.query();
         match state {
             QuotaState::Ok { .. } => Ok(state),
+            QuotaState::Unauthorized { .. } if verified => Ok(state),
             QuotaState::Unauthorized { reason } => Err(reason),
             _ if verified => Ok(state),
             QuotaState::Unsupported { reason } | QuotaState::Forbidden { reason }
@@ -99,6 +105,7 @@ impl Credential {
             Self::Trae{edition,session}=>crate::trae_quota::authorized_quota(edition,session),
             Self::Grok{session}=>crate::grok_quota::authorized_quota(session),
             Self::Zcode{session}=>crate::zcode_quota::authorized_quota(session),
+            Self::Croli{session}=>crate::croli_quota::authorized_quota(session),
             Self::Cli{session}=>crate::cli_browser_auth::query(session),
         }
     }
@@ -186,6 +193,53 @@ fn save(conn: &Connection, id: &str, _name: &str, credential: &Credential, detec
             params![id,platform,name,sealed,chrono::Utc::now().timestamp_millis(),account,slug,pool_slug,fp]).map_err(|_| "保存浏览器账号失败")?;
     }
     Ok(id.into())
+}
+
+/// 保存一次性从本机 Croli 登录态换取的独立网关 Key 与续期凭据（按 user_id 去重并立刻写入模型清单）。
+pub(crate) fn save_croli_imported(
+    conn: &Connection,
+    session: crate::croli_browser_auth::Session,
+    detection: &LoginDetection,
+    models: &[String],
+    serve: bool,
+) -> Result<(String, bool), String> {
+    let credential = Credential::Croli { session };
+    let mut existing = false;
+    if let Some(identity) = credential.identity() {
+        let mut stmt = conn
+            .prepare("SELECT id, secret FROM connections WHERE platform='croli' AND kind='auth' ORDER BY created_ms, id")
+            .map_err(|_| "读取 Croli 账号失败")?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))
+            .map_err(|_| "读取 Croli 账号失败")?;
+        for row in rows {
+            let (stored_id, sealed) = row.map_err(|_| "读取 Croli 账号失败")?;
+            let Some(sealed) = sealed.filter(|value| is_browser(Some(value))) else { continue };
+            let Ok(stored) = load(&stored_id, "croli", &sealed) else { continue };
+            if stored.identity() == Some(identity) {
+                existing = true;
+                break;
+            }
+        }
+    }
+    let fresh_id = format!("browser-croli-{}", random_hex(12)?);
+    let saved_id = save(conn, &fresh_id, "", &credential, detection)?;
+    let _ = conn.execute(
+        "UPDATE connections SET label='本机导入' WHERE id=?1 AND label='浏览器授权'",
+        params![saved_id],
+    );
+    if !models.is_empty() {
+        if let Ok(json) = serde_json::to_string(models) {
+            let _ = conn.execute(
+                "UPDATE connections SET models_json=?2 WHERE id=?1",
+                params![saved_id, json],
+            );
+        }
+    }
+    if serve {
+        let _ = crate::connections::set_serve(conn, &saved_id, true);
+    }
+    Ok((saved_id, !existing))
 }
 
 fn supported(platform: &str, edition: &str) -> bool {

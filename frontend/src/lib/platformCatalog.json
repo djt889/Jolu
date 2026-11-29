@@ -130,6 +130,18 @@
     "limitation": "订阅额度读取本机 Ollama 的官方登录与 /api/balance；Cloud API Key 使用 https://ollama.com/v1。"
   },
   {
+    "id": "croli",
+    "name": "Croli",
+    "availability": "available",
+    "capabilities": [
+      "auth_connection",
+      "api_connection",
+      "subscription_quota",
+      "credits"
+    ],
+    "limitation": "支持从本机 Croli 登录态一次性换取独立网关 Key（csk_…），或直接填写 Croli 网关 API Key 直连 https://ds.croli.net/v1；积分与今日免费额度仅在导入登录态时读取。"
+  },
+  {
     "id": "custom",
     "name": "自定义供应商",
     "availability": "available",

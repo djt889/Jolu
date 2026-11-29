@@ -25,6 +25,7 @@ pub fn detect(platform: &str) -> LoginDetection {
         "claude" => detect_claude(),
         "codex" => detect_codex(),
         "ollama" => crate::ollama_quota::detect(),
+        "croli" => crate::croli_quota::detect(),
         other if crate::platforms::native(other) => detect_native(other),
         _ => LoginDetection { message: Some("该平台暂不支持订阅连接".into()), ..Default::default() },
     }

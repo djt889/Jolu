@@ -4,6 +4,8 @@ Jolu 模型入口的部分协议解析逻辑参考或移植自 [magpie-community
 
 WorkBuddy 请求兼容实现位于 `backend/src/gateway/adapter/workbuddy_request.rs`，参考 `packages/workbuddy/index.mjs` 的 `FLAGGED`、`unflag`、`systemOn` 与 `asReasoning`，对照版本为 `9bba5fedc2a9aa3aeeaa5571f0052ea1c89dac9c`。仅移植请求文本和基础字段兼容，不包含插件的全部工具转换、重试和系统提示降级策略。
 
+Croli 路线 A 协议实现位于 `backend/src/quota/vendors/croli.rs` 与 `backend/src/gateway/adapter/croli.rs`，参考 MIT 协议开源插件 [MYCF711/magpie-croli](https://github.com/MYCF711/magpie-croli) 及维护版 [qaz139688/magpie-croli](https://github.com/qaz139688/magpie-croli)（v0.1.8）的网关基址、本机登录态换取 `csk_` 网关 Key、Clerk 公共客户端续期与积分查询约定。
+
 ```text
 MIT License
 

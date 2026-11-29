@@ -41,7 +41,7 @@ mod tests {
 }
 
 pub fn supported(platform: &str) -> bool {
-    matches!(platform, "gemini" | "grok")
+    matches!(platform, "gemini" | "grok" | "croli")
 }
 pub fn check_base(platform: &str, base: Option<&str>) -> Result<(), String> {
     let (host, paths) = match platform {
@@ -50,6 +50,7 @@ pub fn check_base(platform: &str, base: Option<&str>) -> Result<(), String> {
             &["", "/v1beta", "/v1beta/openai"][..],
         ),
         "grok" => ("api.x.ai", &["", "/v1"][..]),
+        "croli" => ("ds.croli.net", &["", "/v1"][..]),
         _ => return Err("该平台尚未支持官方 Key 检测".into()),
     };
     let Some(base) = base.filter(|s| !s.trim().is_empty()) else {
@@ -109,6 +110,9 @@ pub fn validate(platform: &str, secret: &str, base: Option<&str>) -> Result<(), 
     check_base(platform, base)?;
     if secret.trim().is_empty() {
         return Err("请填写 API Key".into());
+    }
+    if platform == "croli" {
+        return crate::croli_quota::fetch_models_blocking(secret).map(|_| ());
     }
     let endpoint = if platform == "grok" {
         "https://api.x.ai/v1/api-key"

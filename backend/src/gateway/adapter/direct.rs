@@ -74,10 +74,22 @@ pub(crate) async fn forward(
 ) -> Response {
     let base = entry.base_url.as_deref().unwrap_or_default().trim_end_matches('/');
     let secret = entry.secret.as_deref().unwrap_or_default();
-    let url = format!("{base}{path_and_query}");
+    let effective_path = if base.ends_with("/v1") && path_and_query.starts_with("/v1/") {
+        &path_and_query[3..]
+    } else {
+        path_and_query
+    };
+    let url = format!("{base}{effective_path}");
 
-    let rewritten = rewrite_model(&body, &upstream_model).unwrap_or_else(|| body.to_vec());
-    let headers = build_upstream_headers(caller_headers, &entry.protocol, secret);
+    let mut rewritten = rewrite_model(&body, &upstream_model).unwrap_or_else(|| body.to_vec());
+    let mut headers = build_upstream_headers(caller_headers, &entry.protocol, secret);
+    if entry.platform == "croli" || crate::croli_quota::is_croli_gateway_base(base) {
+        headers.insert(
+            "user-agent",
+            axum::http::HeaderValue::from_static(crate::croli_quota::OFFICIAL_UA),
+        );
+        rewritten = super::croli::ensure_stream_usage(&rewritten).to_vec();
+    }
 
     let mut request = deps.client.request(method, &url).headers(headers);
     if !rewritten.is_empty() {
@@ -296,6 +308,7 @@ mod tests {
             account_fp: Some("fp-kimi".into()),
             model: None,
             status: "connected".into(),
+            unredacted: false,
         };
         let mut headers = HeaderMap::new();
         headers.insert("content-type", "application/json".parse().unwrap());

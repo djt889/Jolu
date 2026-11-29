@@ -6,11 +6,12 @@ import { useLatestGate } from "@/hooks/useLatestGate"
 import { gatewayApi, type CatalogModelDto, type GroupMemberDto, type SourceUsageDto, type VendorPoolDto } from "@/lib/gatewayApi"
 import { connectionProviderEntry } from "@/lib/providerCatalog"
 import { useToast } from "@/components/ui/Toast"
+import { isLocalOrLanUrl } from "@/components/settings/privacyMasking"
 import { Icon } from "@/icons"
 import { Button, Switch } from "@/ui"
 import type { Connection } from "@/types"
 
-const LIVE_FETCH_AUTH_PLATFORMS = new Set(["zcode", "grok", "gemini", "qoder", "trae", "workbuddy"])
+const LIVE_FETCH_AUTH_PLATFORMS = new Set(["zcode", "grok", "gemini", "qoder", "trae", "workbuddy", "croli"])
 
 function canLiveFetchAccount(account: Connection): boolean {
   return account.kind === "api" || LIVE_FETCH_AUTH_PLATFORMS.has(account.platformId)
@@ -253,6 +254,25 @@ export function RoutingEditSection({
   const vendorTitle = connectionProviderEntry(account).name
   const canFetch = canLiveFetchAccount(account)
   const { busy, toggle } = useServeToggle(account, () => { index.reload(); onChanged() }, () => totalModels > 0)
+  const [unredactedBusy, setUnredactedBusy] = useState(false)
+  const canSkipRedaction = account.kind === "api" && isLocalOrLanUrl(account.baseUrl)
+
+  const toggleUnredacted = async (next: boolean) => {
+    if (!isTauri || unredactedBusy) return
+    setUnredactedBusy(true)
+    try {
+      await api.connectionUnredactedSet(account.id, next)
+      toast.success(
+        next ? "已对该本地供应商关闭脱敏" : "已恢复对该供应商脱敏",
+        next ? "发往该本机/局域网地址的请求将保留原文" : "发往该地址的请求将按隐私设置脱敏",
+      )
+      onChanged()
+    } catch (error) {
+      toast.danger("更新免脱敏设置失败", String(error))
+    } finally {
+      setUnredactedBusy(false)
+    }
+  }
 
   const handleFetchModels = async () => {
     if (!isTauri || fetchingModels) return
@@ -276,6 +296,7 @@ export function RoutingEditSection({
       : `已加入 ${vendorTitle} 模型池 · 开启 ${enabledModels}/${totalModels} 个模型`
 
   return (
+    <>
     <section
       className={cn(
         "flex flex-col gap-2 rounded-[16px] border p-3.5",
@@ -321,5 +342,30 @@ export function RoutingEditSection({
         </div>
       </div>
     </section>
+    {canSkipRedaction && (
+      <section
+        className={cn(
+          "flex flex-col gap-1.5 rounded-[16px] border p-3.5",
+          account.unredacted ? "border-jn-primary-soft bg-jn-primary-wash" : "border-jn-line bg-jn-well",
+        )}
+        aria-label="本机或局域网请求不脱敏"
+      >
+        <div className="flex items-center gap-2">
+          <Icon name="shield" size="sm" className={account.unredacted ? "text-jn-primary" : "text-jn-text-3"} />
+          <span className="min-w-0 flex-1 text-[13px] font-bold text-jn-text">请求不脱敏（本地 / 局域网）</span>
+          <Switch
+            size="sm"
+            checked={Boolean(account.unredacted)}
+            disabled={unredactedBusy || !isTauri}
+            label="本地地址请求不脱敏"
+            onChange={(next) => void toggleUnredacted(next)}
+          />
+        </div>
+        <p className="text-[11.5px] leading-relaxed text-jn-text-2">
+          仅限运行在本机或内网的模型（如 Ollama / LM Studio）；若该地址是会转发到外部厂商的本地代理，请保持关闭。
+        </p>
+      </section>
+    )}
+    </>
   )
 }

@@ -820,6 +820,7 @@ mod tests {
             account_fp: deps.db.lock().unwrap().query_row("SELECT account_fp FROM connections WHERE id=?1", [id], |r| r.get(0)).unwrap(),
             model: None,
             status: "connected".into(),
+            unredacted: false,
         }
     }
 
@@ -1072,6 +1073,7 @@ mod tests {
             account_fp,
             model,
             status: status.clone(),
+            unredacted: false,
         };
         let list = models(&deps, &entry).await.unwrap_or_else(|error| panic!("Qoder 拉取失败: {error}"));
         eprintln!("state={status} models={list:?}");

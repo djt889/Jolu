@@ -234,6 +234,9 @@ pub(crate) async fn forward(State(deps): State<Arc<ProxyDeps>>, request: Request
             session: None,
             client_key: None,
             decision: None,
+            masked_count: 0,
+            warned_count: 0,
+            mask_record_id: None,
         };
         emit_start(
             &deps.on_activity,

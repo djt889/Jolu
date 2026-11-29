@@ -40,7 +40,7 @@ test("供应商目录保留自定义与现有平台，地区版本独立展示",
     "ZCode 国内版", "ZCode 国际版",
     "Qoder CN", "Qoder", "WorkBuddy", "WorkBuddy AI",
     "DeepSeek", "Kimi（月之暗面）", "MiniMax", "StepFun（阶跃星辰）", "Qwen（通义千问）",
-    "OpenRouter", "Together", "Fireworks", "SiliconFlow（硅基流动）", "Groq", "Ollama", "LM Studio（本机）",
+    "OpenRouter", "Together", "Fireworks", "SiliconFlow（硅基流动）", "Groq", "Ollama", "Croli", "LM Studio（本机）",
     "Trae CN", "Trae",
   ])
   // 预设库（P4.1）都映射到 custom 平台：只预填地址与协议，不做厂商特化

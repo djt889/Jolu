@@ -581,6 +581,7 @@ mod tests {
             account_fp: None,
             model: None,
             status: "connected".into(),
+            unredacted: false,
         }
     }
     async fn serve(app: Router) -> (String, tokio::task::JoinHandle<()>) {

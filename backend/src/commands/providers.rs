@@ -123,6 +123,7 @@ pub(crate) async fn gateway_refresh_models(app: tauri::AppHandle, connection_id:
             account_fp,
             model,
             status: status.clone(),
+            unredacted: false,
         };
         match platform.as_str() {
             "zcode" => crate::gateway::adapter::zcode::models(&deps, &connection_id).await,
@@ -131,6 +132,7 @@ pub(crate) async fn gateway_refresh_models(app: tauri::AppHandle, connection_id:
             "qoder" => crate::gateway::adapter::qoder::models(&deps, &entry).await,
             "trae" => crate::gateway::adapter::trae_models::models(&deps, &entry).await,
             "workbuddy" => crate::gateway::adapter::workbuddy::models(&deps, &connection_id).await,
+            "croli" => crate::gateway::adapter::croli::models(&deps, &connection_id).await,
             _ => Err(format!("该平台没有可实时拉取的模型清单（{platform}）")),
         }?
     };
@@ -159,8 +161,8 @@ pub(crate) async fn gateway_refresh_models(app: tauri::AppHandle, connection_id:
 /// Key 只在本命令内使用，不落库、不打印。
 #[tauri::command]
 pub(crate) async fn fetch_remote_models(platform: String, base_url: String, secret: String, protocol: Option<String>) -> Result<Vec<String>, String> {
-    // Gemini / Grok 走各自官方 OpenAI 兼容的 /models（Bearer 鉴权）；自定义供应商按所选协议鉴权
-    if !matches!(platform.as_str(), "claude" | "codex" | "gemini" | "grok" | "custom" | "zcode" | "opencode") {
+    // Gemini / Grok / Croli 走各自官方 OpenAI 兼容的 /models（Bearer 鉴权）；自定义供应商按所选协议鉴权
+    if !matches!(platform.as_str(), "claude" | "codex" | "gemini" | "grok" | "croli" | "custom" | "zcode" | "opencode") {
         return Err("不支持的平台".into());
     }
     // 协议只对自定义供应商有效，其他平台忽略传入值（任务 4.3 再按需放开）
@@ -349,6 +351,23 @@ pub(crate) async fn update_connection(
         refresh_tray_menu(&app);
     }
     invalidate_network_cache(&id);
+    let _ = app.emit(crate::events::CONNECTIONS_CHANGED, ());
+    Ok(())
+}
+
+/// 设置本机/局域网 API 连接的免脱敏开关（订阅与公网地址由后端拒绝）。
+#[tauri::command]
+pub(crate) async fn connection_unredacted_set(
+    app: tauri::AppHandle,
+    db: State<'_, Db>,
+    id: String,
+    unredacted: bool,
+) -> Result<(), String> {
+    let target = id.clone();
+    with_database(db.0.clone(), move |conn| {
+        connections::set_unredacted(conn, &target, unredacted)
+    })
+    .await?;
     let _ = app.emit(crate::events::CONNECTIONS_CHANGED, ());
     Ok(())
 }
@@ -602,6 +621,34 @@ pub(crate) async fn rename_connection(
 pub(crate) async fn read_local_connections(app: tauri::AppHandle, db: State<'_, Db>, platform: String, kind: String, name: Option<String>, edition: Option<String>, serve: Option<bool>, auto_serve: Option<bool>) -> Result<LocalReadSummary, String> {
     if validation::isolated() { return Err("隔离验收环境禁止读取真实凭证".into()); }
     let should_serve = serve.or(auto_serve) == Some(true);
+    if platform == "croli" {
+        if kind != "auth" {
+            return Err("Croli 本机登录导入仅支持订阅方式；API Key 请直接填写 csk_ 密钥保存".into());
+        }
+        let imported = tauri::async_runtime::spawn_blocking(crate::croli_quota::import_desktop_session)
+            .await
+            .map_err(|e| e.to_string())??;
+        let result = with_database(db.0.clone(), move |conn| {
+            let (_id, is_new) = provider_browser_auth::save_croli_imported(
+                conn,
+                imported.session,
+                &imported.detection,
+                &imported.models,
+                should_serve,
+            )?;
+            Ok(LocalReadSummary {
+                added: usize::from(is_new),
+                existing: usize::from(!is_new),
+                warnings: vec![],
+            })
+        })
+        .await?;
+        let _ = app.emit(crate::events::CONNECTIONS_CHANGED, ());
+        if should_serve {
+            crate::events::catalog_changed(&app);
+        }
+        return Ok(result);
+    }
     if platforms::native(&platform) {
         if kind != "auth" { return Err("该平台请使用本机来源获取".into()); }
         let accounts=if matches!(platform.as_str(),"qoder"|"workbuddy"|"trae") {

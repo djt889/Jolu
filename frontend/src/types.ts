@@ -1,6 +1,6 @@
 /** 平台、连接、来源、模型的区分见需求文档 §7.2 —— 四者是不同层级，不可混用 */
 /** 已知平台（与 `lib/platformCatalog.json` 一致）；需要枚举全部平台的地方用这个常量 */
-export const KNOWN_PLATFORM_IDS = ["claude", "codex", "gemini", "grok", "opencode", "zcode", "trae", "qoder", "workbuddy", "ollama", "custom", "antigravity", "kimi", "pi", "dsh", "qwen"] as const
+export const KNOWN_PLATFORM_IDS = ["claude", "codex", "gemini", "grok", "opencode", "zcode", "trae", "qoder", "workbuddy", "ollama", "croli", "custom", "antigravity", "kimi", "pi", "dsh", "qwen"] as const
 export type KnownPlatformId = (typeof KNOWN_PLATFORM_IDS)[number]
 /**
  * 平台 id（4.3 放宽为字符串）：新增供应商只要在注册表登记描述符，不必再改这个联合类型。
@@ -73,6 +73,8 @@ export interface Connection {
   poolRank?: number
   /** 单账号自动签到开关（默认开启） */
   autoCheckin?: boolean
+  /** 本机/局域网 API 连接免脱敏开关 */
+  unredacted?: boolean
   /** 连接级计费口径：auto（按连接类型自动）/ api / subscription / free */
   billingMode?: "auto" | "api" | "subscription" | "free"
   /** 连接级价格倍率（缩放目录与全局基准价，不影响该连接专属覆盖价） */

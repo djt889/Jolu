@@ -410,6 +410,7 @@ mod tests {
             account_fp: None,
             model: None,
             status: "connected".into(),
+            unredacted: false,
         }
     }
     fn body(id: &str) -> Bytes {

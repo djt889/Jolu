@@ -61,7 +61,7 @@ function failedUpdate(account: CheckinAccount, message: string, state: "failed" 
 /**
  * 融合 I-Fusion · 一键签到：4×2 竖版光泽礼券、双圈圆章落印、自动签到双档巡检与可折叠日志舱。
  */
-export function CheckinView({ active = true }: { active?: boolean }) {
+export function CheckinView({ active = true, visible = true }: { active?: boolean; visible?: boolean }) {
   const [connecting, setConnecting] = useState<ProviderId | null>(null)
   const connectingRef = useRef<ProviderId | null>(null)
   const [choosingProvider, setChoosingProvider] = useState(false)
@@ -429,8 +429,8 @@ export function CheckinView({ active = true }: { active?: boolean }) {
 
   return (
     <section aria-label="每日签到" className="@container flex min-w-0 flex-col gap-3.5">
-      {/* 页头操作槽（融合 I-Fusion：刷新 / 显隐 / 批量管理 / 添加账号） */}
-      <PageActions>
+      {/* 页头操作槽（融合 I-Fusion：仅本页可见时挂入页头 Portal，防止保活隐藏态串到其他页面） */}
+      <PageActions active={visible}>
         <IconButton
           icon="refresh"
           label="刷新签到状态"
@@ -736,7 +736,7 @@ export function CheckinView({ active = true }: { active?: boolean }) {
         </>
       )}
 
-      {detailsAccount && (
+      {visible && detailsAccount && (
         <CheckinAccountDetailsDialog
           open
           onOpenChange={(open) => { if (!open) setDetailsAccount(null) }}
@@ -760,7 +760,7 @@ export function CheckinView({ active = true }: { active?: boolean }) {
         />
       )}
 
-      {connecting && (
+      {visible && connecting && (
         <div data-checkin-connect-dialog>
           <AccountConnectDialog
             platform={connecting}
@@ -769,13 +769,13 @@ export function CheckinView({ active = true }: { active?: boolean }) {
           />
         </div>
       )}
-      {choosingProvider && (
+      {visible && choosingProvider && (
         <CheckinProviderDialog
           onClose={() => { choosingProviderRef.current = false; setChoosingProvider(false); if (pendingRefresh.current) void refresh() }}
           onPick={(provider) => { choosingProviderRef.current = false; setChoosingProvider(false); openConnection(provider) }}
         />
       )}
-      {removingAccount && (
+      {visible && removingAccount && (
         <CheckinRemoveAccountDialog
           account={checkinAccountLabel(removingAccount, hidden)}
           busy={removing}
@@ -784,7 +784,7 @@ export function CheckinView({ active = true }: { active?: boolean }) {
           onConfirm={() => void removeAccount()}
         />
       )}
-      {batchTargets && (
+      {visible && batchTargets && (
         <BatchAccountDeleteDialog
           targets={batchTargets}
           hidden={hidden}

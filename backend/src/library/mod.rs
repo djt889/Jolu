@@ -29,6 +29,7 @@
 //! 这两处旧位置里 Jolu 登记过的条目（`legacy_paths`）。
 
 pub mod agents;
+pub mod mcp;
 pub mod mcp_search;
 pub mod shared;
 
@@ -396,6 +397,7 @@ pub fn import_preview_at(path_of: impl Fn(&str) -> Option<std::path::PathBuf>, c
 
 /// 卸载钩子（`--restore-agents`）：移除所有 agent 的全部 Jolu 库项，返回每项结果行。
 pub fn restore_all_library(conn: &Connection) -> Vec<String> {
+    let mut lines = mcp::restore_all_mcp(conn);
     for agent in LIBRARY_AGENTS {
         if let Some(key) = agent_key(agent) {
             for name in applied_names(conn, agent) {
@@ -403,7 +405,8 @@ pub fn restore_all_library(conn: &Connection) -> Vec<String> {
             }
         }
     }
-    restore_all_library_at(mcp_config_path, conn)
+    lines.extend(restore_all_library_at(mcp_config_path, conn));
+    lines
 }
 
 /// [`restore_all_library`] 的路径解析可注入版本（测试用临时目录）。

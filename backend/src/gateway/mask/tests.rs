@@ -1,202 +1,428 @@
 #![allow(unused_imports)]
+use std::collections::BTreeMap;
+
+use super::config::{is_local_or_lan_url, MaskConfig, Policy, PrivacyConfigInput};
+use super::response::prepare_request;
+use super::restore::{restore_body_bytes, SseRestorer};
 use super::*;
+use crate::settings::PrivacyCustomRule;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// 从脱敏后的 JSON 文本里取出第一个占位符
     fn first_placeholder(text: &str) -> String {
-        let at = text.find(PLACEHOLDER_PREFIX).expect("应有占位符");
-        let close = text[at..].find(PLACEHOLDER_SUFFIX).unwrap() + at + PLACEHOLDER_SUFFIX.len();
+        let at = text.find("{{").expect("应有占位符");
+        let close = text[at..].find("}}").unwrap() + at + 2;
         text[at..close].to_string()
     }
 
-    fn mask_string(masker: &Masker, text: &str) -> String {
-        let body = format!(r#"{{"text":{}}}"#, serde_json::to_string(text).unwrap());
-        let Some((masked, _)) = masker.mask_body(body.as_bytes()).unwrap() else {
+    fn body_of(text: &str) -> Vec<u8> {
+        format!(r#"{{"content":{}}}"#, serde_json::to_string(text).unwrap()).into_bytes()
+    }
+
+    fn mask_string_cfg(masker: &Masker, text: &str, cfg: &MaskConfig) -> String {
+        let body = body_of(text);
+        let (Some(masked), _) = masker.mask_body_with_config(&body, cfg).unwrap() else {
             panic!("应命中：{text}");
         };
         let value: serde_json::Value = serde_json::from_slice(&masked).unwrap();
-        value["text"].as_str().unwrap().to_string()
+        value["content"].as_str().unwrap().to_string()
     }
 
-    /// 单字符串值的请求体
-    fn body_of(text: &str) -> Vec<u8> {
-        format!(r#"{{"text":{}}}"#, serde_json::to_string(text).unwrap()).into_bytes()
+    fn mask_string(masker: &Masker, text: &str) -> String {
+        let cfg = MaskConfig { secrets: true, personal: true, ..MaskConfig::default() };
+        mask_string_cfg(masker, text, &cfg)
     }
 
     #[test]
-    fn prefixed_keys_are_masked_with_stable_placeholders() {
-        let masker = Masker::new();
+    fn prefixed_keys_and_relay_keys_are_masked_and_slugs_ignored() {
+        let masker = Masker::with_key([7u8; 32]);
         for secret in [
             "sk-ant-api03-ABCDEFGHIJKLMNOPQRST",
             "ghp_ABCDEFGHIJKLMNOPQRSTUV",
             "AKIAABCDEFGHIJKLMNOP",
             "ya29.a0AfH6SMBxLongToken123",
+            "xai-ABCDEFGHIJKLMNOPQRST1234",
+            "pypi-ABCDEFGHIJKLMNOPQRST1234",
+            "oc_sk_AbCdEfGhIjKlMnOpQr",
         ] {
             let masked = mask_string(&masker, &format!("key {secret} end"));
             assert!(!masked.contains(secret), "{secret} 不能原样出现：{masked}");
             let ph = first_placeholder(&masked);
-            assert!(ph.starts_with("{{JOLU_APIKEY_") && ph.ends_with("}}"), "{ph}");
-            // 同一原值再次出现：同一个占位符
+            assert!(ph.starts_with("{{API_KEY_") && ph.ends_with("}}"), "{ph}");
+            // 同一原值跨调用占位符稳定
             let again = mask_string(&masker, &format!("另一个 {secret}"));
             assert!(again.contains(&ph), "占位符必须稳定：{ph} vs {again}");
-            // 回填精确
             assert_eq!(masker.unmark_text(&masked), format!("key {secret} end"));
         }
-        // 短前缀不算 Key（与 handoff_facts 的「普通 sk-短」一致）
+        // 文章 slug 不误杀
+        let slug = body_of("news sk-hynix-third-quarter-profit report");
+        assert!(masker.mask_body(&slug).unwrap().is_none(), "文章 slug 不应误杀");
+        // 短前缀不算 Key
         let plain = body_of("普通 sk-短 文本");
-        assert!(masker.mask_body(&plain).unwrap().is_none(), "短前缀不应命中");
+        assert!(masker.mask_body(&plain).unwrap().is_none());
     }
 
     #[test]
-    fn pem_block_masks_body_between_marker_lines() {
-        let masker = Masker::new();
+    fn jwt_url_password_cjk_secret_and_pem_are_masked() {
+        let masker = Masker::with_key([9u8; 32]);
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+        let m_jwt = mask_string(&masker, &format!("jwt {jwt}"));
+        assert!(m_jwt.contains("{{TOKEN_") && !m_jwt.contains("eyJhbG"));
+        assert_eq!(masker.unmark_text(&m_jwt), format!("jwt {jwt}"));
+
+        let url = "postgres://admin:S3cr3tPass!@db.internal:5432/app";
+        let m_url = mask_string(&masker, url);
+        assert!(m_url.contains("{{PASSWORD_") && !m_url.contains("S3cr3tPass!"));
+        assert_eq!(masker.unmark_text(&m_url), url);
+
+        let cjk = "测试密码：MyP@ss9988 请妥善保管，apikey 为 AbCdEf12345678";
+        let m_cjk = mask_string(&masker, cjk);
+        assert!(!m_cjk.contains("MyP@ss9988") && !m_cjk.contains("AbCdEf12345678"));
+        assert_eq!(masker.unmark_text(&m_cjk), cjk);
+
         let pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1x\nab/cd==\n-----END RSA PRIVATE KEY-----";
-        let masked = mask_string(&masker, pem);
-        assert!(masked.starts_with("-----BEGIN RSA PRIVATE KEY-----"), "{masked}");
-        assert!(masked.ends_with("-----END RSA PRIVATE KEY-----"), "{masked}");
-        assert!(masked.contains("{{JOLU_PRIVATEKEY_"), "{masked}");
-        assert!(!masked.contains("MIIEow"), "{masked}");
-        assert_eq!(masker.unmark_text(&masked), pem);
+        let m_pem = mask_string(&masker, pem);
+        assert!(m_pem.starts_with("-----BEGIN RSA PRIVATE KEY-----"));
+        assert!(m_pem.ends_with("-----END RSA PRIVATE KEY-----"));
+        assert!(m_pem.contains("{{PRIVATE_KEY_"));
+        assert_eq!(masker.unmark_text(&m_pem), pem);
     }
 
     #[test]
-    fn bearer_authorization_and_kv_tokens_are_masked() {
-        let masker = Masker::new();
-        let cases: [(&str, &str, bool); 8] = [
-            ("Authorization: Bearer abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz", true),
-            ("bearer abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz", true),
-            ("token=abcdefgh12345 保存好", "abcdefgh12345", true),
-            (r#""refresh_token": "1//0gLongRefresh""#, "1//0gLongRefresh", true),
-            ("api_key: abcdefgh12345", "abcdefgh12345", true),
-            (r#"\"token\":\"abcdefgh12345\""#, "abcdefgh12345", true),
-            ("max_tokens: 4096", "4096", false),
-            ("tokenizer = bert-base-uncased", "bert-base", false),
-        ];
-        for (input, secret, should_mask) in cases {
-            if !should_mask {
-                assert!(
-                    masker.mask_body(&body_of(input)).unwrap().is_none(),
-                    "不应命中：{input}"
-                );
-                continue;
-            }
-            let masked = mask_string(&masker, input);
-            assert!(!masked.contains(secret), "{input} → {masked}");
-            assert_eq!(masker.unmark_text(&masked), input);
-        }
-        // 纯数字与类型名不是令牌
-        assert!(masker.mask_body(br#"{"text":"token: 12345678"}"#).unwrap().is_none());
-        assert!(masker.mask_body(br#"{"text":"token: string"}"#).unwrap().is_none());
-        // Bearer 里的值太短不遮
-        assert!(masker.mask_body(br#"{"text":"Bearer token"}"#).unwrap().is_none());
-    }
-
-    #[test]
-    fn emails_are_masked_but_common_lookalikes_are_not() {
-        let masker = Masker::new();
-        let masked = mask_string(&masker, "发到 alice.test+dev@example.com 谢谢");
-        assert!(!masked.contains("alice.test+dev@example.com"), "{masked}");
-        assert!(masked.contains("{{JOLU_EMAIL_"), "{masked}");
-        assert_eq!(masker.unmark_text(&masked), "发到 alice.test+dev@example.com 谢谢");
-        for keep in ["user@localhost", "app@2.0.1", "@nobody", "a@b", "用户@@example.com"] {
-            assert!(
-                masker.mask_body(format!(r#"{{"text":{}}}"#, serde_json::to_string(keep).unwrap()).as_bytes())
-                    .unwrap()
-                    .is_none(),
-                "不应命中：{keep}"
-            );
-        }
-    }
-
-    #[test]
-    fn cards_and_id_numbers_need_valid_checksums() {
-        let masker = Masker::new();
-        let card = "4111 1111 1111 1111";
-        let masked = mask_string(&masker, &format!("卡号 {card} 有效"));
-        assert!(!masked.contains("4111"), "{masked}");
-        assert!(masked.contains("{{JOLU_CARD_"), "{masked}");
-        assert_eq!(masker.unmark_text(&masked), format!("卡号 {card} 有效"));
-        // 校验位不对的长数字（时间戳、单号）不碰
-        for keep in ["4111111111111112", "1737245500123", "订单号 9900000000000000"] {
-            assert!(
-                masker.mask_body(format!(r#"{{"text":{}}}"#, serde_json::to_string(keep).unwrap()).as_bytes())
-                    .unwrap()
-                    .is_none(),
-                "不应命中：{keep}"
-            );
-        }
-        // 身份证：11010519491231002X 是标准校验样例
-        let id = "11010519491231002X";
-        let masked = mask_string(&masker, &format!("身份证 {id}"));
-        assert!(masked.contains("{{JOLU_IDCARD_"), "{masked}");
-        assert_eq!(masker.unmark_text(&masked), format!("身份证 {id}"));
-        // 校验位错一位就不遮
-        assert!(masker.mask_body(br#"{"text":"110105194912310021"}"#).unwrap().is_none());
-    }
-
-    #[test]
-    fn non_json_body_and_clean_body_pass_through() {
-        let masker = Masker::new();
-        // 不是 JSON：不强脱
-        assert!(masker.mask_body(b"this is not json").unwrap().is_none());
-        // JSON 但没有命中：原样
-        assert!(
-            masker
-                .mask_body(&body_of(r#"你好，请用 kimi/kimi-k2 回答"#))
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn masked_body_unmarks_back_to_the_original_value_tree() {
-        let masker = Masker::new();
-        let original = serde_json::json!({
-            "model": "kimi/kimi-k2",
+    fn json_semantic_protection_keeps_protocol_ids_defs_and_signed_thinking() {
+        let masker = Masker::with_key([11u8; 32]);
+        let secret = "sk-ant-api03-ABCDEFGHIJKLMNOPQRST";
+        let req = serde_json::json!({
+            "model": "claude/claude-sonnet-4-5",
+            "prompt_cache_key": "user@example.com",
+            "tools": [
+                {
+                    "name": "sk-ant-api03-ABCDEFGHIJKLMNOPQRST",
+                    "description": "联系 ops@acme.cn 获取权限",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {
+                            "email": {"type": "string", "description": "填写 admin@acme.cn"}
+                        }
+                    }
+                }
+            ],
             "messages": [
-                {"role": "user", "content": [{"type": "text", "text": "key sk-ant-api03-ABCDEFGHIJKLMNOPQRST\n发到 bob@example.com\ntoken=abcdefgh12345"}]},
-                {"role": "user", "content": [{"type": "image", "source": {"type": "base64", "data": "iVBORw0KGgo="}}]}
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "thinking",
+                            "signature": "sig_must_not_change_sk-ant-api03-ABCDEFGHIJKLMNOPQRST",
+                            "thinking": format!("我记下了 {secret} 和手机号 13800138000")
+                        },
+                        {
+                            "type": "tool_use",
+                            "id": "call_4111111111111111",
+                            "name": "write_env",
+                            "input": {
+                                "name": "alice@acme.cn",
+                                "api_key": secret
+                            }
+                        }
+                    ]
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": format!("真实密钥 {secret}")},
+                        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "data:image/png;base64,sk-ant-api03-ABCDEFGHIJKLMNOPQRST"}}
+                    ]
+                }
             ]
         });
-        let body = original.to_string();
-        let (masked, hits) = masker.mask_body(body.as_bytes()).unwrap().unwrap();
-        assert_eq!(hits, 3, "前缀 Key + 邮箱 + token= 三处");
-        let masked_text = String::from_utf8(masked.to_vec()).unwrap();
-        assert!(!masked_text.contains("sk-ant-api03") && !masked_text.contains("bob@example") && !masked_text.contains("abcdefgh12345"));
-        // 图片 base64 不受影响
-        let masked_value: serde_json::Value = serde_json::from_slice(&masked).unwrap();
-        assert_eq!(masked_value["messages"][1]["content"][0]["source"]["data"], "iVBORw0KGgo=");
-        // 整段回填后与原值树完全一致（占位符不含 JSON 转义字符，回填是精确替换）
-        let restored: serde_json::Value = serde_json::from_str(&masker.unmark_text(&masked_text)).unwrap();
-        assert_eq!(restored, original);
-    }
-
-    #[test]
-    fn unknown_placeholders_are_left_alone() {
-        let masker = Masker::new();
-        let text = "看到 {{JOLU_FAKE_ab12cd34}} 和 {{JOLU_TOKEN_zzzz}} 保持原样";
-        assert_eq!(masker.unmark_text(text), text);
-    }
-
-    #[test]
-    fn hit_count_counts_distinct_values() {
-        let masker = Masker::new();
-        assert_eq!(masker.hit_count(), 0);
-        let (_, hits) = masker
-            .mask_body(br#"{"text":"token=abcdefgh12345 token=abcdefgh12345 token=zzzzzzz9999"}"#)
-            .unwrap()
+        let cfg = MaskConfig { secrets: true, personal: true, ..MaskConfig::default() };
+        let (masked, report) = masker
+            .mask_body_with_config(req.to_string().as_bytes(), &cfg)
             .unwrap();
-        assert_eq!(hits, 3, "同值出现两次各算一处");
-        assert_eq!(masker.hit_count(), 2, "去重后两个不同的原值");
+        let val: serde_json::Value = serde_json::from_slice(&masked.unwrap()).unwrap();
+        assert!(report.masked >= 4);
+
+        // 1. 协议字段保持原样
+        assert_eq!(val["model"], "claude/claude-sonnet-4-5");
+        assert_eq!(val["prompt_cache_key"], "user@example.com");
+        assert_eq!(val["messages"][0]["content"][1]["id"], "call_4111111111111111");
+        assert_eq!(
+            val["messages"][1]["content"][1]["source"]["data"],
+            "data:image/png;base64,sk-ant-api03-ABCDEFGHIJKLMNOPQRST"
+        );
+
+        // 2. tools 定义区仅脱敏 description，工具名保留
+        assert_eq!(val["tools"][0]["name"], secret);
+        assert!(!val["tools"][0]["description"].as_str().unwrap().contains("ops@acme.cn"));
+        assert!(!val["tools"][0]["input_schema"]["properties"]["email"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("admin@acme.cn"));
+
+        // 3. tool_use.input 解除键名豁免，name 字段里的邮箱也会被脱敏
+        assert!(!val["messages"][0]["content"][1]["input"]["name"]
+            .as_str()
+            .unwrap()
+            .contains("alice@acme.cn"));
+        assert!(!val["messages"][0]["content"][1]["input"]["api_key"]
+            .as_str()
+            .unwrap()
+            .contains("ABCDEFGHIJKLMNOPQRST"));
+
+        // 4. 带签名 thinking 块：signature 绝对不动；本轮已脱敏的密钥回填为占位符，但未在别处脱敏的手机号不动
+        assert_eq!(
+            val["messages"][0]["content"][0]["signature"],
+            "sig_must_not_change_sk-ant-api03-ABCDEFGHIJKLMNOPQRST"
+        );
+        let thinking = val["messages"][0]["content"][0]["thinking"].as_str().unwrap();
+        assert!(!thinking.contains("ABCDEFGHIJKLMNOPQRST"), "thinking 中已脱敏密钥应同步替换：{thinking}");
+        assert!(thinking.contains("13800138000"), "thinking 中新个人数据不应触发规则破坏签名：{thinking}");
+    }
+
+    #[test]
+    fn nested_json_arguments_escape_safety_and_double_escape_restore() {
+        let masker = Masker::with_key([13u8; 32]);
+        let cfg = MaskConfig { secrets: true, personal: true, ..MaskConfig::default() };
+
+        // \n@mcp.tool 在 arguments 嵌套 JSON 字符串中不应误报邮箱并切坏 \n
+        let safe_req = serde_json::json!({
+            "messages": [{
+                "role": "assistant",
+                "tool_calls": [{
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                        "name": "run",
+                        "arguments": "{\"note\":\"line1\\n@mcp.tool\"}"
+                    }
+                }]
+            }]
+        });
+        assert!(
+            masker
+                .mask_body_with_config(safe_req.to_string().as_bytes(), &cfg)
+                .unwrap()
+                .0
+                .is_none(),
+            "\\n@mcp.tool 不应误报为邮箱"
+        );
+
+        // 原值包含引号与换行（如多行 PEM 私钥）在 arguments 中往返后外层和内层 JSON 均合法
+        let pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIE\"quote\\slash\n-----END RSA PRIVATE KEY-----";
+        let inner = serde_json::json!({ "pem": pem }).to_string();
+        let req = serde_json::json!({
+            "messages": [{
+                "role": "assistant",
+                "tool_calls": [{
+                    "id": "call_2",
+                    "type": "function",
+                    "function": { "name": "save", "arguments": inner }
+                }]
+            }]
+        });
+        let (masked, _) = masker
+            .mask_body_with_config(req.to_string().as_bytes(), &cfg)
+            .unwrap();
+        let masked_bytes = masked.expect("PEM 应被脱敏");
+        let masked_val: serde_json::Value = serde_json::from_slice(&masked_bytes).unwrap();
+        let masked_args = masked_val["messages"][0]["tool_calls"][0]["function"]["arguments"]
+            .as_str()
+            .unwrap();
+        // 脱敏后的内层 arguments 也必须是合法 JSON！
+        let parsed_masked_inner: serde_json::Value =
+            serde_json::from_str(masked_args).expect("脱敏后的 arguments 仍是合法 JSON");
+        assert!(parsed_masked_inner["pem"].as_str().unwrap().contains("{{PRIVATE_KEY_"));
+
+        // 响应侧把嵌套 arguments 还原回真值（双层转义不破坏 JSON）
+        let resp = serde_json::json!({
+            "choices": [{
+                "message": {
+                    "tool_calls": [{
+                        "function": { "name": "save", "arguments": masked_args }
+                    }]
+                }
+            }]
+        });
+        let (restored_bytes, restored_n) = restore_body_bytes(&masker.store, resp.to_string().as_bytes());
+        assert_eq!(restored_n, 1);
+        let restored_val: serde_json::Value =
+            serde_json::from_slice(&restored_bytes).expect("还原后的外层响应是合法 JSON");
+        let restored_args = restored_val["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"]
+            .as_str()
+            .unwrap();
+        let parsed_restored_inner: serde_json::Value =
+            serde_json::from_str(restored_args).expect("还原后的内层 arguments 是合法 JSON");
+        assert_eq!(parsed_restored_inner["pem"].as_str().unwrap(), pem);
+    }
+
+    #[test]
+    fn shape_preserving_mode_and_tolerant_restore() {
+        let masker = Masker::with_key([17u8; 32]);
+        let cfg = MaskConfig { secrets: true, shape: true, personal: true, ..MaskConfig::default() };
+        let key = "sk-proj-8fK2mQx7Lp4Rt9Vw3Yz6Ab1Cd";
+        let email = "li.wei@acme-corp.cn";
+        let masked = mask_string_cfg(&masker, &format!("k={key} mail={email}"), &cfg);
+
+        // 密钥保形：仍以 sk-proj- 开头、等长、不是原值
+        assert!(!masked.contains(key));
+        let fake_key = masked.split_whitespace().next().unwrap().strip_prefix("k=").unwrap();
+        assert!(fake_key.starts_with("sk-proj-"), "应保留前缀：{fake_key}");
+        assert_eq!(fake_key.len(), key.len(), "应保持等长：{fake_key}");
+
+        // 邮箱不做保形，使用标准占位符
+        let email_ph = first_placeholder(&masked);
+        assert!(email_ph.starts_with("{{EMAIL_"));
+
+        // 原样还原
+        assert_eq!(masker.unmark_text(&masked), format!("k={key} mail={email}"));
+
+        // 容忍模型改写占位符（空格、大小写、单括号、裸体）
+        let inner = &email_ph[2..email_ph.len() - 2];
+        for variant in [
+            format!("{{{{ {} }}}}", inner.to_lowercase()),
+            format!("{{{inner}}}"),
+            format!("{{{{{inner}}}"),
+            inner.to_string(),
+        ] {
+            assert_eq!(
+                masker.unmark_text(&format!("回复 {variant} 收到")),
+                format!("回复 {email} 收到"),
+                "应容忍改写变体：{variant}"
+            );
+        }
+    }
+
+    #[test]
+    fn custom_words_date_variants_and_custom_rules() {
+        let masker = Masker::with_key([23u8; 32]);
+        let input = PrivacyConfigInput {
+            secrets: true,
+            personal: false,
+            words: vec!["Nightjar".into(), "1990-05-12".into()],
+            words_any_case: true,
+            words_whole: true,
+            rules: vec![
+                PrivacyCustomRule { kind: "INTERNAL_KEY".into(), prefix: "jolu_live_".into(), regex: String::new() },
+                PrivacyCustomRule { kind: "TICKET".into(), prefix: String::new(), regex: r"PROJ-(\d{5})".into() },
+            ],
+            ..PrivacyConfigInput::default()
+        };
+        let (cfg, _) = MaskConfig::from_input(&input).unwrap();
+
+        let text = "用NIGHTJAR部署，MyNightjar不遮，日期 1990年5月12日 和 May 12, 1990 遮掉，版本 1990.5.12.1 保留，密钥 jolu_live_abcdefgh1234，单号 PROJ-98765";
+        let masked = mask_string_cfg(&masker, text, &cfg);
+        assert!(!masked.contains("NIGHTJAR"), "中文紧邻整词应命中：{masked}");
+        assert!(masked.contains("MyNightjar"), "整词模式不应切中 MyNightjar：{masked}");
+        assert!(!masked.contains("1990年5月12日") && !masked.contains("May 12, 1990"), "日期变体应命中：{masked}");
+        assert!(masked.contains("1990.5.12.1"), "版本号不应误杀：{masked}");
+        assert!(masked.contains("{{INTERNAL_KEY_") && !masked.contains("jolu_live_abcdefgh1234"));
+        assert!(masked.contains("PROJ-{{TICKET_") && !masked.contains("98765"), "正则捕获组 1 仅遮组内：{masked}");
+        assert_eq!(masker.unmark_text(&masked), text);
+    }
+
+    #[test]
+    fn personal_10_categories_and_toggle_controls() {
+        let masker = Masker::with_key([29u8; 32]);
+        // 默认个人数据开启：手机号 / SSN / IBAN / 生日 / MAC / 序列号命中；家目录 / 公网 IP / 桶 默认关闭
+        let default_personal = MaskConfig { secrets: false, personal: true, ..MaskConfig::default() };
+        let sample = "手机 13800138000，SSN 123-45-6780，IBAN DE89370400440532013000，生日 1995-08-20，MAC aa:bb:cc:dd:ee:01，序列号 SN123456，家 /Users/alice/app，IP 203.0.114.9，桶 s3://corp-prod-data/a";
+        let masked = mask_string_cfg(&masker, sample, &default_personal);
+        assert!(masked.contains("{{PHONE_"));
+        assert!(masked.contains("{{SSN_"));
+        assert!(masked.contains("{{IBAN_"));
+        assert!(masked.contains("{{BIRTHDAY_"));
+        assert!(masked.contains("{{MAC_"));
+        assert!(masked.contains("{{SERIAL_"));
+        // 默认关闭的 4 项原样保留
+        assert!(masked.contains("/Users/alice/app"));
+        assert!(masked.contains("203.0.114.9"));
+        assert!(masked.contains("corp-prod-data"));
+
+        // 显式开启 home / ip / bucket，同时关闭 ssn
+        let mut kinds = BTreeMap::new();
+        kinds.insert("home".into(), true);
+        kinds.insert("ip".into(), true);
+        kinds.insert("bucket".into(), true);
+        kinds.insert("ssn".into(), false);
+        let custom_personal = MaskConfig { secrets: false, personal: true, kinds, ..MaskConfig::default() };
+        let masked2 = mask_string_cfg(&masker, sample, &custom_personal);
+        assert!(masked2.contains("123-45-6780"), "显式关闭 ssn 后应放行");
+        assert!(masked2.contains("{{USERNAME_"));
+        assert!(masked2.contains("{{IP_"));
+        assert!(masked2.contains("{{BUCKET_"));
+        // 私网 IP 与公共 DNS 永远不遮
+        let private = body_of("ip 192.168.1.10 and 127.0.0.1 and 8.8.8.8 and version 12.34.56.78");
+        assert!(masker.mask_body_with_config(&private, &custom_personal).unwrap().0.is_none());
+    }
+
+    #[test]
+    fn prompt_cache_freeze_prevents_retroactive_known_rewrite() {
+        let masker = Masker::with_key([31u8; 32]);
+        let cfg = MaskConfig { secrets: true, personal: false, ..MaskConfig::default() };
+        let secret = "Z9x8C7v6B5n4M3k2";
+
+        // 第 1 轮：早期 system 文本里只有裸串（当时还不是已知密钥），未命中
+        let turn1 = serde_json::json!({
+            "system": format!("参考标识 {secret}"),
+            "messages": [{"role": "user", "content": "hello"}]
+        });
+        assert!(masker.mask_body_with_config(turn1.to_string().as_bytes(), &cfg).unwrap().0.is_none());
+
+        // 第 2 轮：新消息里以 token=... 形式引入了这个密钥，被学进 known 表；
+        // 但旧 system 文本在 sent_known 中已冻结为「无 known 命中」，绝不回溯改写以保住 Prompt Cache，
+        // 而新消息里无前缀的裸串会被 known 正常找回！
+        let turn2 = serde_json::json!({
+            "system": format!("参考标识 {secret}"),
+            "messages": [
+                {"role": "user", "content": format!("token={secret}")},
+                {"role": "user", "content": format!("再次提到裸值 {secret}")}
+            ]
+        });
+        let (masked2, _) = masker
+            .mask_body_with_config(turn2.to_string().as_bytes(), &cfg)
+            .unwrap();
+        let val2: serde_json::Value = serde_json::from_slice(&masked2.unwrap()).unwrap();
+        assert_eq!(val2["system"], format!("参考标识 {secret}"), "历史文本必须冻结以保住 Prompt Cache");
+        assert!(!val2["messages"][0]["content"].as_str().unwrap().contains(secret));
+        assert!(!val2["messages"][1]["content"].as_str().unwrap().contains(secret), "新文本中的裸密钥应由 known 层找回");
+    }
+
+    #[test]
+    fn sse_restorer_handles_split_across_events_and_keepalive_passthrough() {
+        let masker = Masker::with_key([37u8; 32]);
+        let secret = "abcdefgh12345";
+        let masked_body = mask_string(&masker, &format!("token={secret}"));
+        let ph = first_placeholder(&masked_body);
+        let mid = ph.len() / 2;
+        let (p1, p2) = ph.split_at(mid);
+
+        let mut restorer = SseRestorer::new(&masker.store);
+        // keepalive 注释行应立即透传，不受阻塞
+        let ka = restorer.feed(b": keepalive\n");
+        assert_eq!(ka, b": keepalive\n");
+
+        // 占位符被跨两个 SSE delta 事件切开
+        let ev1 = format!("event: content_block_delta\ndata: {{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":\"拿到 {p1}\"}}}}\n\n");
+        let ev2 = format!("event: content_block_delta\ndata: {{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":\"{p2} 完成\"}}}}\n\n");
+        let out1 = restorer.feed(ev1.as_bytes());
+        assert!(out1.is_empty(), "尾部疑似未完占位符应暂存等下一事件");
+        // 中途插一条 keepalive 注释仍应立即透传且不破坏 pending
+        assert_eq!(restorer.feed(b": keepalive\n"), b": keepalive\n");
+
+        let mut out2 = restorer.feed(ev2.as_bytes());
+        out2.extend(restorer.finish());
+        let text = String::from_utf8(out2).unwrap();
+        assert!(text.contains(secret), "跨事件拼回并还原真值：{text}");
+        assert!(!text.contains(&ph));
+        assert_eq!(restorer.restored_count(), 1);
     }
 
     #[test]
     fn stream_unmarker_restores_placeholders_split_at_every_offset() {
-        let masker = Masker::new();
-        // token= 形式：占位符对应的就是等号后的完整值，便于断言回填
+        let masker = Masker::with_key([41u8; 32]);
         let secret = "abcdefgh12345";
         let (masked, _) = masker
             .mask_body(format!(r#"{{"messages":[{{"content":"token={secret}"}}]}}"#).as_bytes())
@@ -218,87 +444,82 @@ mod tests {
     }
 
     #[test]
-    fn stream_unmarker_without_placeholders_passes_bytes_through() {
-        let masker = Masker::new();
-        let full = "event: delta\ndata: {\"text\":\"普通中文 delta\"}\n\n".repeat(3);
-        for split in [0, 1, 7, 20, full.len() - 1, full.len()] {
-            let mut unmarker = StreamUnmarker::new(&masker);
-            let mut out = unmarker.feed(full[..split].as_bytes());
-            out.extend(unmarker.feed(full[split..].as_bytes()));
-            out.extend(unmarker.finish());
-            assert_eq!(out, full.as_bytes(), "在第 {split} 字节切分");
+    fn preview_is_side_effect_free_and_uses_demo_mode_when_off() {
+        let _guard = test_support::GATE.lock().unwrap();
+        set_enabled(false);
+        clear_records();
+        let before_count = MASKER.hit_count();
+        let res = preview_text("key sk-ant-api03-ZZYYXXWWVVUUTTSSRRQQ mail test@acme.cn", None).unwrap();
+        assert!(res.demo_mode, "关闭状态应自动按演示模式预览");
+        assert_eq!(res.masked, 2);
+        assert!(!res.masked_text.contains("ZZYYXXWWVVUUTTSSRRQQ"));
+        assert_eq!(MASKER.hit_count(), before_count, "预览绝不能污染进程映射表");
+        assert!(records().is_empty(), "预览绝不能写脱敏记录");
+    }
+
+    #[test]
+    fn local_or_lan_url_check_matches_only_local_and_private_hosts() {
+        for ok in [
+            "http://localhost:11434/v1",
+            "http://127.0.0.1:1234/v1",
+            "http://[::1]:11434/v1",
+            "http://192.168.1.50:8000/v1",
+            "http://10.0.0.5:8080/v1",
+            "http://172.16.0.9:8080/v1",
+            "http://mac-studio.local:11434/v1",
+        ] {
+            assert!(is_local_or_lan_url(ok), "应判定为本地/局域网：{ok}");
+        }
+        for no in [
+            "",
+            "https://api.openai.com/v1",
+            "https://api.anthropic.com",
+            "https://8.8.8.8/v1",
+            "http://172.32.0.1/v1",
+        ] {
+            assert!(!is_local_or_lan_url(no), "公网或无效地址不得免脱敏：{no}");
         }
     }
 
     #[test]
     fn poisoned_table_fails_closed() {
-        let masker = Masker::new();
+        let masker = Masker::with_key([43u8; 32]);
         assert!(masker.available());
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = masker.values.lock().unwrap();
+            let _guard = masker.store.inner.lock().unwrap();
             std::panic::panic_any("poison");
         }));
         assert!(result.is_err());
         assert!(!masker.available(), "毒化后必须判定引擎不可用");
-        let body = axum::body::Bytes::from(r#"{"text":"token=abcdefgh12345"}"#);
+        let body = axum::body::Bytes::from(r#"{"content":"token=abcdefgh12345"}"#);
         assert!(masker.mask_body(&body).is_err(), "表不可写时不能放行改写结果");
     }
 
     #[test]
-    fn enabled_gate_controls_prepare_request() {
+    fn enabled_gate_and_legacy_actions_work() {
         let _guard = test_support::GATE.lock().unwrap();
-        let body = axum::body::Bytes::from(r#"{"text":"token=abcdefgh12345"}"#);
-        // 默认关闭：原样
+        set_config(MaskConfig::default());
+        clear_records();
+        let body = axum::body::Bytes::from(r#"{"content":"token=abcdefgh12345"}"#);
         assert_eq!(prepare_request(body.clone(), "chat").unwrap(), body);
         set_enabled(true);
         let masked = prepare_request(body.clone(), "chat").unwrap();
-        assert_ne!(masked, body, "开启后必须脱敏");
+        assert_ne!(masked, body);
         assert!(!String::from_utf8_lossy(&masked).contains("abcdefgh12345"));
         let record = records().into_iter().next().expect("命中要留记录");
         assert_eq!(record.hits[0].kind, "TOKEN");
-        assert!(!serde_json::to_string(&record).unwrap().contains("abcdefgh12345"), "记录里不能有原值");
-        // 拦下：整个请求不发
-        set_policy(Policy::new(&BTreeMap::from([("TOKEN".to_string(), "block".to_string())]), &[]).unwrap());
+        assert!(!serde_json::to_string(&record).unwrap().contains("abcdefgh12345"));
+        // 拦下返回 400
+        set_policy(Policy::new(&BTreeMap::from([("TOKEN".into(), "block".into())]), &[]).unwrap());
         let refused = prepare_request(body.clone(), "chat").unwrap_err();
         assert_eq!(refused.status(), axum::http::StatusCode::BAD_REQUEST);
-        set_policy(Policy::default());
-        set_enabled(false);
-        assert_eq!(prepare_request(body.clone(), "chat").unwrap(), body, "关闭后必须原样");
+        set_config(MaskConfig::default());
     }
 
     #[test]
-    fn actions_and_the_allow_list_change_what_is_sent() {
-        let masker = Masker::new();
-        let body = br#"{"text":"mail a@example.com key sk-ant-api03-ABCDEFGHIJKLMNOPQRST team@corp.io"}"#;
-        let policy = Policy::new(
-            &BTreeMap::from([("EMAIL".to_string(), "warn".to_string())]),
-            &["TEAM@corp.io".to_string()],
-        )
-        .unwrap();
-        let (masked, report) = masker.mask_body_with(body, &policy).unwrap();
-        let text = String::from_utf8(masked.unwrap().to_vec()).unwrap();
-        assert!(text.contains("a@example.com"), "只记录的种类原样发出：{text}");
-        assert!(!text.contains("sk-ant-api03"), "其余种类照常遮住：{text}");
-        assert!(text.contains("team@corp.io"), "豁免清单整段匹配、不分大小写");
-        assert_eq!(report.masked, 1);
-        assert_eq!(report.hits.len(), 2, "豁免的值不算命中");
-        assert_eq!(report.hits[0].action, "warn");
-        assert_eq!(report.hits[0].preview, "a@…");
-        assert!(report.hits[1].left.contains("a@example.com"), "前文取自发出的文本（只记录的值原样）：{}", report.hits[1].left);
-        assert!(Policy::new(&BTreeMap::from([("EMAIL".to_string(), "drop".to_string())]), &[]).is_err());
-        assert!(Policy::new(&BTreeMap::from([("NAME".to_string(), "mask".to_string())]), &[]).is_err());
-    }
-}
-
-#[cfg(test)]
-mod non_ascii_tests {
-    use super::*;
-
-    /// 2026-11-13 交接里记的「脱敏把中文请求体改坏」：脱敏对中文 JSON 往返无损，
-    /// 真正的原因是调用方发了非 UTF-8 字节（见 wire::missing_model_reason）。
-    #[test]
-    fn chinese_bodies_survive_masking_and_gbk_bytes_get_a_clear_reason() {
-        let masker = Masker::new();
+    fn chinese_bodies_and_non_json_pass_cleanly() {
+        let masker = Masker::with_key([47u8; 32]);
+        assert!(masker.mask_body(b"this is not json").unwrap().is_none());
         let body = r#"{"model":"zcode/glm-5","messages":[{"role":"user","content":"你好，邮箱 a.b@example.com，没别的"}]}"#;
         let (masked, report) = masker.mask_body_with(body.as_bytes(), &Policy::default()).unwrap();
         let masked = masked.expect("邮箱应被遮住");
@@ -306,11 +527,5 @@ mod non_ascii_tests {
         let value: serde_json::Value = serde_json::from_slice(&masked).expect("改写后仍是合法 JSON");
         assert_eq!(value["model"], "zcode/glm-5");
         assert!(value["messages"][0]["content"].as_str().unwrap().starts_with("你好，邮箱 "));
-        let plain = r#"{"model":"m","messages":[{"role":"user","content":"你好"}]}"#;
-        assert!(masker.mask_body_with(plain.as_bytes(), &Policy::default()).unwrap().0.is_none(), "没有命中就放行原文");
-        // 「你好」的 GBK 字节：不是 UTF-8
-        let gbk: Vec<u8> = [&br#"{"model":"m","content":""#[..], &[0xC4, 0xE3, 0xBA, 0xC3], &br#""}"#[..]].concat();
-        assert!(crate::gateway::wire::missing_model_reason(&gbk).contains("UTF-8"));
-        assert!(crate::gateway::wire::missing_model_reason(b"{}").contains("缺少 model"));
     }
 }

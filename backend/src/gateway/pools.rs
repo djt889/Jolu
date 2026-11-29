@@ -285,6 +285,7 @@ pub fn vendor_display_name(pool_slug: &str, platform: &str, fallback_name: &str)
         "siliconflow" => "SiliconFlow".into(),
         "groq" => "Groq".into(),
         "ollama" => "Ollama".into(),
+        "croli" => "Croli".into(),
         "lmstudio" => "LM Studio".into(),
         _ if platform != "custom" => platform.to_string(),
         _ => fallback_name.to_string(),

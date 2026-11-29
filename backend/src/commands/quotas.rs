@@ -214,6 +214,10 @@ pub(crate) async fn connection_quota(app: tauri::AppHandle, db: State<'_, Db>, i
                 let base = c.base_url.as_deref().unwrap_or_default();
                 if c.platform == "ollama" {
                     crate::ollama_quota::api_quota(base, &secret)
+                } else if c.platform == "croli" {
+                    quota::QuotaState::Unsupported {
+                        reason: "Croli 纯 API Key 模式不读取积分额度，模型调用不受影响；如需查看积分请使用「订阅」方式导入本机登录态".into(),
+                    }
                 } else if coding_plan::detect_provider(base).is_some() {
                     // 套餐供应商优先于 sub2api 网关：按 base_url 域名识别（智谱/Kimi/MiniMax 等）
                     coding_plan::coding_plan_quota(base, &secret)
@@ -421,6 +425,11 @@ pub(crate) async fn connection_balance(app: tauri::AppHandle, db: State<'_, Db>,
     if c.platform == "ollama" && c.kind == "api" {
         return Ok(quota::BalanceState::Unsupported {
             reason: "Ollama Cloud 的套餐与已购额度在额度窗口中展示，不走通用钱包余额。".into(),
+        });
+    }
+    if c.platform == "croli" && c.kind == "api" {
+        return Ok(quota::BalanceState::Unsupported {
+            reason: "Croli 纯 API Key 模式不提供余额查询；如需查看积分请使用「订阅」方式导入本机登录态。".into(),
         });
     }
     // 自定义供应商复用同源余额适配器；本机订阅平台没有通用钱包余额。

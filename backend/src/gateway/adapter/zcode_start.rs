@@ -3,8 +3,8 @@
 //! api.z.ai 会返回 429/1113「余额不足或无资源包」（个人 Coding Plan 才有资源包）。
 //!
 //! ⚠ 供应商把 Start Plan 限制为「长得像 ZCode 客户端自己的请求」：请求体要按
-//! ZCode 3.17.2 的样式「着装」（[`dress`]——系统提示三块逐字节一致、metadata.user_id、
-//! cache_control 位置），请求头要带 ZCode 的 UA / App 版本 / 设备号。这是与厂商风控的
+//! ZCode 4.0.0 的样式「着装」（[`dress`]——系统提示三块与缓存断点对齐、用户侧环境/日期提醒、
+//! metadata.user_id），请求头要带 ZCode 的 UA / App 版本 / 设备号。这是与厂商风控的
 //! 军备竞赛：ZCode 升级换文案后 [`zcode_start_prompt`] 的常量要同步更新（来源与核对
 //! 方式见该模块头注释）。magpie 为此把 ZCode 退役出主程序交给社区插件维护——Jolu
 //! 保留内置实现时承担同样的跟进义务（见 docs/plans 路线图 P2.1 风险表）。
@@ -27,9 +27,32 @@ fn user_agent() -> String {
     format!("ZCode/{} ai-sdk/anthropic/3.0.81", crate::zcode_quota::app_version())
 }
 
-/// ZCode 客户端注册表里的模型 id 写法（magpie 插件 `MODELS`）。余额桶把模型写成小写
-/// （`glm-5.3-flash`），请求要用这里的写法；不认识的名字按桶里原样保留。
-const KNOWN_MODELS: [&str; 4] = ["GLM-5.3", "GLM-5.3-Flash", "GLM-5.2", "GLM-5-Turbo"];
+/// ZCode 4.0.0 官方 GLM 模型规范 ID 名单（来源 `packages/shared/src/official-glm-model-id.ts`）。
+/// 余额桶把模型写成小写（`glm-5.3-flash`），请求要用这里的规范写法；不认识的名字按桶里原样保留。
+const KNOWN_MODELS: &[&str] = &[
+    "GLM-5.3",
+    "GLM-5.3-Flash",
+    "GLM-5V-Turbo",
+    "GLM-5.2",
+    "GLM-5.1",
+    "GLM-5.1-Highspeed",
+    "GLM-5",
+    "GLM-5-Turbo",
+    "GLM-4.7",
+    "GLM-4.7-FlashX",
+    "GLM-4.7-Flash",
+    "GLM-4.6",
+    "GLM-4.5-Air",
+    "GLM-4.5",
+    "GLM-4.6V",
+    "GLM-4.6V-Flash",
+    "GLM-4.6V-FlashX",
+    "GLM-4.1V-Thinking-FlashX",
+    "GLM-4.1V-Thinking-Flash",
+    "GLM-4-FlashX-250414",
+    "GLM-4-Flash-250414",
+    "GLM-4V-Flash",
+];
 
 /// 会话 JWT（`zcodejwttoken` 解密）。Start Plan 的凭据。
 pub(crate) fn jwt_at() -> Option<String> {
@@ -67,25 +90,26 @@ fn today() -> String {
 
 use chrono::Datelike;
 
-/// 第三块的动态段（magpie `environment` 同款；place 为空 = 桌面端无目录分支）。
+/// 运行时环境公告（4.0.0 改为随用户侧 `<system-reminder>` 下发，包含 Desktop 上下文段）。
 fn environment() -> String {
     let lines = vec![
         prompt::ENV_HEADING.to_string(),
         prompt::ENV_INVOKED_LINE.to_string(),
-        // 本机 OS 版本：取不到精确构建号时不影响（该行在第三块，风控重点在前两块）
         format!(" - {}: {}", prompt::ENV_PLATFORM_LABEL, "win32"),
         format!(" - {}: 10.0", prompt::ENV_OS_VERSION_LABEL),
         format!(" - {}", prompt::ENV_UNTRUSTED_NOTE),
     ];
-    lines.join("\n")
+    format!("{}\n\n{}", lines.join("\n"), prompt::DESKTOP_CONTEXT)
 }
 
-/// 把 Messages 请求体「着装」成 ZCode 客户端自己的样子（magpie `dress` 同款移植）。
-///
-/// 关键点：system 必须恰好三块（cliPrefix / 稳定段 / 动态段）——zcode.z.ai 对第四块
-/// 返回 405/3012；agent 自己的系统文本并入第三块；metadata.user_id 承载设备号与
-/// 会话 id（额度缓存按它落地）；工具与消息内容里的 cache_control 位置重排。
+/// 把 Messages 请求体「着装」成 ZCode 4.0.0 客户端的形态：
+/// - `system[0]` 为 CLI 前缀（无 `cache_control`）；
+/// - `system[1]` 为静态段（止于 `# Harness`，带 ephemeral 缓存断点）；
+/// - `system[2]` 为动态段（含 `# Context management`、`# Finishing work`、`# Memory, notes and feedback` 与调用方系统提示，带 ephemeral）；
+/// - 环境公告、模型归属与日期通过首条用户消息的 `<system-reminder>` 下发；
+/// - `metadata.user_id` 按 Anthropic 协议序列化为 JSON 字符串。
 fn dress(body: &mut Value, device: &str, session: &str) {
+    let plain = |t: String| serde_json::json!({"type": "text", "text": t});
     let cached = |t: String| {
         serde_json::json!({"type": "text", "text": t, "cache_control": {"type": "ephemeral"}})
     };
@@ -117,23 +141,38 @@ fn dress(body: &mut Value, device: &str, session: &str) {
     if skill {
         dynamic.push(prompt::SESSION_GUIDANCE.to_string());
     }
-    dynamic.push(environment());
-    if !model.is_empty() {
-        dynamic.push(prompt::POWERED_BY.replace("{provider}", "zai-api").replace("{model}", &model));
-    }
     dynamic.push(prompt::CONTEXT_MANAGEMENT.to_string());
+    dynamic.push(prompt::FINISHING_WORK.to_string());
+    dynamic.push(prompt::MEMORY_NOTES.to_string());
     dynamic.extend(own);
     let dynamic_text = format!("\n\n{}", dynamic.join("\n\n"));
     body["system"] = serde_json::json!([
-        cached(prompt::CLI_PREFIX.to_string()),
+        plain(prompt::CLI_PREFIX.to_string()),
         cached(prompt::STABLE_SECTIONS.to_string()),
         cached(dynamic_text),
     ]);
-    // ZCode 在 agent 消息前放一条日期 user 消息
+    // 4.0.0：环境、模型身份与日期由用户侧 `<system-reminder>` 块宣告
+    let mut reminder_blocks = vec![serde_json::json!({
+        "type": "text",
+        "text": format!("<system-reminder>\n{}\n</system-reminder>", environment())
+    })];
+    if !model.is_empty() {
+        let powered = prompt::POWERED_BY
+            .replace("{provider}", "zai-api")
+            .replace("{model}", &model);
+        reminder_blocks.push(serde_json::json!({
+            "type": "text",
+            "text": format!("<system-reminder>\n{powered}\n</system-reminder>")
+        }));
+    }
     let date_line = prompt::CONTEXT_DATE_LINE.replace("{date}", &today());
+    reminder_blocks.push(serde_json::json!({
+        "type": "text",
+        "text": format!("<system-reminder>\n{date_line}\n</system-reminder>")
+    }));
     let prefix = serde_json::json!({
         "role": "user",
-        "content": [{"type": "text", "text": format!("<system-reminder>{date_line}</system-reminder>")}]
+        "content": reminder_blocks
     });
     if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
         messages.insert(0, prefix);
@@ -177,7 +216,7 @@ fn dress(body: &mut Value, device: &str, session: &str) {
     let meta = body.get("metadata").and_then(Value::as_object).cloned().unwrap_or_default();
     let user_id = serde_json::json!({"device_id": device, "account_uuid": "", "session_id": session});
     let mut metadata = meta;
-    metadata.insert("user_id".into(), user_id);
+    metadata.insert("user_id".into(), Value::String(user_id.to_string()));
     body["metadata"] = Value::Object(metadata);
 }
 
@@ -313,8 +352,8 @@ pub(crate) async fn forward(
     let mut headers = HeaderMap::new();
     headers.insert("content-type", HeaderValue::from_static("application/json"));
     headers.insert("HTTP-Referer", HeaderValue::from_static(ZCODE_SITE));
-    headers.insert("user-agent", HeaderValue::from_str(&user_agent()).unwrap_or_else(|_| HeaderValue::from_static("ZCode/3.17.2 ai-sdk/anthropic/3.0.81")));
-    headers.insert("X-ZCode-App-Version", HeaderValue::from_str(&crate::zcode_quota::app_version()).unwrap_or_else(|_| HeaderValue::from_static("3.17.2")));
+    headers.insert("user-agent", HeaderValue::from_str(&user_agent()).unwrap_or_else(|_| HeaderValue::from_static("ZCode/4.0.0 ai-sdk/anthropic/3.0.81")));
+    headers.insert("X-ZCode-App-Version", HeaderValue::from_str(&crate::zcode_quota::app_version()).unwrap_or_else(|_| HeaderValue::from_static("4.0.0")));
     headers.insert("X-Device-Mid", HeaderValue::from_str(&device).unwrap_or(HeaderValue::from_static("")));
     headers.insert(
         "x-session-id",
@@ -733,6 +772,43 @@ mod tests {
 
     fn balance(plans: Value, balances: Value) -> Value {
         serde_json::json!({ "server_time": 1_000_000i64, "plans": plans, "balances": balances })
+    }
+
+    #[test]
+    fn dress_matches_zcode_4_0_0_system_and_reminder_contract() {
+        let mut body = serde_json::json!({
+            "model": "GLM-5.3",
+            "system": "Caller custom instruction.",
+            "messages": [{"role": "user", "content": "hi"}]
+        });
+        dress(&mut body, "dev-400", "ses-400");
+        let sys = body["system"].as_array().expect("system blocks");
+        assert_eq!(sys.len(), 3);
+        assert_eq!(sys[0]["text"], prompt::CLI_PREFIX);
+        assert!(sys[0].get("cache_control").is_none(), "4.0.0: system[0] carries no cache_control");
+        let stable = sys[1]["text"].as_str().unwrap();
+        assert!(stable.ends_with("Reference code as `file_path:line_number` — it's clickable."));
+        assert!(!stable.contains("# ZCode Desktop Context"), "4.0.0: Desktop Context moved out of system[1]");
+        assert_eq!(sys[1]["cache_control"]["type"], "ephemeral");
+        let dynamic = sys[2]["text"].as_str().unwrap();
+        assert!(dynamic.starts_with("\n\n"));
+        assert!(dynamic.contains("# Finishing work"));
+        assert!(dynamic.contains("# Memory, notes and feedback"));
+        assert!(dynamic.contains("Caller custom instruction."));
+        assert!(!dynamic.contains("# Environment"));
+        assert_eq!(sys[2]["cache_control"]["type"], "ephemeral");
+
+        let reminders = body["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(reminders.len(), 3);
+        assert!(reminders[0]["text"].as_str().unwrap().contains("# Environment"));
+        assert!(reminders[0]["text"].as_str().unwrap().contains("# ZCode Desktop Context"));
+        assert!(reminders[1]["text"].as_str().unwrap().contains("zai-api/GLM-5.3"));
+        assert!(reminders[2]["text"].as_str().unwrap().contains("Today's date is "));
+
+        let uid_str = body["metadata"]["user_id"].as_str().expect("metadata.user_id is JSON string");
+        let uid: Value = serde_json::from_str(uid_str).unwrap();
+        assert_eq!(uid["device_id"], "dev-400");
+        assert_eq!(uid["session_id"], "ses-400");
     }
 
     #[test]

@@ -279,6 +279,12 @@ export interface RouteLogDto {
    * 只在经过分组或确有降级时有值；普通单来源请求为 null。
    */
   decision?: string | null
+  /** 隐私脱敏实际遮蔽处数 */
+  masked_count?: number
+  /** 隐私脱敏仅提醒（warn）处数 */
+  warned_count?: number
+  /** 关联的进程内脱敏记录 ID（供路由流水点击徽章定位） */
+  mask_record_id?: number | null
 }
 
 /** 路由流水的一页（与后端 `RouteLogPage` 一致）。 */

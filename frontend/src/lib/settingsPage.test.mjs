@@ -4,12 +4,13 @@ import {
   SETTINGS_TABS, cleanupCutoffDate, formatBytes, formatCount, importCountsText, importDoneText, parseThreshold, portError, saveState, tabForSection,
 } from "./settingsPage.ts"
 
-test("分类顺序与画板 86 一致", () => {
-  assert.deepEqual(SETTINGS_TABS.map((t) => t.label), ["常规", "外观", "网络与代理", "数据与存储", "通知", "关于与更新"])
+test("分类顺序含独立隐私脱敏分类", () => {
+  assert.deepEqual(SETTINGS_TABS.map((t) => t.label), ["常规", "外观", "网络与代理", "隐私脱敏", "数据与存储", "通知", "关于与更新"])
 })
 
 test("旧分区 id 映射到新分类，认不出的回到常规", () => {
   assert.equal(tabForSection("proxy"), "network")
+  assert.equal(tabForSection("privacy"), "privacy")
   assert.equal(tabForSection("plan"), "general")
   assert.equal(tabForSection("data"), "data")
   assert.equal(tabForSection("appearance"), "appearance")

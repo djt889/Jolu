@@ -30,6 +30,8 @@ pub(crate) struct PoolEntry {
     /// 手动保存的默认模型。
     pub model: Option<String>,
     pub status: String,
+    /// 本机/局域网 API 连接免脱敏标记（运行时仍按数据库与地址复核）。
+    pub unredacted: bool,
 }
 
 impl PoolEntry {
@@ -38,6 +40,30 @@ impl PoolEntry {
         self.account_fp
             .clone()
             .unwrap_or_else(|| format!("id:{}", self.connection_id))
+    }
+
+    /// 只有 API 连接且地址在本机/局域网、并且用户在库里显式开启了 `unredacted` 时才跳过脱敏。
+    pub(crate) fn skips_redaction(&self, db: &Mutex<rusqlite::Connection>) -> bool {
+        if self.kind != "api" {
+            return false;
+        }
+        let Some(base) = self.base_url.as_deref() else {
+            return false;
+        };
+        if !crate::gateway::mask::is_local_or_lan_url(base) {
+            return false;
+        }
+        db.lock()
+            .ok()
+            .and_then(|conn| {
+                conn.query_row(
+                    "SELECT COALESCE(unredacted, 0) FROM connections WHERE id = ?1",
+                    [&self.connection_id],
+                    |r| r.get::<_, i64>(0),
+                )
+                .ok()
+            })
+            .is_some_and(|v| v != 0)
     }
 }
 
@@ -115,7 +141,7 @@ fn now_ms() -> i64 {
 /// 现算会让改名悄悄改掉菜单 id，已经存进 agent 配置的 id 就失效了。
 pub(crate) fn load_pool(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<PoolEntry>> {
     let mut stmt = conn.prepare(
-        "SELECT id, slug, name, platform, kind, protocol, base_url, secret, account_fp, model, status
+        "SELECT id, slug, name, platform, kind, protocol, base_url, secret, account_fp, model, status, COALESCE(unredacted, 0)
          FROM connections WHERE serve_enabled = 1 ORDER BY COALESCE(pool_rank, 0) ASC, created_ms ASC",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -132,6 +158,7 @@ pub(crate) fn load_pool(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Poo
                 account_fp: r.get(8)?,
                 model: r.get(9)?,
                 status: r.get(10)?,
+                unredacted: r.get::<_, i64>(11)? != 0,
             },
             r.get::<_, Option<String>>(5)?,
         ))
@@ -688,6 +715,7 @@ mod tests {
             account_fp: if kind == "api" { Some(format!("fp-{slug}")) } else { None },
             model: None,
             status: status.into(),
+            unredacted: false,
         }
     }
 

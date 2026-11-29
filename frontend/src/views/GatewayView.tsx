@@ -97,11 +97,13 @@ export function GatewayView({
   target,
   onTargetHandled,
   onNavigate,
+  onOpenSettings,
   onOpenConnection,
 }: {
   target?: GatewayTarget | null
   onTargetHandled?: () => void
   onNavigate?: (page: MainPage) => void
+  onOpenSettings?: (section: string) => void
   onOpenConnection?: (connectionId?: string) => void
 }) {
   const toast = useToast()
@@ -523,7 +525,12 @@ export function GatewayView({
           <AccessPanel port={status?.port ?? 0} shared={sharedLan} busy={busy} onSharedChange={setShared} run={(work, title) => run(work, title)} models={modelIds} />
         )}
         {tab === "middleware" && (
-          <MiddlewarePanel busy={busy} addSignal={middlewareAdd} run={(work, title) => run(work, title)} onOpenPrivacy={() => onNavigate?.("settings")} />
+          <MiddlewarePanel
+            busy={busy}
+            addSignal={middlewareAdd}
+            run={(work, title) => run(work, title)}
+            onOpenPrivacy={() => (onOpenSettings ? onOpenSettings("privacy") : onNavigate?.("settings"))}
+          />
         )}
       </div>
 

@@ -217,7 +217,7 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
     : Boolean(baseUrl.trim() && !urlError && secret.trim() && model.trim())
       && (platform !== "zcode" || (!fetching && !verifying && (!manualModel || verifyResult?.ok === true))))
 
-  const canPool = kind === "api" || ["claude", "codex", "gemini", "grok", "opencode", "workbuddy", "qoder", "trae", "zcode"].includes(platform)
+  const canPool = kind === "api" || ["claude", "codex", "gemini", "grok", "opencode", "workbuddy", "qoder", "trae", "zcode", "croli"].includes(platform)
   const peerCount = actions.connections.filter((c) => {
     if (!c.serve_enabled) return false
     if (provider === "custom") return Boolean(baseUrl.trim() && c.baseUrl && c.baseUrl.replace(/\/+$/, "") === baseUrl.trim().replace(/\/+$/, ""))

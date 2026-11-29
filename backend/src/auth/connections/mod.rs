@@ -68,6 +68,9 @@ pub struct ConnectionDto {
     pub pool_rank: i64,
     /// 单账号自动签到开关（默认 true）。
     pub auto_checkin: bool,
+    /// 本机/局域网 API 连接免脱敏开关（默认 false；公网与订阅永远不生效）。
+    #[serde(default)]
+    pub unredacted: bool,
     /// 连接级计费口径：`auto` / `api` / `subscription` / `free`
     #[serde(default = "default_billing_mode")]
     pub billing_mode: String,
@@ -182,6 +185,7 @@ pub fn row_to_dto(r: &rusqlite::Row, now: i64) -> rusqlite::Result<ConnectionDto
         pool_slug: r.get::<_, Option<String>>("pool_slug").ok().flatten(),
         pool_rank: r.get::<_, Option<i64>>("pool_rank").ok().flatten().unwrap_or(0),
         auto_checkin: r.get::<_, Option<i64>>("auto_checkin").ok().flatten().unwrap_or(1) != 0,
+        unredacted: r.get::<_, Option<i64>>("unredacted").ok().flatten().unwrap_or(0) != 0,
         start_channel: r.get("start_channel")?,
         billing_mode: r.get::<_, Option<String>>("billing_mode").ok().flatten().unwrap_or_else(default_billing_mode),
         price_multiplier: r.get::<_, Option<f64>>("price_multiplier").ok().flatten().unwrap_or(1.0),
@@ -219,6 +223,38 @@ pub fn set_billing(conn: &Sql, id: &str, billing_mode: &str, price_multiplier: f
     Ok(())
 }
 
+/// 设置本机/局域网 API 连接的免脱敏开关（订阅连接与公网地址拒绝开启）。
+pub fn set_unredacted(conn: &Sql, id: &str, unredacted: bool) -> Result<(), String> {
+    let row: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT kind, base_url FROM connections WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((kind, base_url)) = row else {
+        return Err("连接不存在".into());
+    };
+    if unredacted {
+        if kind != "api" {
+            return Err("只有本机或局域网的 API 连接才允许关闭脱敏".into());
+        }
+        let local = base_url
+            .as_deref()
+            .is_some_and(crate::infra::redact::is_local_or_lan_url);
+        if !local {
+            return Err("仅支持地址在本机或局域网（localhost / 私有网段）的供应商跳过脱敏".into());
+        }
+    }
+    conn.execute(
+        "UPDATE connections SET unredacted = ?2 WHERE id = ?1",
+        rusqlite::params![id, unredacted as i64],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 
 /// ZCode 订阅通道手动锁定：`Some("start-plan" | "coding-plan")` 锁定单通道，
 /// `None` 回到自动双通道。只对 zcode 来源生效，其他平台原样返回（不报错，卡片不显示）。
@@ -249,7 +285,7 @@ pub fn list_with_account_lookup(
 ) -> rusqlite::Result<Vec<ConnectionDto>> {
     let now = chrono::Local::now().timestamp_millis();
     let mut stmt = conn.prepare(
-        "SELECT id, platform, kind, name, label, masked, status, last_sync_ms, base_url, model, effort, context_1m, protocol, service, account_email, serve_enabled, secret, slug, pool_slug, pool_rank, auto_checkin, start_channel, billing_mode, price_multiplier, budget_daily_usd, budget_monthly_usd, budget_action
+        "SELECT id, platform, kind, name, label, masked, status, last_sync_ms, base_url, model, effort, context_1m, protocol, service, account_email, serve_enabled, secret, slug, pool_slug, pool_rank, auto_checkin, unredacted, start_channel, billing_mode, price_multiplier, budget_daily_usd, budget_monthly_usd, budget_action
          FROM connections ORDER BY created_ms ASC",
     )?;
     let rows = stmt

@@ -341,10 +341,11 @@ async fn models(State(deps): State<Arc<ProxyDeps>>) -> Response {
             } else {
                 Vec::new()
             }
-        } else if matches!(entry.platform.as_str(), "grok" | "gemini" | "zcode") && connected(&entry.status) {
+        } else if matches!(entry.platform.as_str(), "grok" | "gemini" | "zcode" | "croli") && connected(&entry.status) {
             let fetched = match entry.platform.as_str() {
                 "grok" => crate::gateway::adapter::grok::models(&deps, &entry.connection_id).await,
                 "zcode" => crate::gateway::adapter::zcode::models(&deps, &entry.connection_id).await,
+                "croli" => crate::gateway::adapter::croli::models(&deps, &entry.connection_id).await,
                 _ => crate::gateway::adapter::gemini_subscription::models(&deps, &entry.connection_id).await,
             };
             match fetched {
@@ -580,10 +581,10 @@ async fn serve(deps: Arc<ProxyDeps>, protocol: crate::gateway::wire::CallerProto
         .ok()
         .and_then(|conn| crate::gateway::middleware::list(&conn).ok())
         .unwrap_or_default();
-    let (label, hook_protocol) = match protocol {
-        CallerProtocol::Anthropic => ("messages", "anthropic"),
-        CallerProtocol::Chat => ("chat", "chat"),
-        CallerProtocol::Responses => ("responses", "responses"),
+    let hook_protocol = match protocol {
+        CallerProtocol::Anthropic => "anthropic",
+        CallerProtocol::Chat => "chat",
+        CallerProtocol::Responses => "responses",
     };
     let hooks = crate::gateway::js_hooks::hooks_of(&middlewares);
     let (body, accepted) = if hooks.is_empty() {
@@ -601,12 +602,7 @@ async fn serve(deps: Arc<ProxyDeps>, protocol: crate::gateway::wire::CallerProto
         };
         crate::gateway::js_hooks::on_request(&hooks, body, ctx).await
     };
-    let body = match crate::gateway::mask::prepare_request(body, label) {
-        Ok(body) => body,
-        Err(response) => return response,
-    };
     let response = crate::gateway::wire::handle(protocol, deps.clone(), headers, body, &path, client_key).await;
-    let response = crate::gateway::mask::restore_response(response).await;
     let response = crate::gateway::mask::restore_middleware(response, &middlewares).await;
     crate::gateway::js_hooks::on_response(accepted, response)
 }
@@ -1291,7 +1287,7 @@ mod tests {
             let request = String::from_utf8_lossy(&raw).to_string();
             assert!(!request.contains("abcdefgh12345"), "原文不能出机：{request}");
             // 上游把收到的占位符原样回显（模型复述用户给的密钥的场景）
-            let at = request.find("{{JOLU_").expect("上游应收到占位符");
+            let at = request.find("{{TOKEN_").expect("上游应收到占位符");
             let end = request[at..].find("}}").unwrap() + at + 2;
             let body = format!(r#"{{"content":[{{"text":"echo {}"}}]}}"#, &request[at..end]);
             let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
@@ -1325,7 +1321,7 @@ mod tests {
         let body = res.text().await.unwrap();
         // 上游只回显了占位符本体；换回后调用方看到的是原值
         assert!(body.contains("abcdefgh12345"), "调用方要拿回真值：{body}");
-        assert!(!body.contains("JOLU_"), "占位符不能露给调用方：{body}");
+        assert!(!body.contains("TOKEN_"), "占位符不能露给调用方：{body}");
         upstream.await.unwrap();
     }
 

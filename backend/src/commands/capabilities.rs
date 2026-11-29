@@ -5,22 +5,71 @@ use tauri::{Emitter, Manager};
 use crate::app::state::{Cfg, Db};
 use crate::{library, settings};
 
-/// 隐私脱敏开关（P5，gateway/mask.rs）：只影响网关中转模式的请求 / 响应。
-/// 进程级开关改完立即生效，不需要重启代理；前端接入口 = `settings.privacy_masking` 字段
-/// + 本命令（界面待设计稿确认后再接）。
+/// 隐私脱敏快捷开关：同时对齐 `privacy_secrets` / `privacy_personal` 与旧版 `privacy_masking`。
 #[tauri::command]
 pub(crate) fn privacy_masking_set(app: tauri::AppHandle, on: bool) -> Result<settings::Settings, String> {
     let next = app
         .state::<Cfg>()
         .0
-        .try_update(|settings| settings.privacy_masking = on)
+        .try_update(|settings| {
+            settings.privacy_masking = on;
+            if on {
+                if !settings.privacy_secrets && !settings.privacy_personal && settings.privacy_words.is_empty() {
+                    settings.privacy_secrets = true;
+                    settings.privacy_personal = true;
+                }
+            } else {
+                settings.privacy_secrets = false;
+                settings.privacy_personal = false;
+                settings.privacy_shape = false;
+            }
+        })
         .map_err(|error| format!("保存隐私脱敏设置失败：{error}"))?;
-    crate::gateway::mask::set_enabled(next.privacy_masking);
+    crate::gateway::mask::apply_settings(&next);
     crate::events::settings_changed(&app);
     Ok(next)
 }
 
-/// 隐私脱敏的处理方式与豁免清单（3.7）：先按网关引擎的规则校验，再保存并立即生效。
+/// 隐私脱敏完整配置保存（P0 + P1）：校验双开关、保形、10 项细分、自定义词/规则、动作与豁免清单。
+#[tauri::command]
+pub(crate) fn privacy_config_set(
+    app: tauri::AppHandle,
+    config: crate::gateway::mask::PrivacyConfigInput,
+) -> Result<settings::Settings, String> {
+    let (compiled, normalized) = crate::gateway::mask::MaskConfig::from_input(&config)?;
+    let active = compiled.wanted();
+    let next = app
+        .state::<Cfg>()
+        .0
+        .try_update(|settings| {
+            settings.privacy_masking = active;
+            settings.privacy_secrets = normalized.secrets;
+            settings.privacy_shape = normalized.shape;
+            settings.privacy_personal = normalized.personal;
+            settings.privacy_kinds = normalized.kinds.clone();
+            settings.privacy_words = normalized.words.clone();
+            settings.privacy_words_any_case = normalized.words_any_case;
+            settings.privacy_words_whole = normalized.words_whole;
+            settings.privacy_rules = normalized.rules.clone();
+            settings.privacy_actions = normalized.actions.clone();
+            settings.privacy_allow = normalized.allow.clone();
+        })
+        .map_err(|error| format!("保存隐私脱敏配置失败：{error}"))?;
+    crate::gateway::mask::set_config(compiled);
+    crate::events::settings_changed(&app);
+    Ok(next)
+}
+
+/// 试跑预览（Try it）：无副作用、不落盘、不写入内存映射表。
+#[tauri::command]
+pub(crate) fn privacy_preview(
+    text: String,
+    config: Option<crate::gateway::mask::PrivacyConfigInput>,
+) -> Result<crate::gateway::mask::PreviewResult, String> {
+    crate::gateway::mask::preview_text(&text, config.as_ref())
+}
+
+/// 隐私脱敏的处理方式与豁免清单（兼容旧入口）：校验、保存并立即生效。
 #[tauri::command]
 pub(crate) fn privacy_policy_set(
     app: tauri::AppHandle,
@@ -31,11 +80,15 @@ pub(crate) fn privacy_policy_set(
     let allow: Vec<String> = allow
         .into_iter()
         .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty() && v.chars().count() <= 4096 && seen.insert(v.to_lowercase()))
-        .take(500)
+        .filter(|v| !v.is_empty() && v.chars().count() <= 256 && seen.insert(v.to_lowercase()))
+        .take(200)
         .collect();
     let policy = crate::gateway::mask::Policy::new(&actions, &allow)?;
-    let actions: std::collections::BTreeMap<String, String> = actions.into_iter().filter(|(_, a)| a != "mask").collect();
+    let actions: std::collections::BTreeMap<String, String> = policy
+        .actions
+        .iter()
+        .map(|(k, a)| (k.clone(), a.as_str().to_string()))
+        .collect();
     let next = app
         .state::<Cfg>()
         .0
@@ -44,7 +97,7 @@ pub(crate) fn privacy_policy_set(
             settings.privacy_allow = allow.clone();
         })
         .map_err(|error| format!("保存隐私脱敏设置失败：{error}"))?;
-    crate::gateway::mask::set_policy(policy);
+    crate::gateway::mask::apply_settings(&next);
     crate::events::settings_changed(&app);
     Ok(next)
 }

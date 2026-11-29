@@ -30,7 +30,7 @@ const RING_GREEN = "var(--pn-capsule-green)"
 
 test("registry 只填真有额度逻辑的平台", () => {
   assert.deepEqual(Object.keys(PROVIDERS).sort(), [
-    "claude", "codex", "custom", "gemini", "grok", "ollama", "opencode", "qoder", "trae", "workbuddy", "zcode",
+    "claude", "codex", "croli", "custom", "gemini", "grok", "ollama", "opencode", "qoder", "trae", "workbuddy", "zcode",
   ])
   // 未接入的平台没有描述符，调用方各自兜底
   assert.equal(providerDescriptor("custom-unknown"), null)
@@ -49,6 +49,7 @@ const BEFORE = {
   trae: { quotaSource: "connection", windowKinds: ["credit"], windows: [], placeholderWindows: true, ringGeometry: "arc" },
   workbuddy: { quotaSource: "connection", windowKinds: ["credit"], windows: ["credits"], placeholderWindows: true, ringGeometry: "arc" },
   ollama: { quotaSource: "connection", windowKinds: ["rolling-5h", "weekly-7d", "monthly", "credit"], windows: ["included", "session", "weekly", "credits"], placeholderWindows: false, ringGeometry: "arc" },
+  croli: { quotaSource: "connection", windowKinds: ["daily", "credit"], windows: ["1d", "credits"], placeholderWindows: false, ringGeometry: "arc" },
   custom: { quotaSource: "connection", windowKinds: ["rolling-5h", "daily", "weekly-7d", "monthly", "credit"], windows: ["5h", "1d", "7d", "30d", "quota"], placeholderWindows: true, ringGeometry: "arc" },
 }
 

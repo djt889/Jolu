@@ -709,6 +709,7 @@ mod tests {
             account_fp: None,
             model: None,
             status: "connected".into(),
+            unredacted: false,
         };
         let response = forward_at(
             deps.clone(),
@@ -773,7 +774,7 @@ mod tests {
         let entry = PoolEntry {
             connection_id:id, slug:slug.clone(), name:"probe".into(), platform:"workbuddy".into(),
             kind:"auth".into(), protocol:"openai".into(), base_url:None, secret:None,
-            account_fp:None, model:None, status:"connected".into(),
+            account_fp:None, model:None, status:"connected".into(), unredacted:false,
         };
         let mut body = baseline;
         body["model"] = json!(format!("{slug}/hy3"));

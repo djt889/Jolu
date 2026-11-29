@@ -1185,6 +1185,7 @@ process.stdin.on('end', () => process.exit(0));
             account_fp: None,
             model: None,
             status: "connected".into(),
+            unredacted: false,
         }
     }
 }

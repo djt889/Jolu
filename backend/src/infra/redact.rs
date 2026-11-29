@@ -6,12 +6,16 @@ use std::collections::HashSet;
 use std::sync::{LazyLock, RwLock};
 
 /// 无键名的前缀 Key（前缀之后至少 16 位才遮）。
-pub(crate) const PREFIX_KEYS: [&str; 26] = [
+pub(crate) const PREFIX_KEYS: [&str; 30] = [
     "sk-",
     "sk_",
     "rk_",
     "gsk_",
     "npm_",
+    "pypi-",
+    "xai-",
+    "SG.",
+    "whsec_",
     "ya29.",
     "ghp_",
     "gho_",
@@ -201,4 +205,39 @@ pub(crate) fn card_and_idcard_spans(text: &str) -> Vec<(usize, usize)> {
         }
     }
     out
+}
+
+/// 判断 URL 是否指向本机或局域网（localhost / *.local / 回环 / 私有网段 / 链路本地）。
+pub(crate) fn is_local_or_lan_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let Ok(parsed) = url::Url::parse(trimmed) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".local") || host.ends_with(".localhost") {
+        return true;
+    }
+    let Ok(ip) = host.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        std::net::IpAddr::V6(v6) => {
+            let s = v6.segments();
+            let unique_local = (s[0] & 0xfe00) == 0xfc00;
+            let link_local = (s[0] & 0xffc0) == 0xfe80;
+            v6.is_loopback()
+                || unique_local
+                || link_local
+                || v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| v4.is_loopback() || v4.is_private() || v4.is_link_local())
+        }
+    }
 }

@@ -70,6 +70,7 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     { label: "本机 · OpenAI 兼容", value: "http://127.0.0.1:11434/v1", protocol: "openai" },
     { label: "Cloud · OpenAI 兼容", value: "https://ollama.com/v1", protocol: "openai" },
   ] },
+  { id: "croli", platformId: "croli", name: "Croli", access: "本机登录导入 / API Key", subscription: "ready", apiKey: "ready", baseUrl: { value: "https://ds.croli.net/v1", locked: true } },
   { id: "lmstudio", platformId: "custom", name: "LM Studio（本机）", access: "名称 / Base URL / API Key", subscription: "none", apiKey: "ready", baseUrl: { value: "http://127.0.0.1:1234/v1", locked: false } },
   // Trae 不在原画板里，按鼠鼠要求保留并已补进 Jolu.pen 画板 05 / 06 / 29
   { id: "trae-cn", platformId: "trae", edition: "cn", name: "Trae CN", access: "账号登录 / 本机登录", subscription: "ready", apiKey: "none" },

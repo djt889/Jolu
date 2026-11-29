@@ -73,7 +73,7 @@ function badgeToneFor(logoId: string, platformId: string, unauthorized: boolean)
   if (logoId === "gemini" || platformId === "gemini") return "gemini"
   if (logoId === "zcode" || platformId === "zcode") return "zcode"
   if (logoId === "deepseek" || platformId === "deepseek") return "deepseek"
-  if (logoId === "workbuddy" || logoId === "qoder" || logoId === "trae" || platformId === "workbuddy" || platformId === "qoder" || platformId === "trae") return "jade"
+  if (logoId === "workbuddy" || logoId === "qoder" || logoId === "trae" || logoId === "croli" || platformId === "workbuddy" || platformId === "qoder" || platformId === "trae" || platformId === "croli") return "jade"
   if (logoId === "kimi" || logoId === "grok" || platformId === "kimi" || platformId === "grok") return "silver"
   return "violet"
 }

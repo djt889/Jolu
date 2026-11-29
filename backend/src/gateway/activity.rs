@@ -157,6 +157,10 @@ pub(crate) struct RouteMeta {
     /// 路由决策的一句话解释（P2-4）：分组策略、选中的成员、降级原因。
     /// 只进持久化流水，不进实时事件（事件已经有来源与模型，解释是事后查证用的）。
     pub decision: Option<String>,
+    /// 隐私脱敏摘要（仅进持久化流水，供路由流水展示盾牌徽章并直达记录详情）。
+    pub masked_count: u32,
+    pub warned_count: u32,
+    pub mask_record_id: Option<u64>,
 }
 
 impl RouteMeta {
@@ -381,6 +385,9 @@ mod tests {
             session: Some(SessionRef { platform: "codex".into(), session_id: "ses-1".into() }),
             client_key: None,
             decision: None,
+            masked_count: 0,
+            warned_count: 0,
+            mask_record_id: None,
         }
     }
 

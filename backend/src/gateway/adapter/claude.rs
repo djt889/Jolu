@@ -494,6 +494,7 @@ console.log(JSON.stringify({type:'result',result:JSON.stringify({account:v.claud
             account_fp: None,
             model: None,
             status: "connected".into(),
+            unredacted: false,
         }
     }
 

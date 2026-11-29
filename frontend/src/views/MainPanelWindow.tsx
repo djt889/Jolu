@@ -35,7 +35,7 @@ const ProvidersView = createLazyPage(() => import("./ProvidersView").then((m) =>
 const CheckinView = createLazyPage(() => import("./CheckinView").then((m) => ({ default: m.CheckinView })), "一键签到", "cards")
 const SessionsView = createLazyPage(() => import("./SessionsView").then((m) => ({ default: m.SessionsView })), "会话线程", "sessions")
 const AutomationView = createLazyPage(() => import("./AutomationView").then((m) => ({ default: m.AutomationView })), "自动化", "tasks")
-const SkillsView = createLazyPage(() => import("./SkillsView").then((m) => ({ default: m.SkillsView })), "Skills 管理", "table")
+const ExtensionsView = createLazyPage(() => import("./ExtensionsView").then((m) => ({ default: m.ExtensionsView })), "扩展与工具", "table")
 const UsageView = createLazyPage(() => import("./UsageView").then((m) => ({ default: m.UsageView })), "用量统计", "stats")
 const GatewayView = createLazyPage(() => import("./GatewayView").then((m) => ({ default: m.GatewayView })), "模型路由", "settings", true)
 const AgentsView = createLazyPage(() => import("./AgentsView").then((m) => ({ default: m.AgentsView })), "Agent", "settings", true)
@@ -372,7 +372,7 @@ export function MainPanelWindow({
                   }}
                 />
               )}
-              {checkinVisited.current && <div hidden={page !== "checkin"}><CheckinView active={page === "checkin" && panelActive} /></div>}
+              {checkinVisited.current && <div hidden={page !== "checkin"}><CheckinView active={page === "checkin" && panelActive} visible={page === "checkin"} /></div>}
               {page === "agents" && (
                 <AgentsView
                   onNavigate={navigate}
@@ -387,6 +387,11 @@ export function MainPanelWindow({
                   target={gatewayTarget}
                   onTargetHandled={clearGatewayTarget}
                   onNavigate={navigate}
+                  onOpenSettings={(section) => {
+                    setSettingsSection(section)
+                    setNavigationRequest((n) => n + 1)
+                    navigate("settings")
+                  }}
                   onOpenConnection={(connectionId) => {
                     navigate("providers")
                     setAccountTarget({ connectionId: connectionId ?? null, nonce: Date.now() })
@@ -408,8 +413,8 @@ export function MainPanelWindow({
                   onOpenProviders={() => navigate("providers")}
                 />
               )}
-              {/* 模块 F · Skills 管理 */}
-              {page === "skills" && <SkillsView active={panelActive} />}
+              {/* 模块 F + M · 扩展与工具（Skills + MCP 工具） */}
+              {page === "skills" && <ExtensionsView active={panelActive} />}
             </div>
           </div>
       </WindowShell>

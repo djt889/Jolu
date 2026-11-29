@@ -3,6 +3,16 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PrivacyCustomRule {
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub prefix: String,
+    #[serde(default)]
+    pub regex: String,
+}
+
 /// 停靠边缘（§2.1.3）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -245,6 +255,22 @@ pub struct Settings {
     #[serde(default)]
     pub privacy_masking: bool,
     #[serde(default)]
+    pub privacy_secrets: bool,
+    #[serde(default)]
+    pub privacy_shape: bool,
+    #[serde(default)]
+    pub privacy_personal: bool,
+    #[serde(default)]
+    pub privacy_kinds: BTreeMap<String, bool>,
+    #[serde(default)]
+    pub privacy_words: Vec<String>,
+    #[serde(default)]
+    pub privacy_words_any_case: bool,
+    #[serde(default)]
+    pub privacy_words_whole: bool,
+    #[serde(default)]
+    pub privacy_rules: Vec<PrivacyCustomRule>,
+    #[serde(default)]
     pub privacy_actions: BTreeMap<String, String>,
     #[serde(default)]
     pub privacy_allow: Vec<String>,
@@ -428,6 +454,14 @@ impl Default for Settings {
             notify_quota_alerts: true,
             notify_task_finished: true,
             privacy_masking: false,
+            privacy_secrets: false,
+            privacy_shape: false,
+            privacy_personal: false,
+            privacy_kinds: BTreeMap::new(),
+            privacy_words: Vec::new(),
+            privacy_words_any_case: false,
+            privacy_words_whole: false,
+            privacy_rules: Vec::new(),
             privacy_actions: BTreeMap::new(),
             privacy_allow: Vec::new(),
             privacy_first_noticed: false,

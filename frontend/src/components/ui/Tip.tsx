@@ -20,8 +20,8 @@ export function Tip({ label, side = "bottom", children, className }: { label: Re
         <Tooltip.Content
           side={side}
           sideOffset={6}
-          collisionPadding={8}
-          className={cn("jn-popover z-[130] inline-flex h-7 max-w-[280px] items-center rounded-[9px] bg-jn-inverse px-2.5 text-[11px] leading-tight text-jn-on-inverse shadow-jn-surface", className)}
+          collisionPadding={12}
+          className={cn("jn-popover z-[130] inline-flex min-h-7 max-w-[280px] items-center rounded-[9px] bg-jn-inverse px-2.5 py-1.5 text-[11px] leading-tight text-jn-on-inverse shadow-jn-surface", className)}
         >
           {label}
         </Tooltip.Content>

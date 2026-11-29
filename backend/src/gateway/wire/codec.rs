@@ -48,7 +48,7 @@ pub(crate) fn dropped_tools_note(
             }
             _ => false,
         },
-        _ => matches!(entry.platform.as_str(), "gemini" | "workbuddy" | "qoder" | "trae")
+        _ => matches!(entry.platform.as_str(), "gemini" | "workbuddy" | "qoder" | "trae" | "croli")
             && protocol != CallerProtocol::Chat,
     };
     if !converts_to_chat {

@@ -16,8 +16,11 @@ use crate::proxy::ProxyDeps;
 pub(super) struct PreparedRequest {
     pub started: std::time::Instant,
     pub protocol: CallerProtocol,
+    pub entry_label: &'static str,
     pub headers: HeaderMap,
+    pub plain_body: Bytes,
     pub body: Bytes,
+    pub mask_report: crate::gateway::mask::Report,
     pub model: String,
     pub session: String,
     pub request_id: u64,
@@ -319,11 +322,22 @@ pub(super) async fn prepare(
     let identity = agent_from_headers(&headers);
     let agent = identity.agent.clone();
 
+    let entry_label = match protocol {
+        CallerProtocol::Anthropic => "messages",
+        CallerProtocol::Chat => "chat",
+        CallerProtocol::Responses => "responses",
+    };
     let body = apply_middlewares(deps, body)?;
     let Some(raw_model) = extract_model(&body) else {
         return Err(error_response(StatusCode::BAD_REQUEST, missing_model_reason(&body)));
     };
     let model = route::canonical_model(&raw_model).to_string();
+    // 隐私脱敏在中间件之后、上下文采集与转发之前执行，既覆盖中间件注入内容，
+    // 又保留原文供「全部候选均为本地免脱敏供应商」时按需切回。
+    let mask_outcome = crate::gateway::mask::prepare_outcome(body, entry_label, agent.as_deref(), Some(&model))?;
+    let plain_body = mask_outcome.plain;
+    let body = mask_outcome.masked;
+    let mask_report = mask_outcome.report;
 
     if let Some(name) = client_key.as_deref() {
         if let Ok(conn) = deps.db.lock() {
@@ -394,13 +408,19 @@ pub(super) async fn prepare(
         connection_id: None,
         client_key,
         decision: None,
+        masked_count: 0,
+        warned_count: 0,
+        mask_record_id: None,
     };
 
     Ok(PreparedRequest {
         started,
         protocol,
+        entry_label,
         headers,
+        plain_body,
         body,
+        mask_report,
         model,
         session,
         request_id,

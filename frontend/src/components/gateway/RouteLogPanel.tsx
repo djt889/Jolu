@@ -8,6 +8,7 @@ import { modelPart, routeTypeTag } from "@/lib/gatewaySessions"
 import { connectionProviderEntry } from "@/lib/providerCatalog"
 import { useToast } from "@/components/ui/Toast"
 import { AgentBadge } from "@/components/agents/AgentBadge"
+import { PrivacyRecordsDialog } from "@/components/settings/PrivacyRecordsDialog"
 import { Icon } from "@/icons"
 import { Input, Pagination, Select, StatusPill, Tag, type StatusTone } from "@/ui"
 import type { Connection } from "@/types"
@@ -35,6 +36,7 @@ export function RouteLogPanel({ desktop, connections, tick }: { desktop: boolean
   const [search, setSearch] = useState("")
   const [agent, setAgent] = useState("all")
   const [result, setResult] = useState("all")
+  const [maskDialogRecordId, setMaskDialogRecordId] = useState<number | null | undefined>(undefined)
   const lock = useRef(false)
   const current = useRef<RouteLogPageDto | null>(null)
   const pausedRef = useRef(false)
@@ -154,7 +156,8 @@ export function RouteLogPanel({ desktop, connections, tick }: { desktop: boolean
               {rows.map((row, index) => (
                 <RouteRow key={row.id ?? `${row.ts}-${index}`} row={row} striped={index % 2 === 0}
                   attempt={typeof row.id === "number" ? attempts.get(row.id) : undefined}
-                  connection={(row.connection_id && byId.get(row.connection_id)) || (row.source ? bySlug.get(row.source) : undefined)} />
+                  connection={(row.connection_id && byId.get(row.connection_id)) || (row.source ? bySlug.get(row.source) : undefined)}
+                  onOpenMaskRecord={(recId) => setMaskDialogRecordId(recId)} />
               ))}
             </div>
           </div>
@@ -167,6 +170,12 @@ export function RouteLogPanel({ desktop, connections, tick }: { desktop: boolean
           </div>
         )}
       </div>
+      {maskDialogRecordId !== undefined && (
+        <PrivacyRecordsDialog
+          initialRecordId={maskDialogRecordId}
+          onClose={() => setMaskDialogRecordId(undefined)}
+        />
+      )}
     </section>
   )
 }
@@ -176,7 +185,13 @@ function duration(ms: number | null): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`
 }
 
-function RouteRow({ row, connection, attempt, striped }: { row: RouteLogDto; connection: Connection | undefined; attempt?: string; striped: boolean }) {
+function RouteRow({ row, connection, attempt, striped, onOpenMaskRecord }: {
+  row: RouteLogDto
+  connection: Connection | undefined
+  attempt?: string
+  striped: boolean
+  onOpenMaskRecord: (recordId: number | null) => void
+}) {
   const model = row.upstream_model ?? (row.source ? modelPart(row.requested_model, row.source) : null)
   const providerTitle = connection ? connectionProviderEntry(connection).name : null
   const name = connection
@@ -193,6 +208,9 @@ function RouteRow({ row, connection, attempt, striped }: { row: RouteLogDto; con
   ].filter(Boolean).join("\n")
   const tone: StatusTone = row.result === "ok" ? "success" : row.result === "rejected" ? "neutral" : "danger"
   const resultText = row.result === "ok" ? "成功" : row.result === "rejected" ? "拒绝" : row.result === "cancelled" ? "已取消" : "失败"
+  const maskedCount = row.masked_count ?? 0
+  const warnedCount = row.warned_count ?? 0
+  const hasMaskBadge = maskedCount > 0 || warnedCount > 0
   return (
     <div className={cn(COLUMNS, "h-[50px] items-center rounded-[14px] px-3", striped && "bg-jn-well")}>
       <span className="tabular-nums text-[12px] font-medium text-jn-text-2">{new Date(row.ts).toLocaleTimeString("zh-CN", { hour12: false })}</span>
@@ -215,8 +233,26 @@ function RouteRow({ row, connection, attempt, striped }: { row: RouteLogDto; con
         <StatusPill tone={tone}>{resultText}</StatusPill>
         {attempt && <span className="text-[10px] text-jn-text-3">{attempt}</span>}
       </span>
-      <span className="truncate text-[11.5px] text-jn-text-3" title={row.result === "cancelled" ? "客户端在流式响应中途断开，这次请求没有完成" : attempt ? "同一次请求在分组成员间转移的第几次尝试" : undefined}>
-        {row.result === "cancelled" ? "客户端中途断开" : "—"}
+      <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-jn-text-3">
+        {hasMaskBadge && (
+          <button
+            type="button"
+            onClick={() => onOpenMaskRecord(row.mask_record_id ?? null)}
+            title={maskedCount > 0 ? `隐私脱敏遮蔽 ${maskedCount} 处${warnedCount > 0 ? `，提醒 ${warnedCount} 处` : ""}；点击查看详情` : `隐私脱敏提醒 ${warnedCount} 处；点击查看详情`}
+            className={cn(
+              "jn-interactive inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold",
+              maskedCount > 0
+                ? "bg-jn-primary-wash text-jn-primary-ink hover:bg-jn-primary-soft"
+                : "bg-jn-warning-soft text-jn-warning-ink",
+            )}
+          >
+            <Icon name="shield" size="sm" className="size-3" />
+            <span className="tabular-nums">{maskedCount > 0 ? maskedCount : warnedCount}</span>
+          </button>
+        )}
+        <span className="truncate" title={row.result === "cancelled" ? "客户端在流式响应中途断开，这次请求没有完成" : attempt ? "同一次请求在分组成员间转移的第几次尝试" : undefined}>
+          {row.result === "cancelled" ? "客户端中途断开" : hasMaskBadge ? "" : "—"}
+        </span>
       </span>
     </div>
   )

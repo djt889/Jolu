@@ -282,6 +282,9 @@ mod tests {
                 resolved_from: None,
                 profile: None,
                 decision: None,
+                masked_count: 0,
+                warned_count: 0,
+                mask_record_id: None,
             },
         );
     }

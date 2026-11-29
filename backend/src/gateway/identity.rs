@@ -141,6 +141,7 @@ pub fn pool_slug_for(platform: &str, base_url: Option<&str>, fallback: Option<&s
                 ("api.groq.com", _) => Some("groq"),
                 ("api.anthropic.com", _) => Some("claude"),
                 ("api.openai.com", _) => Some("codex"),
+                ("ds.croli.net", _) => Some("croli"),
                 _ => None,
             };
             if let Some(p) = preset {

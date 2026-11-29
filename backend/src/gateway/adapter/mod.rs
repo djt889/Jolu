@@ -10,6 +10,7 @@ pub(crate) use claude_bridge::mcp as claude_mcp;
 pub(crate) use claude_bridge::assemble as assemble_anthropic_events;
 pub mod codex;
 mod codex_stream;
+pub mod croli;
 pub mod direct;
 pub mod gemini;
 pub mod grok;

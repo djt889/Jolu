@@ -23,6 +23,7 @@ const ICONS: Record<SettingsTab, IconName> = {
   general: "navSettings",
   appearance: "light",
   network: "external",
+  privacy: "shield",
   data: "database",
   notifications: "bell",
   about: "info",
@@ -114,12 +115,11 @@ export function SettingsPage({ section, navigationRequest, onOpenSkills }: {
               {tab === "network" && (
                 <>
                   <NetworkSection cfg={cfg} setDirty={setDirty} />
-                  {/* 待确认：隐私脱敏在 Jolu.pen 模块 G 没有画板，暂挂「网络与代理」页尾 */}
-                  <PrivacySection />
                   {/* 待确认：联网搜索与搜索插件在 Jolu.pen 模块 G 没有画板，暂挂「网络与代理」页尾 */}
                   <SearchSection />
                 </>
               )}
+              {tab === "privacy" && <PrivacySection />}
               {tab === "data" && (
                 <>
                   <DataSection cfg={cfg} onOpenSkills={onOpenSkills} />

@@ -3,19 +3,20 @@
  * 界面组件在 components/settings/，这里只放可以 node --test 直接验证的部分。
  */
 
-export type SettingsTab = "general" | "appearance" | "network" | "data" | "notifications" | "about"
+export type SettingsTab = "general" | "appearance" | "network" | "privacy" | "data" | "notifications" | "about"
 
-/** 左侧分类导航，顺序与文案取自画板 86 */
+/** 左侧分类导航 */
 export const SETTINGS_TABS: readonly { id: SettingsTab; label: string }[] = [
   { id: "general", label: "常规" },
   { id: "appearance", label: "外观" },
   { id: "network", label: "网络与代理" },
+  { id: "privacy", label: "隐私脱敏" },
   { id: "data", label: "数据与存储" },
   { id: "notifications", label: "通知" },
   { id: "about", label: "关于与更新" },
 ]
 
-/** 托盘 / 菜单发来的设置分区（旧设置页的分区 id）换算成新分类；认不出的分区回到「常规」 */
+/** 托盘 / 菜单或页面跳转发来的设置分区换算成设置分类；认不出的回到「常规」 */
 export function tabForSection(section: string | null | undefined): SettingsTab {
   switch (section) {
     case "appearance":
@@ -23,6 +24,8 @@ export function tabForSection(section: string | null | undefined): SettingsTab {
     case "proxy":
     case "network":
       return "network"
+    case "privacy":
+      return "privacy"
     case "data":
       return "data"
     case "notifications":

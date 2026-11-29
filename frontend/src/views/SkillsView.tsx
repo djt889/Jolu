@@ -222,7 +222,7 @@ export function SkillsView({ active }: { active: boolean }) {
 
   return (
     <div ref={contentMotion} className="flex w-full flex-col gap-3.5">
-      <PageActions>
+      <PageActions active={active}>
         <Button kind="ghost" size="sm" icon="refresh" loading={scanning} disabled={scanning} onClick={rescan}>
           扫描目录
         </Button>

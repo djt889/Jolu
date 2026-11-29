@@ -186,6 +186,8 @@ export interface ConnectionDto {
   pool_rank?: number
   /** 单账号自动签到开关 */
   auto_checkin?: boolean
+  /** 本机/局域网 API 连接免脱敏开关（默认 false；公网与订阅永远不生效） */
+  unredacted?: boolean
   /** ZCode 订阅通道手动锁定（待确认，无画板）：start-plan / coding-plan；null = 自动双通道 */
   start_channel?: "start-plan" | "coding-plan" | null
   billing_mode?: "auto" | "api" | "subscription" | "free"
@@ -568,8 +570,24 @@ export interface AppSettings {
   notify_task_finished: boolean
   /** 额度主动提醒（P2-2，待确认）：将尽 / 登录失效 / 连续查询失败 */
   notify_quota_alerts?: boolean
-  /** 隐私脱敏（P5）：网关中转的请求在离开本机前按固定规则换成占位符；旧版设置缺省为关 */
+  /** 隐私脱敏总激活状态（与 secrets / personal / words 同步；旧版设置缺省为关） */
   privacy_masking?: boolean
+  /** 脱敏密钥（API Key / 私钥 / 令牌 / 密码 / 凭证 / 自定义规则） */
+  privacy_secrets?: boolean
+  /** 保留密钥格式（保形假密钥，仅对密钥类生效） */
+  privacy_shape?: boolean
+  /** 脱敏个人信息（邮箱 / 手机号 / 身份证 / 银行卡 + 10 项细分） */
+  privacy_personal?: boolean
+  /** 10 项个人数据子项开关覆盖 */
+  privacy_kinds?: Record<string, boolean>
+  /** 自定义脱敏词（TERM；支持日期自动变体） */
+  privacy_words?: string[]
+  /** 自定义脱敏词不区分大小写 */
+  privacy_words_any_case?: boolean
+  /** 自定义脱敏词仅整词匹配 */
+  privacy_words_whole?: boolean
+  /** 自定义前缀/正则脱敏规则（最多 32 条） */
+  privacy_rules?: Array<{ kind: string; prefix: string; regex: string }>
   /** 隐私脱敏各种类的处理方式，只含非默认项（warn 只记录 / block 拦下）；缺省为全部遮住 */
   privacy_actions?: Record<string, string>
   /** 从不脱敏的值（整段匹配、不分大小写） */
@@ -899,6 +917,8 @@ export const api = {
   pricingSaveBudgets: (input: SaveBudgetsInputDto) => invoke<BudgetStatusDto>("pricing_save_budgets", { input }),
   connectionUpdateBilling: (id: string, billingMode: "auto" | "api" | "subscription" | "free", priceMultiplier: number) =>
     invoke<void>("connection_update_billing", { id, billingMode, priceMultiplier }),
+  connectionUnredactedSet: (id: string, unredacted: boolean) =>
+    invoke<void>("connection_unredacted_set", { id, unredacted }),
   connectionSyncUpstreamPricing: (id: string, group?: string | null, discountMultiplier?: number | null) =>
     invoke<UpstreamPricingSyncResultDto>("connection_sync_upstream_pricing", {
       id,

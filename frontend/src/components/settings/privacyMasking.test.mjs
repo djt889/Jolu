@@ -1,53 +1,126 @@
-import assert from "node:assert/strict"
 import test from "node:test"
-import { MASKING_PLACEHOLDER_SAMPLE, PRIVACY_MASKING_RULES, maskingDisplay } from "./privacyMasking.ts"
+import assert from "node:assert/strict"
+import {
+  PRIVACY_MASKING_KINDS,
+  PERSONAL_CATEGORIES,
+  actionOf,
+  byLabel,
+  categoryOn,
+  effectivePrivacyConfig,
+  hitSides,
+  isLocalOrLanUrl,
+  isPrivacyActive,
+  kindName,
+  maskingDisplay,
+  normalizeKind,
+  parseAllow,
+  parseWords,
+  recordSummary,
+  sanitizeRuleKind,
+  validateCustomRule,
+  withAction,
+} from "./privacyMasking.ts"
 
-test("脱敏范围与后端固定规则一一对应，共 7 条", () => {
-  assert.deepEqual(PRIVACY_MASKING_RULES.map((rule) => rule.name), [
-    "API Key",
-    "私钥 PEM 段",
-    "Bearer 令牌",
-    "token= 凭证",
-    "邮箱",
-    "银行卡",
-    "身份证号",
-  ])
-})
-
-test("开关显示值：未保存前显示目标态，失败回滚到后端保存值", () => {
+test("maskingDisplay 与旧配置向后兼容", () => {
   assert.equal(maskingDisplay(false, null), false)
   assert.equal(maskingDisplay(false, true), true)
   assert.equal(maskingDisplay(true, false), false)
-  // 保存失败把 applied 清回 null，显示退回后端真值
-  assert.equal(maskingDisplay(false, null), false)
+
+  const legacy = effectivePrivacyConfig({ privacy_masking: true, privacy_actions: { APIKEY: "block", CARD: "warn" } })
+  assert.equal(legacy.secrets, true)
+  assert.equal(legacy.personal, true)
+  assert.equal(legacy.actions.API_KEY, "block")
+  assert.equal(legacy.actions.BANK_CARD, "warn")
+  assert.equal(isPrivacyActive(legacy), true)
+
+  const split = effectivePrivacyConfig({ privacy_masking: true, privacy_secrets: true, privacy_personal: false, privacy_shape: true })
+  assert.equal(split.secrets, true)
+  assert.equal(split.personal, false)
+  assert.equal(split.shape, true)
+
+  const off = effectivePrivacyConfig({})
+  assert.equal(isPrivacyActive(off), false)
 })
 
-test("占位符示例与后端格式一致：{{JOLU_<类型>_<8位hash>}}", () => {
-  assert.match(MASKING_PLACEHOLDER_SAMPLE, /^\{\{JOLU_[A-Z]+_[0-9a-f]{8}\}\}$/)
+test("10 项个人数据默认开关与覆盖", () => {
+  assert.equal(PERSONAL_CATEGORIES.length, 10)
+  const cfg = { personal: true, kinds: { home: true, ssn: false } }
+  assert.equal(categoryOn(cfg, "ssn"), false)
+  assert.equal(categoryOn(cfg, "iban"), true)
+  assert.equal(categoryOn(cfg, "home"), true)
+  assert.equal(categoryOn(cfg, "ip"), false)
+  assert.equal(categoryOn({ personal: false, kinds: { home: true } }, "home"), false)
 })
 
-import { PRIVACY_MASKING_KINDS, actionOf, hitSides, parseAllow, recordSummary, withAction } from "./privacyMasking.ts"
+test("动作读写与旧名归一化", () => {
+  assert.equal(normalizeKind("APIKEY"), "API_KEY")
+  assert.equal(normalizeKind("PRIVATEKEY"), "PRIVATE_KEY")
+  assert.equal(normalizeKind("CARD"), "BANK_CARD")
+  assert.equal(normalizeKind("IDCARD"), "ID_CARD")
 
-test("可设置处理方式的种类与后端 TYPES 一致", () => {
-  assert.deepEqual(PRIVACY_MASKING_KINDS.map((k) => k.kind), ["APIKEY", "PRIVATEKEY", "TOKEN", "EMAIL", "CARD", "IDCARD"])
-})
-
-test("处理方式只保存非默认项，未知值按遮住", () => {
   assert.equal(actionOf(undefined, "EMAIL"), "mask")
-  assert.equal(actionOf({ EMAIL: "bogus" }, "EMAIL"), "mask")
-  const next = withAction({ EMAIL: "warn", CARD: "block" }, "EMAIL", "mask")
-  assert.deepEqual(next, { CARD: "block" })
-  assert.deepEqual(withAction(next, "TOKEN", "warn"), { CARD: "block", TOKEN: "warn" })
+  assert.equal(actionOf({ EMAIL: "warn" }, "EMAIL"), "warn")
+  assert.equal(actionOf({ EMAIL: "block" }, "EMAIL"), "block")
+  assert.deepEqual(withAction({ EMAIL: "warn" }, "EMAIL", "mask"), {})
+  assert.deepEqual(withAction({ EMAIL: "warn" }, "APIKEY", "block"), { EMAIL: "warn", API_KEY: "block" })
+  assert.ok(PRIVACY_MASKING_KINDS.some((k) => k.kind === "PHONE"))
+  assert.equal(kindName("PHONE"), "手机号")
+  assert.equal(byLabel("yours"), "自定义规则")
 })
 
-test("豁免清单按行或逗号切开，不分大小写去重", () => {
-  assert.deepEqual(parseAllow(" team@corp.io\nTEAM@corp.io , test-key，\n\n"), ["team@corp.io", "test-key"])
+test("自定义词、豁免清单与自定义规则校验", () => {
+  assert.deepEqual(parseAllow("a@b.com\nA@B.COM，test-key, , "), ["a@b.com", "test-key"])
+  assert.deepEqual(parseWords("Nightjar, nightjar\nA\n1990-05-12", true), ["Nightjar", "1990-05-12"])
+  assert.deepEqual(parseWords("Nightjar, nightjar", false), ["Nightjar", "nightjar"])
+
+  assert.equal(sanitizeRuleKind("my-relay key"), "MY_RELAY_KEY")
+  assert.equal(sanitizeRuleKind("123"), "CUSTOM_123")
+  assert.equal(sanitizeRuleKind("  "), "CUSTOM")
+
+  assert.equal(validateCustomRule({ kind: "K", prefix: "oc_sk_", regex: "" }), null)
+  assert.ok(validateCustomRule({ kind: "K", prefix: "ab", regex: "" }))
+  assert.ok(validateCustomRule({ kind: "K", prefix: "abc", regex: "\\d+" }))
+  assert.ok(validateCustomRule({ kind: "K", prefix: "", regex: "" }))
 })
 
-test("记录摘要与对照两侧", () => {
-  const hit = { kind: "EMAIL", action: "mask", length: 13, preview: "a@…", placeholder: "{{JOLU_EMAIL_1a2b3c4d}}", left: "联系 ", right: " 即可" }
-  assert.deepEqual(hitSides(hit), { before: "联系 【a@…（13 字）】 即可", after: "联系 {{JOLU_EMAIL_1a2b3c4d}} 即可" })
-  const record = { id: 1, at_ms: 0, entry: "chat", blocked: false, masked: 1, hits: [hit, { ...hit, action: "warn", placeholder: null }] }
-  assert.equal(recordSummary(record), "遮住 1 处 · 只记录 1 处")
-  assert.equal(recordSummary({ ...record, blocked: true }), "已拦下，没有发出")
+test("本地/局域网地址判定", () => {
+  for (const ok of [
+    "http://localhost:11434/v1",
+    "http://127.0.0.1:1234/v1",
+    "http://[::1]:11434/v1",
+    "http://192.168.1.20:8000/v1",
+    "http://10.0.0.5:8080",
+    "http://172.16.4.1:8080",
+    "http://mac.local:11434",
+  ]) {
+    assert.equal(isLocalOrLanUrl(ok), true, ok)
+  }
+  for (const no of [null, "", "https://api.openai.com/v1", "https://api.anthropic.com", "http://8.8.8.8/v1", "http://172.32.0.1/v1"]) {
+    assert.equal(isLocalOrLanUrl(no), false, String(no))
+  }
+})
+
+test("脱敏记录摘要与对照文本", () => {
+  const hit = {
+    kind: "API_KEY",
+    action: "mask",
+    by: "rule",
+    length: 28,
+    preview: "sk-a…",
+    placeholder: "{{API_KEY_k3v9x2mq}}",
+    left: "key=",
+    right: " end",
+  }
+  assert.deepEqual(hitSides(hit), {
+    before: "key=【sk-a…（28 字）】 end",
+    after: "key={{API_KEY_k3v9x2mq}} end",
+  })
+  assert.equal(
+    recordSummary({ id: 1, at_ms: 1, entry: "chat", blocked: false, masked: 2, warned: 1, restored: 2, hits: [hit] }),
+    "遮住 2 处 · 只记录 1 处 · 回填 2 处",
+  )
+  assert.equal(
+    recordSummary({ id: 2, at_ms: 1, entry: "chat", blocked: true, masked: 0, hits: [] }),
+    "已拦下，没有发出",
+  )
 })

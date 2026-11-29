@@ -26,10 +26,10 @@ use serde_json::Value;
 use std::path::Path;
 
 /// 冒充的 ZCode 客户端版本：额度查询与 Start Plan 着装请求（`gateway::adapter::zcode_start`）
-/// 共用这一处。余额端点按真实 `app_version` 判定能力（magpie 插件 APP_VERSION 注释，
-/// 来源 zai-org/ZCode `zaiStartPlanBilling.ts`），旧版本号可能拿到不同的礼包结论。
+/// 共用这一处。余额端点按真实 `app_version` 判定能力（来源 zai-org/ZCode `zaiStartPlanBilling.ts`），
+/// 旧版本号可能拿到不同的礼包结论。
 /// **ZCode 升级后同步更新**，并按 `gateway::zcode_start_prompt` 模块头核对着装常量。
-pub(crate) const ZCODE_APP_VERSION: &str = "3.17.2";
+pub(crate) const ZCODE_APP_VERSION: &str = "4.0.0";
 
 /// 读取本机 ZCode.exe 的真实版本（前三段，如 `3.18.2`）。
 ///

@@ -56,8 +56,9 @@ pub(crate) use app::{
     background::start_initialization, events, main_window, notify, startup, toast_link,
 };
 pub(crate) use auth::browser::{
-    self as provider_browser_auth, cli as cli_browser_auth, grok as grok_browser_auth,
-    trae as trae_browser_auth, workbuddy as workbuddy_browser_auth, zcode as zcode_browser_auth,
+    self as provider_browser_auth, cli as cli_browser_auth, croli as croli_browser_auth,
+    grok as grok_browser_auth, trae as trae_browser_auth, workbuddy as workbuddy_browser_auth,
+    zcode as zcode_browser_auth,
 };
 pub(crate) use auth::{
     agent_configs, auth_snapshot, catalog_backfill, claude_auth, cli_apply, cli_switch,
@@ -84,8 +85,8 @@ pub(crate) use ops::{data_files, keep_awake, storage_stats, warmup, warmup_run};
 pub(crate) use pricing::fx;
 pub(crate) use proxy::config as proxy_config;
 pub(crate) use quota::vendors::{
-    gemini as gemini_quota, grok as grok_quota, ollama as ollama_quota, qoder as qoder_quota,
-    trae as trae_quota, workbuddy as workbuddy_quota, zcode as zcode_quota,
+    croli as croli_quota, gemini as gemini_quota, grok as grok_quota, ollama as ollama_quota,
+    qoder as qoder_quota, trae as trae_quota, workbuddy as workbuddy_quota, zcode as zcode_quota,
 };
 pub(crate) use quota::{
     coding_plan, gateway_balance, registry as quota_registry, service_balance,

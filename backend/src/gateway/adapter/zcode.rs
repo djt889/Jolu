@@ -765,6 +765,7 @@ mod tests {
             account_fp: None,
             model: None,
             status: status.clone(),
+            unredacted: false,
         };
         // 模型名用清单里的全名（带来源前缀）——与 dsh / Claude Code 等真实调用方一致；
         // Start Plan 通道要在发上游前剥掉（3006「model not allowed」曾由此而来）

@@ -112,12 +112,13 @@ mod tests {
 
     #[test]
     fn newer_compares_numerically_and_unknown_never_alarms() {
-        assert!(is_newer("3.18.0", "3.17.2"));
+        assert!(is_newer("4.0.1", "4.0.0"));
+        assert!(is_newer("4.1.0", "4.0.0"));
         assert!(is_newer("3.17.10", "3.17.2"), "按数字比，不按字符串比");
-        assert!(!is_newer("3.17.2", "3.17.2"));
-        assert!(!is_newer("3.14.3", "3.17.2"));
-        assert!(!is_newer("beta", "3.17.2"));
-        assert!(!is_newer("", "3.17.2"));
+        assert!(!is_newer("4.0.0", "4.0.0"));
+        assert!(!is_newer("3.17.2", "4.0.0"));
+        assert!(!is_newer("beta", "4.0.0"));
+        assert!(!is_newer("", "4.0.0"));
     }
 
     #[test]

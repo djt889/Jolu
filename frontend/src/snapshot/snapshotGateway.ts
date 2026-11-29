@@ -671,15 +671,15 @@ export function demoTuneAdvice(): TuneAgentDto[] {
 
 export function demoPrivacyRecords(): MaskRecordDto[] {
   return [
-    { id: 3, at_ms: NOW - 26 * MIN, entry: "claude-code · claude-sonnet-4-5", blocked: false, masked: 2, hits: [
-      { kind: "phone", action: "warn", length: 11, preview: "138****", placeholder: null, left: "联系电话 ", right: " 请回拨" },
-      { kind: "email", action: "mask", length: 17, preview: "m***@example.com", placeholder: "[EMAIL_1]", left: "账号 ", right: " 已创建" },
+    { id: 3, at_ms: NOW - 26 * MIN, entry: "messages", agent: "claude-code", source: "claude", model: "claude-sonnet-4-5", blocked: false, masked: 1, warned: 1, restored: 1, took_us: 320, hits: [
+      { kind: "PHONE", by: "rule", action: "warn", length: 11, preview: "1380…", placeholder: null, left: "联系电话 ", right: " 请回拨" },
+      { kind: "EMAIL", by: "rule", action: "mask", length: 17, preview: "li…", placeholder: "{{EMAIL_eh5um6mb}}", left: "账号 ", right: " 已创建" },
     ] },
-    { id: 2, at_ms: NOW - 3 * HOUR, entry: "codex · gpt-5", blocked: true, masked: 1, hits: [
-      { kind: "private_key", action: "block", length: 1_872, preview: "-----BEGIN…", placeholder: null, left: "文件内容", right: "" },
+    { id: 2, at_ms: NOW - 3 * HOUR, entry: "responses", agent: "codex", source: "codex", model: "gpt-5", blocked: true, masked: 0, warned: 0, restored: 0, took_us: 185, hits: [
+      { kind: "PRIVATE_KEY", by: "rule", action: "block", length: 1_872, preview: "MIIE…", placeholder: null, left: "文件内容", right: "" },
     ] },
-    { id: 1, at_ms: NOW - DAY, entry: "gemini · gemini-2.5-flash", blocked: false, masked: 1, hits: [
-      { kind: "id_card", action: "mask", length: 18, preview: "110***", placeholder: "[ID_1]", left: "证件号 ", right: " 校验" },
+    { id: 1, at_ms: NOW - DAY, entry: "gemini", agent: "gemini", source: "gemini", model: "gemini-2.5-flash", blocked: false, masked: 1, warned: 0, restored: 1, took_us: 210, hits: [
+      { kind: "ID_CARD", by: "rule", action: "mask", length: 18, preview: "1101…", placeholder: "{{ID_CARD_a9c2e4f1}}", left: "证件号 ", right: " 校验" },
     ] },
   ]
 }

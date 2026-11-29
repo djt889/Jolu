@@ -1,0 +1,833 @@
+import { useEffect, useMemo, useState } from "react"
+import { createPortal } from "react-dom"
+import { cn } from "@/lib/utils"
+import {
+  mcpApi,
+  type McpAgentMetaDto,
+  type McpDiffPlanDto,
+  type McpServerInputDto,
+  type McpServerViewDto,
+  type McpTransport,
+} from "@/lib/mcpApi"
+import {
+  formatArgsInput,
+  hasEnvRef,
+  looksLikePlaintextSecret,
+  mcpAgentDotClass,
+  mcpAgentLabel,
+  mcpTransportLabel,
+  parseArgsInput,
+  suggestEnvVarName,
+} from "@/lib/mcpManager"
+import { useToast } from "@/components/ui/Toast"
+import { Icon, type IconName } from "@/icons"
+import { DURATION, EASE, Presence, m } from "@/motion"
+import { Button, ConfirmDialog, IconButton, Input, StatusPill, Switch, Tabs } from "@/ui"
+
+interface KvPair {
+  id: number
+  key: string
+  value: string
+}
+
+type DrawerTab = "config" | "diff"
+
+function toPairs(record: Record<string, string>): KvPair[] {
+  return Object.entries(record).map(([key, value], idx) => ({ id: idx + 1, key, value }))
+}
+
+function pairsToRecord(pairs: readonly KvPair[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const p of pairs) {
+    const k = p.key.trim()
+    if (k) out[k] = p.value.trim()
+  }
+  return out
+}
+
+function serverIcon(server: McpServerViewDto | null, transport: McpTransport): { name: IconName; tone: string } {
+  if (server?.builtin) return { name: "search", tone: "bg-jn-primary-soft text-jn-primary-ink" }
+  if (transport === "http" || transport === "sse") return { name: "globe", tone: "bg-jn-info-soft text-jn-info" }
+  return { name: "terminal", tone: "bg-jn-well text-jn-text-2" }
+}
+
+/**
+ * 右侧上层浮层抽屉（M-02 / M-04）：承载新增/编辑 MCP 配置、8 Agent 分发勾选、
+ * 手动改动冲突处理，以及同抽屉「改动预览 Diff」页签，不挤压底层列表布局。
+ */
+export function McpDetailDrawer({
+  open,
+  server,
+  agents,
+  backupDir,
+  onClose,
+  onChanged,
+}: {
+  open: boolean
+  server: McpServerViewDto | null
+  agents: readonly McpAgentMetaDto[]
+  backupDir: string
+  onClose: () => void
+  onChanged: () => void
+}) {
+  const toast = useToast()
+  const isNew = server === null
+  const isBuiltin = server?.builtin ?? false
+
+  const [tab, setTab] = useState<DrawerTab>("config")
+  const [name, setName] = useState("")
+  const [transport, setTransport] = useState<McpTransport>("stdio")
+  const [command, setCommand] = useState("")
+  const [argsText, setArgsText] = useState("")
+  const [cwd, setCwd] = useState("")
+  const [url, setUrl] = useState("")
+  const [note, setNote] = useState("")
+  const [enabled, setEnabled] = useState(true)
+  const [envPairs, setEnvPairs] = useState<KvPair[]>([])
+  const [headerPairs, setHeaderPairs] = useState<KvPair[]>([])
+  const [selectedAgents, setSelectedAgents] = useState<Set<string>>(new Set())
+  const [nextPairId, setNextPairId] = useState(100)
+
+  const [diffPlan, setDiffPlan] = useState<McpDiffPlanDto | null>(null)
+  const [diffLoading, setDiffLoading] = useState(false)
+  const [diffError, setDiffError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [resolving, setResolving] = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    setTab("config")
+    setConfirmDelete(false)
+    setDiffError(null)
+    if (server) {
+      setName(server.name)
+      setTransport(server.transport)
+      setCommand(server.command)
+      setArgsText(formatArgsInput(server.args))
+      setCwd(server.cwd)
+      setUrl(server.url)
+      setNote(server.note)
+      setEnabled(server.enabled)
+      setEnvPairs(toPairs(server.env))
+      setHeaderPairs(toPairs(server.headers))
+      setSelectedAgents(new Set(server.targets.filter((t) => t.selected).map((t) => t.agent)))
+    } else {
+      setName("")
+      setTransport("stdio")
+      setCommand("npx")
+      setArgsText("")
+      setCwd("")
+      setUrl("")
+      setNote("")
+      setEnabled(true)
+      setEnvPairs([])
+      setHeaderPairs([])
+      setSelectedAgents(new Set(["claude-code"]))
+    }
+  }, [open, server])
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !confirmDelete) onClose()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [open, confirmDelete, onClose])
+
+  const envRecord = useMemo(() => pairsToRecord(envPairs), [envPairs])
+  const headerRecord = useMemo(() => pairsToRecord(headerPairs), [headerPairs])
+  const parsedArgs = useMemo(() => parseArgsInput(argsText), [argsText])
+
+  const usesEnvRefs = useMemo(() => {
+    return (
+      Object.values(envRecord).some(hasEnvRef) ||
+      Object.values(headerRecord).some(hasEnvRef) ||
+      parsedArgs.some(hasEnvRef) ||
+      hasEnvRef(url)
+    )
+  }, [envRecord, headerRecord, parsedArgs, url])
+
+  const plaintextErrors = useMemo(() => {
+    const issues: string[] = []
+    for (const p of envPairs) {
+      if (p.key.trim() && looksLikePlaintextSecret(p.key, p.value)) {
+        issues.push(`环境变量 ${p.key.trim()} 含明文密钥，请改用 \${${suggestEnvVarName(p.key)}}`)
+      }
+    }
+    for (const p of headerPairs) {
+      if (p.key.trim() && looksLikePlaintextSecret(p.key, p.value)) {
+        issues.push(`请求头 ${p.key.trim()} 含明文密钥，请改用 \${${suggestEnvVarName(p.key)}}`)
+      }
+    }
+    return issues
+  }, [envPairs, headerPairs])
+
+  const draftInput: McpServerInputDto = useMemo(
+    () => ({
+      name: name.trim(),
+      transport,
+      command: command.trim(),
+      args: parsedArgs,
+      cwd: cwd.trim(),
+      env: transport === "stdio" ? envRecord : {},
+      url: url.trim(),
+      headers: transport === "stdio" ? {} : headerRecord,
+      enabled,
+      note: note.trim(),
+      targets: [...selectedAgents],
+    }),
+    [name, transport, command, parsedArgs, cwd, envRecord, url, headerRecord, enabled, note, selectedAgents],
+  )
+
+  const formReady = useMemo(() => {
+    if (!draftInput.name || plaintextErrors.length > 0) return false
+    if (isBuiltin) return true
+    if (draftInput.transport === "stdio") return draftInput.command.length > 0
+    return /^https?:\/\//i.test(draftInput.url)
+  }, [draftInput, isBuiltin, plaintextErrors.length])
+
+  useEffect(() => {
+    if (!open || !formReady) {
+      setDiffPlan(null)
+      setDiffError(null)
+      return
+    }
+    let stale = false
+    const timer = window.setTimeout(() => {
+      setDiffLoading(true)
+      mcpApi
+        .previewDiff(draftInput)
+        .then((plan) => {
+          if (!stale) {
+            setDiffPlan(plan)
+            setDiffError(null)
+          }
+        })
+        .catch((err: unknown) => {
+          if (!stale) {
+            setDiffPlan(null)
+            setDiffError(err instanceof Error ? err.message : String(err))
+          }
+        })
+        .finally(() => {
+          if (!stale) setDiffLoading(false)
+        })
+    }, 180)
+    return () => {
+      stale = true
+      window.clearTimeout(timer)
+    }
+  }, [open, formReady, draftInput])
+
+  const toggleAgent = (agentId: string) => {
+    setSelectedAgents((prev) => {
+      const next = new Set(prev)
+      if (next.has(agentId)) next.delete(agentId)
+      else next.add(agentId)
+      return next
+    })
+  }
+
+  const addPair = (kind: "env" | "header") => {
+    const id = nextPairId
+    setNextPairId((n) => n + 1)
+    if (kind === "env") setEnvPairs((list) => [...list, { id, key: "", value: "" }])
+    else setHeaderPairs((list) => [...list, { id, key: "Authorization", value: "Bearer ${MCP_API_KEY}" }])
+  }
+
+  const updatePair = (kind: "env" | "header", id: number, field: "key" | "value", value: string) => {
+    const setter = kind === "env" ? setEnvPairs : setHeaderPairs
+    setter((list) => list.map((p) => (p.id === id ? { ...p, [field]: value } : p)))
+  }
+
+  const removePair = (kind: "env" | "header", id: number) => {
+    const setter = kind === "env" ? setEnvPairs : setHeaderPairs
+    setter((list) => list.filter((p) => p.id !== id))
+  }
+
+  const handleSave = async () => {
+    if (!formReady) return
+    setSaving(true)
+    try {
+      const res = await mcpApi.save(draftInput)
+      const written = res.outcomes.filter((o) => o.status === "add" || o.status === "update" || o.status === "removed").length
+      const skippedModified = res.outcomes.filter((o) => o.status === "user_modified").length
+      toast.success(
+        isNew ? `已添加 ${res.server.name}` : `已保存 ${res.server.name}`,
+        skippedModified > 0
+          ? `已同步 ${written} 处，跳过 ${skippedModified} 处手动修改的配置`
+          : written > 0
+            ? `已备份并同步 ${written} 个配置文件`
+            : "库内配置已更新",
+      )
+      onChanged()
+      onClose()
+    } catch (err) {
+      toast.danger("保存失败", err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleResolve = async (agentId: string, action: "overwrite" | "release") => {
+    if (!server) return
+    setResolving(`${agentId}:${action}`)
+    try {
+      await mcpApi.resolveTarget(server.name, agentId, action)
+      toast.success(
+        action === "overwrite" ? `已覆盖同步 ${mcpAgentLabel(agentId)}` : `已交还 ${mcpAgentLabel(agentId)}`,
+        action === "overwrite" ? "写入前已自动备份原配置" : "已停止同步该工具，原配置文件保持不变",
+      )
+      onChanged()
+    } catch (err) {
+      toast.danger("处理失败", err instanceof Error ? err.message : String(err))
+    } finally {
+      setResolving(null)
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!server || isBuiltin) return
+    setSaving(true)
+    try {
+      await mcpApi.remove(server.name)
+      toast.success(`已移除 ${server.name}`, "已撤回 Jolu 写入的条目（手动修改过的配置已保留）")
+      setConfirmDelete(false)
+      onChanged()
+      onClose()
+    } catch (err) {
+      toast.danger("移除失败", err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const targetByAgent = useMemo(() => {
+    const map = new Map<string, McpServerViewDto["targets"][number]>()
+    for (const t of server?.targets ?? []) map.set(t.agent, t)
+    return map
+  }, [server])
+
+  const attentionTargets = useMemo(
+    () => (server?.targets ?? []).filter((t) => t.status === "user_modified" || t.status === "foreign_conflict"),
+    [server],
+  )
+
+  const iconMeta = serverIcon(server, transport)
+  const writeCount = diffPlan?.write_count ?? 0
+  const changedAgentNames = (diffPlan?.changes ?? []).map((c) => mcpAgentLabel(c.agent))
+
+  const drawerContent = (
+    <Presence>
+      {open && (
+        <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={isNew ? "添加 MCP 工具" : `配置 ${server.name}`}>
+          <m.div
+            key="mcp-scrim"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: DURATION.feedback, ease: EASE.standard }}
+            onClick={onClose}
+            className="fixed inset-0 bg-jn-inverse/20 backdrop-blur-[1px]"
+          />
+          <m.aside
+            key="mcp-sheet"
+            initial={{ opacity: 0, x: 24 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 24 }}
+            transition={{ duration: DURATION.slide, ease: EASE.standard }}
+            className="fixed top-4 right-4 bottom-4 z-10 flex w-[min(540px,calc(100vw-32px))] flex-col overflow-hidden rounded-[24px] border border-jn-line bg-jn-surface shadow-2xl"
+          >
+            {/* 顶栏 */}
+            <header className="flex shrink-0 flex-col gap-3.5 border-b border-jn-line px-[22px] pt-[18px] pb-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span aria-hidden className={cn("grid size-9 shrink-0 place-items-center rounded-[12px]", iconMeta.tone)}>
+                    <Icon name={iconMeta.name} size="md" />
+                  </span>
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <div className="flex items-center gap-2">
+                      <h2 className="truncate text-[16px] font-bold text-jn-text">
+                        {isNew ? "添加 MCP 工具" : server.name}
+                      </h2>
+                      <StatusPill tone={transport === "stdio" ? "neutral" : "info"}>
+                        {mcpTransportLabel({ builtin: isBuiltin, transport })}
+                      </StatusPill>
+                    </div>
+                    <p className="truncate text-[11.5px] text-jn-text-3">
+                      {isNew
+                        ? "一处配置，按勾选分发至本机全局配置"
+                        : tab === "diff"
+                          ? `即将同步 ${writeCount} 个全局配置文件`
+                          : server.note || "全局 MCP 配置条目"}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2.5">
+                  <Switch checked={enabled} onChange={setEnabled} aria-label="启用此 MCP 工具" />
+                  <IconButton kind="ghost" size="sm" icon="close" label="关闭抽屉" onClick={onClose} />
+                </div>
+              </div>
+
+              <div className="flex items-center">
+                <Tabs
+                  style="segment"
+                  value={tab}
+                  onChange={setTab}
+                  items={[
+                    { key: "config", label: "配置与分发" },
+                    { key: "diff", label: `改动预览 (${writeCount})` },
+                  ]}
+                />
+              </div>
+            </header>
+
+            {/* 主体 */}
+            <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-[22px] py-4">
+              {tab === "config" ? (
+                <>
+                  {/* 分组 1：连接配置 */}
+                  <section className="flex flex-col gap-3 rounded-[18px] bg-jn-well p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-semibold text-jn-text">连接配置</span>
+                      {!isBuiltin && (
+                        <div className="inline-flex items-center gap-0.5 rounded-full bg-jn-surface p-0.5" role="radiogroup" aria-label="连接方式">
+                          {(["stdio", "http", "sse"] as const).map((kind) => {
+                            const active = transport === kind
+                            return (
+                              <button
+                                key={kind}
+                                type="button"
+                                role="radio"
+                                aria-checked={active}
+                                onClick={() => setTransport(kind)}
+                                className={cn(
+                                  "rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                                  active ? "bg-jn-primary-soft text-jn-primary-ink" : "text-jn-text-3 hover:text-jn-text",
+                                )}
+                              >
+                                {kind === "stdio" ? "stdio" : kind.toUpperCase()}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {isNew && (
+                      <div className="flex flex-col gap-1">
+                        <label htmlFor="mcp-name-input" className="text-[11.5px] font-medium text-jn-text-2">名称（英文标识）</label>
+                        <Input
+                          id="mcp-name-input"
+                          size="md"
+                          value={name}
+                          onChange={(e) => setName(e.target.value)}
+                          placeholder="例如 context7、playwright、postgres-readonly"
+                          className="bg-jn-surface font-mono text-xs"
+                        />
+                      </div>
+                    )}
+
+                    {isBuiltin ? (
+                      <div className="flex flex-col gap-1">
+                        <span className="text-[11.5px] font-medium text-jn-text-2">内置启动命令</span>
+                        <div className="truncate rounded-[12px] border border-jn-line bg-jn-surface px-3 py-2 font-mono text-[11.5px] text-jn-text-2">
+                          {command} {argsText}
+                        </div>
+                      </div>
+                    ) : transport === "stdio" ? (
+                      <>
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                          <div className="flex flex-col gap-1">
+                            <label htmlFor="mcp-cmd-input" className="text-[11.5px] font-medium text-jn-text-2">启动命令</label>
+                            <Input
+                              id="mcp-cmd-input"
+                              size="md"
+                              value={command}
+                              onChange={(e) => setCommand(e.target.value)}
+                              placeholder="npx / uvx / node"
+                              className="bg-jn-surface font-mono text-xs"
+                            />
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <label htmlFor="mcp-args-input" className="text-[11.5px] font-medium text-jn-text-2">启动参数</label>
+                            <Input
+                              id="mcp-args-input"
+                              size="md"
+                              value={argsText}
+                              onChange={(e) => setArgsText(e.target.value)}
+                              placeholder="-y @playwright/mcp@latest"
+                              className="bg-jn-surface font-mono text-xs"
+                            />
+                          </div>
+                        </div>
+
+                        <KvEditor
+                          title="环境变量（仅支持引用）"
+                          keyPlaceholder="POSTGRES_URL"
+                          valPlaceholder="${LOCAL_PG_URL}"
+                          pairs={envPairs}
+                          onAdd={() => addPair("env")}
+                          onUpdate={(id, f, v) => updatePair("env", id, f, v)}
+                          onRemove={(id) => removePair("env", id)}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex flex-col gap-1">
+                          <label htmlFor="mcp-url-input" className="text-[11.5px] font-medium text-jn-text-2">服务地址</label>
+                          <Input
+                            id="mcp-url-input"
+                            size="md"
+                            value={url}
+                            onChange={(e) => setUrl(e.target.value)}
+                            placeholder="https://mcp.context7.com/mcp"
+                            className="bg-jn-surface font-mono text-xs"
+                          />
+                        </div>
+
+                        <KvEditor
+                          title="请求头（环境变量引用）"
+                          keyPlaceholder="Authorization"
+                          valPlaceholder="Bearer ${CONTEXT7_API_KEY}"
+                          pairs={headerPairs}
+                          onAdd={() => addPair("header")}
+                          onUpdate={(id, f, v) => updatePair("header", id, f, v)}
+                          onRemove={(id) => removePair("header", id)}
+                        />
+                      </>
+                    )}
+
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor="mcp-note-input" className="text-[11.5px] font-medium text-jn-text-2">用途说明（可选）</label>
+                      <Input
+                        id="mcp-note-input"
+                        size="md"
+                        value={note}
+                        onChange={(e) => setNote(e.target.value)}
+                        placeholder="简短说明此工具的用途"
+                        className="bg-jn-surface text-xs"
+                      />
+                    </div>
+
+                    {plaintextErrors.length > 0 ? (
+                      <div role="alert" className="flex flex-col gap-1 rounded-[12px] bg-jn-warning-soft px-3 py-2 text-[11.5px] text-jn-warning">
+                        {plaintextErrors.map((msg) => <span key={msg}>{msg}</span>)}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-jn-text-3">凭证仅保存 {"${变量名}"} 引用，禁止写入明文密钥。</p>
+                    )}
+                  </section>
+
+                  {/* 冲突处理卡片（仅当存在手动改动或外部同名时出现） */}
+                  {attentionTargets.length > 0 && (
+                    <section className="flex flex-col gap-2 rounded-[18px] bg-jn-warning-soft/70 p-3.5">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-jn-warning">
+                        <Icon name="warning" size="sm" />
+                        <span>有 {attentionTargets.length} 处本机配置需你确认</span>
+                      </div>
+                      {attentionTargets.map((t) => (
+                        <div key={t.agent} className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] bg-jn-surface px-3 py-2">
+                          <div className="flex min-w-0 flex-col">
+                            <span className="text-xs font-semibold text-jn-text">{mcpAgentLabel(t.agent)} · {t.status === "user_modified" ? "有手动改动" : "外部同名条目"}</span>
+                            <span className="truncate font-mono text-[11px] text-jn-text-3">{t.path}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              kind="ghost"
+                              loading={resolving === `${t.agent}:release`}
+                              disabled={resolving !== null}
+                              onClick={() => void handleResolve(t.agent, "release")}
+                            >
+                              交还用户
+                            </Button>
+                            <Button
+                              size="sm"
+                              kind="soft"
+                              loading={resolving === `${t.agent}:overwrite`}
+                              disabled={resolving !== null}
+                              onClick={() => void handleResolve(t.agent, "overwrite")}
+                            >
+                              覆盖同步
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </section>
+                  )}
+
+                  {/* 分组 2：分发到 Agent（2x4 轻触感卡片） */}
+                  <section className="flex flex-col gap-2.5 rounded-[18px] bg-jn-well p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-semibold text-jn-text">分发到 Agent</span>
+                      <span className="text-[11.5px] font-medium text-jn-text-3">已选 {selectedAgents.size} / {agents.length} · 全局生效</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {agents.map((agent) => {
+                        const checked = selectedAgents.has(agent.id)
+                        const envBlocked = usesEnvRefs && !agent.supports_env_refs
+                        const sseBlocked = transport === "sse" && !agent.supports_sse
+                        const blocked = envBlocked || sseBlocked
+                        const liveTarget = targetByAgent.get(agent.id)
+                        const hasIssue = liveTarget?.status === "user_modified" || liveTarget?.status === "foreign_conflict"
+                        return (
+                          <button
+                            key={agent.id}
+                            type="button"
+                            disabled={blocked}
+                            onClick={() => toggleAgent(agent.id)}
+                            title={blocked ? (envBlocked ? "不支持环境变量引用，为防写入明文已禁用" : "不支持 SSE 传输") : agent.config_path}
+                            className={cn(
+                              "flex h-[42px] items-center justify-between gap-2 rounded-[12px] px-3 text-left transition-colors",
+                              blocked
+                                ? "cursor-not-allowed bg-jn-stage text-jn-text-3"
+                                : "bg-jn-surface hover:bg-jn-surface/85",
+                            )}
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span
+                                aria-hidden
+                                className={cn("size-2 shrink-0 rounded-full", blocked ? "bg-jn-track" : mcpAgentDotClass(agent.id))}
+                              />
+                              <span className={cn("truncate text-[12.5px]", blocked ? "font-medium text-jn-text-3" : checked ? "font-semibold text-jn-text" : "font-medium text-jn-text-2")}>
+                                {agent.label}
+                              </span>
+                            </span>
+                            {blocked ? (
+                              <span className="shrink-0 text-[10.5px] font-medium text-jn-text-3">
+                                {envBlocked ? "不支持变量" : "不支持 SSE"}
+                              </span>
+                            ) : hasIssue ? (
+                              <span className="shrink-0 text-[10.5px] font-semibold text-jn-warning">待确认</span>
+                            ) : checked ? (
+                              <span className="grid size-[18px] shrink-0 place-items-center rounded-full bg-jn-primary text-jn-on-primary">
+                                <Icon name="check" size="xs" />
+                              </span>
+                            ) : (
+                              <span className="size-[18px] shrink-0 rounded-full border-[1.5px] border-jn-line" />
+                            )}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </section>
+
+                  {/* 分组 3：单行改动摘要入口 */}
+                  <button
+                    type="button"
+                    disabled={!formReady}
+                    onClick={() => setTab("diff")}
+                    className="flex items-center justify-between gap-2 rounded-[16px] bg-jn-well px-4 py-3 text-left transition-colors hover:bg-jn-primary-wash/60 disabled:opacity-60"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Icon name="shield" size="sm" className="shrink-0 text-jn-primary-ink" />
+                      <span className="truncate text-xs font-medium text-jn-text-2">
+                        {diffLoading
+                          ? "正在计算写入改动…"
+                          : writeCount > 0
+                            ? `将更新 ${changedAgentNames.slice(0, 2).join("、")}${changedAgentNames.length > 2 ? ` 等 ${writeCount} 个` : ""}（写入前自动备份）`
+                            : "当前无配置文件改动"}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-xs font-semibold text-jn-primary-ink">查看 Diff ›</span>
+                  </button>
+                </>
+              ) : (
+                /* 页签 2：改动预览 Diff（M-04） */
+                <>
+                  <div className="flex items-center gap-2 rounded-[14px] bg-jn-primary-soft px-3.5 py-2.5 text-xs font-semibold text-jn-primary-ink">
+                    <Icon name="shield" size="sm" className="shrink-0" />
+                    <span className="min-w-0 truncate">写入前自动备份至 {backupDir}，可随时还原</span>
+                  </div>
+
+                  {diffError && (
+                    <div role="alert" className="rounded-[14px] bg-jn-danger-soft px-3.5 py-2.5 text-xs text-jn-danger">
+                      {diffError}
+                    </div>
+                  )}
+
+                  {!diffLoading && diffPlan && diffPlan.changes.length === 0 && (
+                    <div className="rounded-[16px] bg-jn-well p-4 text-xs text-jn-text-3">
+                      本次保存不会改写任何本机 Agent 配置文件（仅更新库内信息或所有目标均已一致）。
+                    </div>
+                  )}
+
+                  {diffPlan?.changes.map((item) => (
+                    <section key={item.agent} className="flex flex-col gap-2.5 rounded-[18px] bg-jn-well p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span aria-hidden className={cn("size-2 shrink-0 rounded-full", mcpAgentDotClass(item.agent))} />
+                          <span className="text-[12.5px] font-semibold text-jn-text">{mcpAgentLabel(item.agent)}</span>
+                          <span className="truncate font-mono text-[11px] text-jn-text-3">{item.diff?.path}</span>
+                        </div>
+                        <StatusPill tone={item.action === "remove" ? "warning" : "success"}>
+                          {item.action === "add" ? "新增" : item.action === "remove" ? "移除" : item.agent === "codex" ? "TOML 同步" : "更新"}
+                        </StatusPill>
+                      </div>
+                      <pre className="flex flex-col gap-0.5 overflow-x-auto rounded-[12px] bg-jn-stage p-2.5 font-mono text-[11px] leading-[1.6]">
+                        {(item.diff?.lines ?? []).map((line, i) => (
+                          <code
+                            key={i}
+                            className={cn(
+                              "block rounded px-2 py-0.5 whitespace-pre",
+                              line.op === "+" && "bg-jn-primary-wash font-semibold text-jn-primary-ink",
+                              line.op === "-" && "bg-jn-danger-soft text-jn-danger",
+                              line.op === " " && "text-jn-text-3",
+                              line.op === "…" && "italic text-jn-text-3",
+                            )}
+                          >
+                            {line.op === "…" ? `… ${line.text}` : `${line.op} ${line.text}`}
+                          </code>
+                        ))}
+                      </pre>
+                    </section>
+                  ))}
+
+                  {diffPlan && diffPlan.skipped.length > 0 && (
+                    <section className="flex flex-col gap-1.5 rounded-[16px] bg-jn-well px-4 py-3 text-[11.5px]">
+                      {diffPlan.skipped.map((s) => (
+                        <div key={s.agent} className="flex items-center justify-between gap-2">
+                          <span className={s.action === "unchanged" ? "text-jn-text-3" : "font-medium text-jn-text-2"}>
+                            {mcpAgentLabel(s.agent)} · {s.reason ?? s.action}
+                          </span>
+                        </div>
+                      ))}
+                    </section>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* 底部固定栏 */}
+            <footer className="flex h-[62px] shrink-0 items-center justify-between gap-3 border-t border-jn-line px-[22px]">
+              {!isNew && !isBuiltin ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-jn-text-3 transition-colors hover:bg-jn-danger-soft hover:text-jn-danger"
+                >
+                  <Icon name="delete" size="sm" />
+                  <span>从库移除</span>
+                </button>
+              ) : (
+                <span className="text-xs text-jn-text-3">
+                  {tab === "diff" ? `实际改写 ${writeCount} 个文件` : isBuiltin ? "内置工具 · 仅可停用" : "仅写入全局配置"}
+                </span>
+              )}
+
+              <div className="flex items-center gap-2">
+                {tab === "diff" ? (
+                  <Button kind="ghost" size="md" onClick={() => setTab("config")}>返回配置</Button>
+                ) : (
+                  <Button kind="ghost" size="md" onClick={onClose}>取消</Button>
+                )}
+                <Button
+                  kind="primary"
+                  size="md"
+                  icon="check"
+                  loading={saving}
+                  disabled={!formReady || saving}
+                  onClick={() => void handleSave()}
+                >
+                  {tab === "diff" ? "确认并写入" : "保存并同步"}
+                </Button>
+              </div>
+            </footer>
+          </m.aside>
+        </div>
+      )}
+    </Presence>
+  )
+
+  return (
+    <>
+      {typeof document !== "undefined" ? createPortal(drawerContent, document.body) : null}
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={`移除 MCP 工具「${server?.name ?? ""}」？`}
+        description="将从已同步的 Agent 配置中撤回由 Jolu 写入的条目；你在外部手动修改过的配置会被原样保留，写入前会自动备份。"
+        confirmText="确认移除"
+        kind="danger"
+        loading={saving}
+        onConfirm={() => void handleDelete()}
+      />
+    </>
+  )
+}
+
+function KvEditor({
+  title,
+  keyPlaceholder,
+  valPlaceholder,
+  pairs,
+  onAdd,
+  onUpdate,
+  onRemove,
+}: {
+  title: string
+  keyPlaceholder: string
+  valPlaceholder: string
+  pairs: readonly KvPair[]
+  onAdd: () => void
+  onUpdate: (id: number, field: "key" | "value", value: string) => void
+  onRemove: (id: number) => void
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[11.5px] font-medium text-jn-text-2">{title}</span>
+        <button type="button" onClick={onAdd} className="text-[11.5px] font-semibold text-jn-primary-ink hover:underline">
+          + 添加
+        </button>
+      </div>
+      {pairs.map((pair) => {
+        const bad = Boolean(pair.key.trim() && looksLikePlaintextSecret(pair.key, pair.value))
+        const validRef = hasEnvRef(pair.value) && !bad
+        return (
+          <div key={pair.id} className="flex items-center gap-2">
+            <Input
+              size="md"
+              value={pair.key}
+              onChange={(e) => onUpdate(pair.id, "key", e.target.value)}
+              placeholder={keyPlaceholder}
+              className="w-[140px] shrink-0 bg-jn-surface font-mono text-[11.5px]"
+            />
+            <div className="relative flex-1">
+              <Input
+                size="md"
+                value={pair.value}
+                onChange={(e) => onUpdate(pair.id, "value", e.target.value)}
+                placeholder={valPlaceholder}
+                className={cn("bg-jn-surface pr-8 font-mono text-[11.5px]", bad && "border-jn-warning")}
+              />
+              {validRef && (
+                <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-jn-primary">
+                  <Icon name="success" size="sm" />
+                </span>
+              )}
+              {bad && (
+                <button
+                  type="button"
+                  title="一键改为环境变量引用"
+                  onClick={() => {
+                    const varName = suggestEnvVarName(pair.key)
+                    const nextVal = pair.key.trim().toLowerCase() === "authorization" ? `Bearer \${${varName}}` : `\${${varName}}`
+                    onUpdate(pair.id, "value", nextVal)
+                  }}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded bg-jn-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-jn-warning"
+                >
+                  转引用
+                </button>
+              )}
+            </div>
+            <IconButton kind="ghost" size="sm" icon="close" label="删除此项" onClick={() => onRemove(pair.id)} />
+          </div>
+        )
+      })}
+    </div>
+  )
+}

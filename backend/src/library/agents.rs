@@ -186,12 +186,12 @@ pub(super) fn written_entry(agent: &str, server: &McpServerItem) -> serde_json::
 }
 
 /// 按点分路径取对象（`mcp.servers` → `value["mcp"]["servers"]`）；路径上任一段不是对象返回 None。
-fn object_at<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Map<String, serde_json::Value>> {
+pub(crate) fn object_at<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Map<String, serde_json::Value>> {
     key.split('.').try_fold(value, |current, segment| current.get(segment))?.as_object()
 }
 
 /// 按点分路径取可写对象，沿途缺的段补成空对象；路径上有段已是非对象值时报错（不覆盖用户的数据）。
-fn object_at_mut<'a>(
+pub(crate) fn object_at_mut<'a>(
     value: &'a mut serde_json::Value, key: &str, path: &Path,
 ) -> Result<&'a mut serde_json::Map<String, serde_json::Value>, String> {
     if value.is_null() {
@@ -301,7 +301,7 @@ pub(super) fn remove_server(path: &Path, agent: &str, key: &str, name: &str) -> 
 
 /// 宽松 JSON 解析：容忍用户手写的注释与尾逗号（Claude Code 的 settings.json
 /// 常被手动编辑成 JSONC）。`serde_json` 严格解析失败时降级去注释 / 尾逗号再试。
-fn parse_lenient_json(text: &str, path: &Path) -> Result<serde_json::Value, String> {
+pub(crate) fn parse_lenient_json(text: &str, path: &Path) -> Result<serde_json::Value, String> {
     match serde_json::from_str::<serde_json::Value>(text) {
         Ok(value) => Ok(value),
         Err(strict_error) => {
@@ -312,7 +312,7 @@ fn parse_lenient_json(text: &str, path: &Path) -> Result<serde_json::Value, Stri
     }
 }
 
-fn parse_lenient_json_or_empty(text: &str, path: &Path) -> Result<serde_json::Value, String> {
+pub(crate) fn parse_lenient_json_or_empty(text: &str, path: &Path) -> Result<serde_json::Value, String> {
     if text.trim().is_empty() {
         return Ok(serde_json::json!({}));
     }

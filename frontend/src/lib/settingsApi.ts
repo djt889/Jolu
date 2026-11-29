@@ -36,9 +36,15 @@ export const settingsApi = {
   diagnoseNetwork: (mode: NetworkMode, proxyUrl: string | null) => invoke<NetworkDiagnosisDto>("diagnose_network", { mode, proxyUrl }),
   /** 设置 · 通知（画板 94）：任务提醒的两个开关，传 null 的保持不变 */
   setTaskNotify: (resumed: boolean | null, finished: boolean | null, quota: boolean | null = null) => invoke<AppSettings>("set_task_notify", { resumed, finished, quota }),
-  /** 设置 · 隐私脱敏（P5，画板待确认）：开关立即生效并广播 settings-changed；返回最新设置 */
+  /** 设置 · 隐私脱敏：快捷总开关 */
   privacyMaskingSet: (on: boolean) => invoke<AppSettings>("privacy_masking_set", { on }),
-  /** 隐私脱敏的处理方式与豁免清单（画板待确认）：保存即生效 */
+  /** 设置 · 隐私脱敏：保存完整配置（双开关 / 保形 / 10 项细分 / 自定义词与规则 / 动作 / 白名单） */
+  privacyConfigSet: (config: import("@/components/settings/privacyMasking").PrivacyConfigInput) =>
+    invoke<AppSettings>("privacy_config_set", { config }),
+  /** 设置 · 隐私脱敏：无副作用试跑预览（Try it） */
+  privacyPreview: (text: string, config?: import("@/components/settings/privacyMasking").PrivacyConfigInput) =>
+    invoke<import("@/components/settings/privacyMasking").PrivacyPreviewDto>("privacy_preview", { text, config: config ?? null }),
+  /** 隐私脱敏的处理方式与豁免清单（兼容旧入口）：保存即生效 */
   privacyPolicySet: (actions: Record<string, string>, allow: string[]) => invoke<AppSettings>("privacy_policy_set", { actions, allow }),
   /** 最近的脱敏记录（只在内存、不含原值；新的在前） */
   privacyRecords: () => invoke<MaskRecordDto[]>("privacy_records"),

@@ -354,6 +354,9 @@ pub(super) async fn execute_with_failover(
             .await
         };
         if !is_retryable_status(response.status()) || last {
+            if let Some(rec_id) = plan.meta.mask_record_id {
+                crate::gateway::mask::settle_route(rec_id, Some(&entry.slug), Some(target_model));
+            }
             if response.status().is_success() {
                 if let Some(orig) = keep_transient_bound.as_deref() {
                     restore_session_affinity(deps, &prepared.session, orig);

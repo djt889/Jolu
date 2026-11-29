@@ -57,7 +57,21 @@ pub(crate) async fn handle(
         client_key,
         // Gemini 入口不做分组选路，决策解释恒为 None（单来源直转）。
         decision: None,
+        masked_count: 0,
+        warned_count: 0,
+        mask_record_id: None,
     };
+    // 隐私脱敏（P0）：Gemini 生成与流式入口同样经过脱敏，本地豁免连接发送原文。
+    let mask_outcome = match crate::gateway::mask::prepare_outcome(
+        body,
+        "gemini",
+        meta.agent.as_deref(),
+        Some(model_id),
+    ) {
+        Ok(outcome) => outcome,
+        Err(refused) => return refused,
+    };
+    let body = mask_outcome.masked.clone();
     // V10 上下文观察：与 wire::handle 同一挂点。Gemini CLI 目前不带会话标识，所以实际不会建快照（执行文档 §6 已知缺口）
     let capture = meta.session.as_ref().map(|s| {
         crate::gateway::context::capture::Capture::start(
@@ -104,24 +118,57 @@ pub(crate) async fn handle(
     let outcome = |response: &Response| if response.status().is_success() { "ok" } else { "failed" };
     match decision {
         RouteDecision::Direct(entry, upstream_model) => {
-            let meta = crate::gateway::wire::linked(&meta, entry);
+            let mut meta = crate::gateway::wire::linked(&meta, entry);
+            let skip = entry.skips_redaction(&deps.db);
+            let (send_body, rec_id) = if skip {
+                (mask_outcome.plain, None)
+            } else {
+                let rec = crate::gateway::mask::remember(
+                    "gemini",
+                    meta.agent.clone(),
+                    Some(entry.slug.clone()),
+                    Some(upstream_model.clone()),
+                    &mask_outcome.report,
+                );
+                meta.masked_count = mask_outcome.report.masked as u32;
+                meta.warned_count = mask_outcome.report.warned as u32;
+                meta.mask_record_id = rec;
+                (mask_outcome.masked, rec)
+            };
             let guard = crate::gateway::wire::begin_route(&deps, request_id, &meta, entry, started);
             if let Some(capture) = capture.as_ref() {
                 capture.set_route(&entry.connection_id, &entry.platform, &upstream_model);
             }
-            let response = metered(forward_direct(deps.clone(), entry, &upstream_model, method, body).await);
+            let response = forward_direct(deps.clone(), entry, &upstream_model, method, send_body).await;
+            let response = if skip {
+                response
+            } else {
+                crate::gateway::mask::restore_response_with_record(response, rec_id).await
+            };
+            let response = metered(response);
             guard.finish();
             crate::gateway::wire::record_route(&deps, request_id, &meta, Some(&entry.slug), Some(&upstream_model), Some(response.status().as_u16()), outcome(&response), started);
             response
         }
         RouteDecision::Subscription(entry) if entry.platform == "gemini" => {
-            let meta = crate::gateway::wire::linked(&meta, entry);
+            let mut meta = crate::gateway::wire::linked(&meta, entry);
             let upstream_model = model_id.split_once('/').map(|(_, model)| model).unwrap_or(model_id).to_string();
+            let rec_id = crate::gateway::mask::remember(
+                "gemini",
+                meta.agent.clone(),
+                Some(entry.slug.clone()),
+                Some(upstream_model.clone()),
+                &mask_outcome.report,
+            );
+            meta.masked_count = mask_outcome.report.masked as u32;
+            meta.warned_count = mask_outcome.report.warned as u32;
+            meta.mask_record_id = rec_id;
             let guard = crate::gateway::wire::begin_route(&deps, request_id, &meta, entry, started);
             if let Some(capture) = capture.as_ref() {
                 capture.set_route(&entry.connection_id, &entry.platform, &upstream_model);
             }
-            let response = metered(super::gemini_subscription::forward(deps.clone(), entry, &upstream_model, method, body).await);
+            let response = super::gemini_subscription::forward(deps.clone(), entry, &upstream_model, method, mask_outcome.masked).await;
+            let response = metered(crate::gateway::mask::restore_response_with_record(response, rec_id).await);
             guard.finish();
             crate::gateway::wire::record_route(&deps, request_id, &meta, Some(&entry.slug), Some(&upstream_model), Some(response.status().as_u16()), outcome(&response), started);
             response

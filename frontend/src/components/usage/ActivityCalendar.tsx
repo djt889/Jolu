@@ -69,14 +69,14 @@ export function ActivityCalendar({ activity, error, fx }: {
                     const level = activityLevel(val, view.sorted)
                     const dayCost = day && day.cost !== undefined ? formatMoney(convertFromUsd(day.cost, fx), fx.currency) : "—"
                     return (
-                      <Tip key={key} side="top" className="min-w-[204px] rounded-xl px-3.5 py-3" label={
-                        <span className="flex flex-col gap-2">
-                          <span className="tnum border-b border-jn-line pb-2 text-xs font-semibold">{key}</span>
-                          <span className="flex items-center justify-between gap-6"><span className="text-jn-text-3">Token 用量</span><span className="tnum font-medium">{day ? formatTokens(day.tokens) : "无记录"}</span></span>
-                          <span className="flex items-center justify-between gap-6"><span className="text-jn-text-3">调用次数</span><span className="tnum font-medium">{day ? `${day.requests} 次` : "无记录"}</span></span>
-                          <span className="flex items-center justify-between gap-6">
-                            <span className="text-jn-text-3">估算费用</span>
-                            <span className="tnum font-medium">
+                      <Tip key={key} side="top" className="block min-w-[228px] max-w-[340px] rounded-xl px-3.5 py-3 text-xs leading-normal" label={
+                        <span className="flex w-full flex-col gap-2">
+                          <span className="tnum border-b border-jn-on-inverse/15 pb-2 text-xs font-semibold text-jn-on-inverse">{key}</span>
+                          <span className="flex items-center justify-between gap-5"><span className="shrink-0 text-jn-on-inverse/70">Token 用量</span><span className="tnum whitespace-nowrap font-medium text-jn-on-inverse">{day ? formatTokens(day.tokens) : "无记录"}</span></span>
+                          <span className="flex items-center justify-between gap-5"><span className="shrink-0 text-jn-on-inverse/70">调用次数</span><span className="tnum whitespace-nowrap font-medium text-jn-on-inverse">{day ? `${day.requests} 次` : "无记录"}</span></span>
+                          <span className="flex items-center justify-between gap-5">
+                            <span className="shrink-0 text-jn-on-inverse/70">估算费用</span>
+                            <span className="tnum whitespace-nowrap font-medium text-jn-on-inverse">
                               {day ? `≈ ${dayCost}` : "无记录"}
                               {day && (day.unpriced_requests ?? 0) > 0 ? ` (+${day.unpriced_requests} 未计价)` : ""}
                             </span>

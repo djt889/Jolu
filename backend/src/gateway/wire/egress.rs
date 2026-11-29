@@ -114,6 +114,9 @@ fn owned_entry(
         resolved_from: (!meta.requested_model.contains('/')).then_some("bare"),
         profile: crate::gateway::profiles::active(),
         decision: meta.decision.clone(),
+        masked_count: i64::from(meta.masked_count),
+        warned_count: i64::from(meta.warned_count),
+        mask_record_id: meta.mask_record_id.map(|id| id as i64),
     }
 }
 

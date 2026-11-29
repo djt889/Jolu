@@ -136,13 +136,15 @@ export function usePageTabs(): { node: ReactNode; wide?: boolean } | null {
 
 /**
  * 页面把操作按钮送进页头「页面操作」槽；若当前无页头宿主（独立组件预览），不丢按钮。
+ * 保活隐藏（`hidden`）的页面须传 `active={false}`，避免 Portal 越过隐藏容器串到其他页的页头。
  */
-export function PageActions({ children }: { children: ReactNode }) {
+export function PageActions({ children, active = true }: { children: ReactNode; active?: boolean }) {
   const ownerRef = useRef<symbol | null>(null)
   if (ownerRef.current === null) ownerRef.current = Symbol("page-actions")
   const snap = useHeaderSlots()
 
   useLayoutEffect(() => {
+    if (!active) return
     const store = getStore()
     const id = ownerRef.current!
     store.actionOwners.add(id)
@@ -151,7 +153,9 @@ export function PageActions({ children }: { children: ReactNode }) {
       store.actionOwners.delete(id)
       emit(store)
     }
-  }, [])
+  }, [active])
+
+  if (!active) return null
 
   const host =
     snap.actionsHost ??
@@ -169,12 +173,13 @@ export function PageActions({ children }: { children: ReactNode }) {
  * 避免挤压页头、窗口按钮或在切换页签时上下跳动。
  * 若页头宿主尚未就绪（独立预览），直接原位渲染兜底，确保页签永远可见可点。
  */
-export function PageTabs({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
+export function PageTabs({ children, wide = false, active = true }: { children: ReactNode; wide?: boolean; active?: boolean }) {
   const ownerRef = useRef<symbol | null>(null)
   if (ownerRef.current === null) ownerRef.current = Symbol("page-tabs")
   const snap = useHeaderSlots()
 
   useLayoutEffect(() => {
+    if (!active) return
     const store = getStore()
     const id = ownerRef.current!
     store.tabOwners.set(id, wide)
@@ -183,7 +188,9 @@ export function PageTabs({ children, wide = false }: { children: ReactNode; wide
       store.tabOwners.delete(id)
       emit(store)
     }
-  }, [wide])
+  }, [wide, active])
+
+  if (!active) return null
 
   const host =
     snap.tabsHost ??

@@ -1,8 +1,12 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { cn } from "@/lib/utils"
+import { isTauri } from "@/lib/api"
 import { gatewayApi, type MiddlewareDto } from "@/lib/gatewayApi"
+import { settingsApi } from "@/lib/settingsApi"
+import { useSettings } from "@/hooks/useSettings"
 import { useToast } from "@/components/ui/Toast"
 import { useLatestGate } from "@/hooks/useLatestGate"
+import { effectivePrivacyConfig, isPrivacyActive } from "@/components/settings/privacyMasking"
 import { Icon, type IconName } from "@/icons"
 import { Button, ConfirmDialog, Dialog, FormField, IconButton, Input, Select, Switch, Tag } from "@/ui"
 import {
@@ -48,6 +52,10 @@ export function MiddlewarePanel({ busy, addSignal = 0, run, onOpenPrivacy }: {
   onOpenPrivacy: () => void
 }) {
   const toast = useToast()
+  const cfg = useSettings()
+  const [privacyBusy, setPrivacyBusy] = useState(false)
+  const privacyConfig = useMemo(() => effectivePrivacyConfig(cfg.settings), [cfg.settings])
+  const privacyActive = isPrivacyActive(privacyConfig)
   const [rows, setRows] = useState<MiddlewareDto[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<{ original: string | null; name: string; kind: MiddlewareKind; fields: MiddlewareFields } | null>(null)
@@ -109,23 +117,48 @@ export function MiddlewarePanel({ busy, addSignal = 0, run, onOpenPrivacy }: {
     }, "已调整顺序")
   }
 
+  const togglePrivacy = (next: boolean) => {
+    if (privacyBusy || !isTauri) return
+    setPrivacyBusy(true)
+    settingsApi.privacyMaskingSet(next)
+      .then(() => toast.success(next ? "已开启隐私脱敏" : "已关闭隐私脱敏", next ? "经网关发往外部厂商的请求将自动脱敏" : "网关请求将按原文发出"))
+      .catch((reason) => toast.danger("切换隐私脱敏失败", String(reason)))
+      .finally(() => setPrivacyBusy(false))
+  }
+
   const ordered = rows ? [...rows].sort((a, b) => a.sort - b.sort) : []
   const kindOf = (id: string) => MIDDLEWARE_KINDS.find((kind) => kind.id === id)
   const activeCount = ordered.filter((row) => row.enabled).length
 
   return (
     <div className="flex min-w-0 flex-col gap-3.5">
-      {/* 流程链（R1-22）：隐私脱敏 → 中间件规则 → 选择模型 → 发送请求 */}
+      {/* 流程链（R1-22）：中间件规则 → 隐私脱敏 → 选择模型 → 发送请求 */}
       <section className="flex flex-wrap items-center gap-2 rounded-jn-card border border-jn-line bg-jn-surface px-4 py-3 shadow-jn-surface">
-        <FlowChip icon="shield" label="隐私脱敏" onClick={onOpenPrivacy} />
+        <FlowChip
+          icon="shield"
+          label={privacyActive ? "隐私脱敏 · 已开启" : "隐私脱敏 · 未开启"}
+          active={privacyActive}
+          onClick={onOpenPrivacy}
+        />
         <Icon name="next" size="sm" className="shrink-0 text-jn-text-3" />
-        <FlowChip icon="navSettings" label={`中间件规则 · ${activeCount} 条`} active />
+        <FlowChip icon="navSettings" label={`中间件规则 · ${activeCount} 条`} active={activeCount > 0} />
         <Icon name="next" size="sm" className="shrink-0 text-jn-text-3" />
         <FlowChip icon="blocks" label="选择模型" />
         <Icon name="next" size="sm" className="shrink-0 text-jn-text-3" />
         <FlowChip icon="external" label="发送请求" />
         <span className="min-w-0 flex-1" />
-        <button type="button" onClick={onOpenPrivacy} className="text-[12.5px] font-semibold text-jn-primary-ink">管理隐私设置</button>
+        <div className="flex items-center gap-3">
+          <Switch
+            size="sm"
+            checked={privacyActive}
+            disabled={!cfg.ready || privacyBusy || !isTauri}
+            label="隐私脱敏快捷开关"
+            onChange={togglePrivacy}
+          />
+          <button type="button" onClick={onOpenPrivacy} className="text-[12.5px] font-semibold text-jn-primary-ink hover:underline">
+            管理隐私设置
+          </button>
+        </div>
       </section>
 
       {error && <div className="rounded-[16px] bg-jn-danger-soft px-4 py-2.5 text-[12px] text-jn-danger">读取失败：{error}</div>}

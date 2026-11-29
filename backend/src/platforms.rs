@@ -53,7 +53,7 @@ mod tests {
     }
     #[test]
     fn all_fifteen_platforms_have_unique_ids() {
-        assert_eq!(CATALOG.len(), 16);
+        assert_eq!(CATALOG.len(), 17);
         for id in [
             "claude",
             "codex",
@@ -65,6 +65,7 @@ mod tests {
             "qoder",
             "workbuddy",
             "ollama",
+            "croli",
             "custom",
             "antigravity",
             "kimi",

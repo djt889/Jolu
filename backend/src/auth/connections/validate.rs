@@ -117,6 +117,9 @@ pub fn models_url_candidates(base_url: &str, protocol: &str) -> Result<Vec<Strin
 /// Claude 与 Anthropic 兼容的自定义供应商走 x-api-key + anthropic-version，OpenAI 兼容网关走 Bearer；
 /// 主地址返回 404/405 时按兼容候选列表顺序回退。
 pub fn fetch_models(platform: &str, protocol: Option<&str>, base_url: &str, secret: &str) -> Result<Vec<String>, String> {
+    if platform == "croli" || crate::croli_quota::is_croli_gateway_base(base_url) {
+        return crate::croli_quota::fetch_models_blocking(secret);
+    }
     let protocol = auth_protocol(platform, protocol);
     let candidates = models_url_candidates(base_url, protocol)?;
     let client = keyed_client(10)?;

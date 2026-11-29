@@ -160,6 +160,17 @@ await import('/src/snapshot/entry.tsx');</script></body></html>`,
   })
   await shot("13-checkin-dark-reduced-motion.png")
 
+  // 回归校验：离开保活的一键签到页切到「灵动岛」后，一键签到的页头按钮不得串台残留
+  await page.evaluate(() => {
+    document.documentElement.classList.remove("dark", "reduce-motion")
+  })
+  await nav.getByRole("button", { name: "灵动岛", exact: true }).click()
+  await page.getByText("显示灵动岛").waitFor()
+  const headerActions = page.locator("[data-jolu-header-actions]")
+  assert.equal(await headerActions.getByRole("button", { name: "添加账号" }).count(), 0, "灵动岛页头不应残留一键签到的「添加账号」按钮")
+  assert.equal(await headerActions.getByLabel("刷新签到状态").count(), 0, "灵动岛页头不应残留一键签到的「刷新签到状态」按钮")
+  assert.equal(await headerActions.getByRole("button", { name: "重新读取" }).count(), 1, "灵动岛页头应正常保留自己的「重新读取」按钮")
+
   const unknown = await page.evaluate(() => window.__SNAPSHOT_UNKNOWN__ ?? [])
   assert.deepEqual(unknown, [], `存在未注册的快照命令：${unknown.join(", ")}`)
   assert.deepEqual(errors, [], `浏览器控制台或运行时出现错误：\n${errors.join("\n")}`)

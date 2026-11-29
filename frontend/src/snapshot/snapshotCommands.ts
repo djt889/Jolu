@@ -28,6 +28,12 @@ import {
   demoWslProbe, demoWslWiringState,
 } from "./snapshotGateway"
 
+import {
+  demoMcpDelete, demoMcpImportApply, demoMcpImportScan, demoMcpOverview, demoMcpPreviewDiff,
+  demoMcpResolveTarget, demoMcpSave, demoMcpSetEnabled,
+} from "@/mock/mcp"
+import type { McpImportChoiceDto, McpServerInputDto } from "@/lib/mcpApi"
+
 type Args = Record<string, unknown>
 
 const num = (value: unknown): number => (typeof value === "number" ? value : Number(value) || 0)
@@ -124,10 +130,46 @@ export function routeCommand(cmd: string, args: Args): unknown {
     case "set_keep_awake": return patchSettings({ keep_awake: Boolean(args.on) })
     case "set_warmup": return patchSettings({ warmup_enabled: Boolean(args.enabled), warmup_hour: num(args.hour) })
     case "set_otlp_endpoint": return patchSettings({ otlp_endpoint: (args.endpoint as string | null) ?? null })
-    case "privacy_masking_set": return patchSettings({ privacy_masking: Boolean(args.on) })
+    case "privacy_masking_set": return patchSettings({
+      privacy_masking: Boolean(args.on),
+      privacy_secrets: Boolean(args.on),
+      privacy_personal: Boolean(args.on),
+    })
+    case "privacy_config_set": {
+      const cfg = (args.config ?? {}) as Record<string, unknown>
+      const secrets = Boolean(cfg.secrets)
+      const personal = Boolean(cfg.personal)
+      const words = Array.isArray(cfg.words) ? cfg.words as string[] : []
+      return patchSettings({
+        privacy_masking: secrets || personal || words.length > 0,
+        privacy_secrets: secrets,
+        privacy_shape: Boolean(cfg.shape) && secrets,
+        privacy_personal: personal,
+        privacy_kinds: (cfg.kinds as Record<string, boolean>) ?? {},
+        privacy_words: words,
+        privacy_words_any_case: Boolean(cfg.words_any_case),
+        privacy_words_whole: Boolean(cfg.words_whole),
+        privacy_rules: (cfg.rules as Array<{ kind: string; prefix: string; regex: string }>) ?? [],
+        privacy_actions: (cfg.actions as Record<string, string>) ?? {},
+        privacy_allow: (cfg.allow as string[]) ?? [],
+      })
+    }
+    case "privacy_preview": {
+      const raw = str(args.text)
+      const masked = raw
+        .replace(/sk-[A-Za-z0-9_-]{12,}/g, "{{API_KEY_k3v9x2mq}}")
+        .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "{{EMAIL_eh5um6mb}}")
+        .replace(/\b1[3-9]\d{9}\b/g, "{{PHONE_uf7iy2qq}}")
+      const hits = []
+      if (masked.includes("{{API_KEY_k3v9x2mq}}")) hits.push({ kind: "API_KEY", by: "rule", action: "mask", length: 28, preview: "sk-p…", placeholder: "{{API_KEY_k3v9x2mq}}" })
+      if (masked.includes("{{EMAIL_eh5um6mb}}")) hits.push({ kind: "EMAIL", by: "rule", action: "mask", length: 18, preview: "li…", placeholder: "{{EMAIL_eh5um6mb}}" })
+      if (masked.includes("{{PHONE_uf7iy2qq}}")) hits.push({ kind: "PHONE", by: "rule", action: "mask", length: 11, preview: "1380…", placeholder: "{{PHONE_uf7iy2qq}}" })
+      return { masked_text: masked, hits, masked: hits.length, warned: 0, blocked: [], demo_mode: !state.settings.privacy_masking }
+    }
     case "privacy_policy_set": return patchSettings({ privacy_actions: args.actions as Record<string, string>, privacy_allow: args.allow as string[] })
     case "privacy_records": return demoPrivacyRecords()
     case "privacy_records_clear": return null
+    case "connection_unredacted_set": return null
     case "zcode_free_first_set":
     case "zcode_set_channel": return state.settings
     case "search_vendors": return demoSearchVendors()
@@ -144,6 +186,14 @@ export function routeCommand(cmd: string, args: Args): unknown {
     case "library_instructions_save":
     case "library_subagent_save": return [{ agent: "claude-code", path: "~/.claude/CLAUDE.md", action: "written", reason: null }]
     case "library_subagent_remove": return [{ agent: "claude-code", path: null, action: "removed", reason: null }]
+    case "mcp_overview": return demoMcpOverview()
+    case "mcp_preview_diff": return demoMcpPreviewDiff(args.input as McpServerInputDto)
+    case "mcp_save": return demoMcpSave(args.input as McpServerInputDto)
+    case "mcp_set_enabled": return demoMcpSetEnabled(str(args.name), Boolean(args.enabled))
+    case "mcp_delete": return demoMcpDelete(str(args.name))
+    case "mcp_resolve_target": return demoMcpResolveTarget(str(args.name), str(args.agent), str(args.action) as "overwrite" | "release")
+    case "mcp_import_scan": return demoMcpImportScan()
+    case "mcp_import_apply": return demoMcpImportApply((args.choices as McpImportChoiceDto[]) ?? [])
     case "warmup_last_outcome": return DEMO_WARMUP_OUTCOME
     case "otlp_export_usage": return DEMO_OTLP_RESULT
     case "agent_versions": return demoAgentVersions()

@@ -380,7 +380,7 @@ pub(crate) mod tests {
         crate::gateway::route::PoolEntry {
             connection_id: "c-wb".into(), slug: "wb".into(), name: "WorkBuddy".into(), platform: "workbuddy".into(),
             kind: "auth".into(), protocol: "openai".into(), base_url: None, secret: None, account_fp: None, model: None,
-            status: "connected".into(),
+            status: "connected".into(), unredacted: false,
         }
     }
 
@@ -558,6 +558,7 @@ mod start_time_tests {
             account_fp: None,
             model: None,
             status: "connected".into(),
+            unredacted: false,
         };
         let before = chrono::Utc::now().timestamp_millis();
         let response = serde_json::json!({"id": "msg_start", "model": "m", "usage": {"input_tokens": 1, "output_tokens": 1}});

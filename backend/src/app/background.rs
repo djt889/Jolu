@@ -153,7 +153,7 @@ fn spawn_settings_watcher(handle: tauri::AppHandle) {
                 std::thread::sleep(std::time::Duration::from_secs(2));
                 if handle.state::<Cfg>().0.reload_external() {
                     let now = handle.state::<Cfg>().0.get();
-                    crate::gateway::mask::set_enabled(now.privacy_masking);
+                    crate::gateway::mask::apply_settings(&now);
                     crate::gateway::adapter::zcode::set_free_first(now.zcode_free_first);
                     crate::events::settings_changed(&handle);
                 }
@@ -251,13 +251,10 @@ pub(crate) fn setup_app(
             crate::gateway::models_dev::refresh_if_stale(&handle);
         }
     }
-    crate::gateway::mask::set_enabled(app.state::<Cfg>().0.get().privacy_masking);
+    crate::gateway::mask::init_key(&data_dir);
     {
         let saved = app.state::<Cfg>().0.get();
-        match crate::gateway::mask::Policy::new(&saved.privacy_actions, &saved.privacy_allow) {
-            Ok(policy) => crate::gateway::mask::set_policy(policy),
-            Err(reason) => eprintln!("[隐私脱敏] 保存的处理方式无效，按默认全部遮住：{reason}"),
-        }
+        crate::gateway::mask::apply_settings(&saved);
         let handle = app.handle().clone();
         crate::gateway::mask::on_first_mask(move || privacy_first_notice(&handle));
     }

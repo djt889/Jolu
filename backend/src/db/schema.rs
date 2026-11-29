@@ -322,6 +322,36 @@ pub(crate) fn ensure_library_shared_schema(conn: &Connection) -> rusqlite::Resul
             hash       TEXT NOT NULL,
             written_ms INTEGER NOT NULL,
             PRIMARY KEY (kind, owner, agent)
+        );
+        CREATE TABLE IF NOT EXISTS mcp_servers (
+            name         TEXT PRIMARY KEY,
+            transport    TEXT NOT NULL CHECK (transport IN ('stdio','http','sse')),
+            command      TEXT NOT NULL DEFAULT '',
+            args_json    TEXT NOT NULL DEFAULT '[]',
+            cwd          TEXT NOT NULL DEFAULT '',
+            env_json     TEXT NOT NULL DEFAULT '{}',
+            url          TEXT NOT NULL DEFAULT '',
+            headers_json TEXT NOT NULL DEFAULT '{}',
+            enabled      INTEGER NOT NULL DEFAULT 1,
+            note         TEXT NOT NULL DEFAULT '',
+            source       TEXT NOT NULL DEFAULT 'jolu',
+            updated_ms   INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS mcp_targets (
+            server      TEXT NOT NULL REFERENCES mcp_servers(name) ON DELETE CASCADE,
+            agent       TEXT NOT NULL,
+            scope       TEXT NOT NULL DEFAULT 'global',
+            project_dir TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (server, agent, scope, project_dir)
+        );
+        CREATE TABLE IF NOT EXISTS mcp_applied (
+            agent      TEXT NOT NULL,
+            scope      TEXT NOT NULL DEFAULT 'global',
+            path       TEXT NOT NULL,
+            name       TEXT NOT NULL,
+            entry_hash TEXT NOT NULL,
+            written_ms INTEGER NOT NULL,
+            PRIMARY KEY (agent, path, name)
         );",
     )
 }
@@ -469,6 +499,10 @@ pub(crate) fn run_column_migrations(conn: &Connection) -> rusqlite::Result<()> {
     let _ = conn.execute("ALTER TABLE connections ADD COLUMN pool_slug TEXT", []);
     let _ = conn.execute("ALTER TABLE connections ADD COLUMN pool_rank INTEGER NOT NULL DEFAULT 0", []);
     let _ = conn.execute("ALTER TABLE connections ADD COLUMN auto_checkin INTEGER NOT NULL DEFAULT 1", []);
+    let _ = conn.execute("ALTER TABLE connections ADD COLUMN unredacted INTEGER NOT NULL DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE gateway_route_log ADD COLUMN masked_count INTEGER NOT NULL DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE gateway_route_log ADD COLUMN warned_count INTEGER NOT NULL DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE gateway_route_log ADD COLUMN mask_record_id INTEGER", []);
     let _ = conn.execute("ALTER TABLE routing_groups ADD COLUMN hide_members INTEGER NOT NULL DEFAULT 0", []);
     let _ = conn.execute("ALTER TABLE daily_checkin_records ADD COLUMN trigger_source TEXT NOT NULL DEFAULT 'manual'", []);
     let _ = conn.execute("ALTER TABLE requests ADD COLUMN upstream_model TEXT", []);

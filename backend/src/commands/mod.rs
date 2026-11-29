@@ -15,6 +15,7 @@ pub(crate) mod routing;
 pub(crate) mod usage_sessions;
 pub(crate) mod automation;
 pub(crate) mod handoff;
+pub(crate) mod mcp;
 pub(crate) mod skills;
 pub(crate) mod browser_auth;
 pub(crate) mod checkin;
@@ -32,7 +33,10 @@ pub(crate) fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + S
         preferences::set_autostart, preferences::set_silent_startup, capabilities::library_install,
         capabilities::library_remove, capabilities::library_list, capabilities::library_import_preview,
         capabilities::library_shared_state, capabilities::library_instructions_save, capabilities::library_subagent_save,
-        capabilities::library_subagent_remove, agents::gateway_wiring_applied, agents::gateway_wiring_preflight,
+        capabilities::library_subagent_remove,
+        mcp::mcp_overview, mcp::mcp_preview_diff, mcp::mcp_save, mcp::mcp_set_enabled,
+        mcp::mcp_delete, mcp::mcp_resolve_target, mcp::mcp_import_scan, mcp::mcp_import_apply,
+        agents::gateway_wiring_applied, agents::gateway_wiring_preflight,
         agents::gateway_wiring_preview, agents::gateway_long_context_set, gateway_access::gateway_client_key_limits_set,
         gateway_access::gateway_models_dev_refresh, gateway_access::gateway_models_dev_status, gateway_access::gateway_allow_ips_set,
         gateway_access::gateway_allow_ips_from_env, gateway_access::gateway_client_key_concurrency_set, capabilities::search_vendors,
@@ -82,7 +86,8 @@ pub(crate) fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + S
         routing::gateway_profiles_list, routing::gateway_profiles_save, routing::gateway_profiles_delete,
         routing::gateway_profiles_apply, routing::gateway_set_serve, routing::gateway_set_serve_many,
         routing::gateway_source_usage, routing::gateway_source_capabilities, agents::gateway_wiring_set,
-        agents::gateway_escape, capabilities::privacy_masking_set, capabilities::privacy_policy_set,
+        agents::gateway_escape, capabilities::privacy_masking_set, capabilities::privacy_config_set,
+        capabilities::privacy_preview, capabilities::privacy_policy_set, providers::connection_unredacted_set,
         capabilities::privacy_records, capabilities::privacy_records_clear, gateway_access::zcode_free_first_set,
         routing::gateway_groups, routing::gateway_group_create, routing::gateway_group_rename,
         routing::gateway_group_delete, routing::gateway_group_reorder, routing::gateway_group_move,

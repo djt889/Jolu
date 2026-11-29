@@ -48,6 +48,12 @@ pub struct RouteLogEntry {
     /// 与 `resolved_from` 互补：后者说「模型名怎么解析到来源」，这一列说
     /// 「为什么是这个成员」。两者合起来才是完整的可解释路由。
     pub decision: Option<String>,
+    /// 隐私脱敏实际遮蔽处数（旧行默认 0）
+    pub masked_count: i64,
+    /// 隐私脱敏仅提醒（warn）处数（旧行默认 0）
+    pub warned_count: i64,
+    /// 关联的进程内脱敏记录 ID（供路由流水点击徽章定位，重启后可为空）
+    pub mask_record_id: Option<i64>,
 }
 
 pub struct NewEntry<'a> {
@@ -72,6 +78,9 @@ pub struct NewEntry<'a> {
     pub profile: Option<&'a str>,
     /// 见 [`RouteLogEntry::decision`]
     pub decision: Option<&'a str>,
+    pub masked_count: i64,
+    pub warned_count: i64,
+    pub mask_record_id: Option<i64>,
 }
 
 /// 写入一条流水（时间取现在），返回新行 id（写入失败为 None）。
@@ -86,10 +95,24 @@ pub fn record(conn: &Connection, entry: NewEntry<'_>) -> Option<i64> {
 /// 同 [`record`]，时间由调用方给定。网关经 [`submit`] 排队写入，时间必须在请求结束时
 /// 取好——排队期间数据库可能正被采集任务占着，到写入时再取会把时间推后。
 pub fn record_at(conn: &Connection, ts: i64, entry: NewEntry<'_>) -> Option<i64> {
+    let (masked_count, warned_count, mask_record_id) =
+        (entry.masked_count, entry.warned_count, entry.mask_record_id);
+    insert_row(conn, ts, entry, masked_count, warned_count, mask_record_id)
+}
+
+fn insert_row(
+    conn: &Connection,
+    ts: i64,
+    entry: NewEntry<'_>,
+    masked_count: i64,
+    warned_count: i64,
+    mask_record_id: Option<i64>,
+) -> Option<i64> {
     let result = conn.execute(
         "INSERT INTO gateway_route_log(ts, agent, requested_model, source, upstream_model, status_code, result, duration_ms,
-                                       connection_id, session_platform, session_id, client_key, request_id, resolved_from, profile, request_uid, decision)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                                       connection_id, session_platform, session_id, client_key, request_id, resolved_from, profile, request_uid, decision,
+                                       masked_count, warned_count, mask_record_id)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         params![
             ts,
             entry.agent,
@@ -108,6 +131,9 @@ pub fn record_at(conn: &Connection, ts: i64, entry: NewEntry<'_>) -> Option<i64>
             entry.profile,
             entry.request_uid,
             entry.decision,
+            masked_count,
+            warned_count,
+            mask_record_id,
         ],
     );
     let row_id = match result {
@@ -215,7 +241,14 @@ pub(crate) fn queue_record(db: &Db, ts: i64, entry: OwnedEntry) -> RowSlot {
                 return;
             }
         };
-        if let Some(id) = record_at(&conn, ts, entry.borrowed()) {
+        if let Some(id) = insert_row(
+            &conn,
+            ts,
+            entry.borrowed(),
+            entry.masked_count,
+            entry.warned_count,
+            entry.mask_record_id,
+        ) {
             filled.set(id);
         }
     });
@@ -240,6 +273,9 @@ pub(crate) struct OwnedEntry {
     pub resolved_from: Option<&'static str>,
     pub profile: Option<String>,
     pub decision: Option<String>,
+    pub masked_count: i64,
+    pub warned_count: i64,
+    pub mask_record_id: Option<i64>,
 }
 
 impl OwnedEntry {
@@ -261,6 +297,9 @@ impl OwnedEntry {
             resolved_from: self.resolved_from,
             profile: self.profile.as_deref(),
             decision: self.decision.as_deref(),
+            masked_count: self.masked_count,
+            warned_count: self.warned_count,
+            mask_record_id: self.mask_record_id,
         }
     }
 }
@@ -413,7 +452,8 @@ pub fn mark_unfinished(conn: &Connection, id: i64, end: StreamEnd) -> rusqlite::
 }
 
 const COLUMNS: &str = "id, ts, agent, requested_model, source, upstream_model, status_code, result, duration_ms,
-                       connection_id, session_platform, session_id, client_key, request_id, resolved_from, profile, request_uid, decision";
+                       connection_id, session_platform, session_id, client_key, request_id, resolved_from, profile, request_uid, decision,
+                       COALESCE(masked_count, 0), COALESCE(warned_count, 0), mask_record_id";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RouteLogEntry> {
     Ok(RouteLogEntry {
@@ -435,6 +475,9 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RouteLogEntry> {
         profile: r.get(15)?,
         request_uid: r.get(16)?,
         decision: r.get(17)?,
+        masked_count: r.get(18)?,
+        warned_count: r.get(19)?,
+        mask_record_id: r.get(20)?,
     })
 }
 
@@ -778,7 +821,7 @@ mod tests {
     fn entry(result: &str) -> NewEntry<'_> {
         NewEntry {
             agent: None, requested_model: "a/b", source: None, upstream_model: None, status_code: None, result,
-            duration_ms: None, connection_id: None, session_platform: None, session_id: None, client_key: None, request_id: None, request_uid: None, resolved_from: None, profile: None, decision: None }
+            duration_ms: None, connection_id: None, session_platform: None, session_id: None, client_key: None, request_id: None, request_uid: None, resolved_from: None, profile: None, decision: None, masked_count: 0, warned_count: 0, mask_record_id: None }
     }
 
     fn db() -> Connection {
@@ -877,6 +920,7 @@ mod tests {
             status_code: Some(200), result: "ok".into(), duration_ms: None, connection_id: None,
             session_platform: None, session_id: None, client_key: None, request_id: None,
             request_uid: Some(7), resolved_from: None, profile: None, decision: None,
+            masked_count: 0, warned_count: 0, mask_record_id: None,
         };
         let row = queue_record(&db, 1_000, owned);
         let stream = futures_util::stream::iter(vec![
@@ -1122,6 +1166,9 @@ mod tests {
             resolved_from: None,
             profile: None,
             decision: Some("分组 trio · 策略 pace · 1 个成员额度已用满，已排到候选末尾"),
+            masked_count: 0,
+            warned_count: 0,
+            mask_record_id: None,
         });
         let rows = recent(&conn, 1).unwrap();
         let decision = rows[0].decision.as_deref().expect("决策解释应保留");
@@ -1139,6 +1186,7 @@ mod tests {
             duration_ms: Some(10), connection_id: Some("c1"), session_platform: None, session_id: None,
             client_key: None, request_id: None, request_uid: None,
             resolved_from: Some("bare"), profile: None, decision: None,
+            masked_count: 0, warned_count: 0, mask_record_id: None,
         });
         assert_eq!(recent(&conn, 1).unwrap()[0].decision, None);
     }
@@ -1146,8 +1194,8 @@ mod tests {
     #[test]
     fn recent_is_newest_first_and_keeps_metadata() {
         let conn = db();
-        record(&conn, NewEntry { agent: Some("codex"), requested_model: "kimi/kimi-k2", source: Some("kimi"), upstream_model: Some("kimi-k2"), status_code: Some(200), result: "ok", duration_ms: Some(42), connection_id: Some("c1"), session_platform: Some("codex"), session_id: Some("s1"), client_key: None, request_id: None, request_uid: None, resolved_from: None, profile: None, decision: None });
-        record(&conn, NewEntry { agent: None, requested_model: "nope/m", source: None, upstream_model: None, status_code: Some(404), result: "rejected", duration_ms: None, connection_id: None, session_platform: None, session_id: None, client_key: None, request_id: None, request_uid: None, resolved_from: None, profile: None, decision: None });
+        record(&conn, NewEntry { agent: Some("codex"), requested_model: "kimi/kimi-k2", source: Some("kimi"), upstream_model: Some("kimi-k2"), status_code: Some(200), result: "ok", duration_ms: Some(42), connection_id: Some("c1"), session_platform: Some("codex"), session_id: Some("s1"), client_key: None, request_id: None, request_uid: None, resolved_from: None, profile: None, decision: None, masked_count: 0, warned_count: 0, mask_record_id: None });
+        record(&conn, NewEntry { agent: None, requested_model: "nope/m", source: None, upstream_model: None, status_code: Some(404), result: "rejected", duration_ms: None, connection_id: None, session_platform: None, session_id: None, client_key: None, request_id: None, request_uid: None, resolved_from: None, profile: None, decision: None, masked_count: 0, warned_count: 0, mask_record_id: None });
         let rows = recent(&conn, 10).unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].result, "rejected");
@@ -1376,7 +1424,8 @@ mod tests {
         let link = |model: &'static str, conn_id: &'static str, session: &'static str| NewEntry {
             agent: Some("codex"), requested_model: model, source: Some("kimi"), upstream_model: None, status_code: Some(200),
             result: "ok", duration_ms: None, connection_id: Some(conn_id), session_platform: Some("codex"), session_id: Some(session),
-            client_key: None, request_id: None, request_uid: None, resolved_from: None, profile: None, decision: None };
+            client_key: None, request_id: None, request_uid: None, resolved_from: None, profile: None, decision: None,
+            masked_count: 0, warned_count: 0, mask_record_id: None };
         record(&conn, link("kimi/a", "c1", "s1"));
         record(&conn, link("kimi/b", "c1", "s1"));
         record(&conn, link("kimi/a", "c2", "s1"));

@@ -496,7 +496,7 @@ mod tests {
             assert!(!request.contains("source/model-a"));
             write_response(&mut socket, "HTTP/1.1 200 OK", &[("Content-Type", "text/event-stream")], "event: response.completed\r\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"model\":\"model-a\",\"output\":[{\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}]}}\r\n\r\n").await;
         });
-        let selected = PoolEntry { connection_id:"a".into(),slug:"source".into(),name:"A".into(),platform:"codex".into(),kind:"auth".into(),protocol:"openai".into(),base_url:None,secret:None,account_fp:None,model:None,status:"connected".into() };
+        let selected = PoolEntry { connection_id:"a".into(),slug:"source".into(),name:"A".into(),platform:"codex".into(),kind:"auth".into(),protocol:"openai".into(),base_url:None,secret:None,account_fp:None,model:None,status:"connected".into(),unredacted:false };
         let body = axum::body::Bytes::from_static(br#"{"model":"source/model-a","messages":[{"role":"user","content":"hi"}]}"#);
         let response = forward_at(deps.clone(), &selected, CallerProtocol::Chat, body, &url, None).await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -721,6 +721,7 @@ mod tests {
             account_fp: None,
             model: None,
             status: "connected".into(),
+            unredacted: false,
         };
         let body = axum::body::Bytes::from(
             r#"{"model":"codex/gpt-5.5","stream":false,"temperature":0.5,"messages":[{"role":"user","content":"你好"}]}"#,
@@ -765,6 +766,7 @@ mod tests {
                 account_fp: None,
                 model: None,
                 status: "connected".into(),
+                unredacted: false,
             };
             let body = axum::body::Bytes::from(r#"{"model":"codex/gpt-5.5","stream":false,"messages":[]}"#);
             let response = forward_at(deps.clone(), &entry, CallerProtocol::Chat, body, &format!("http://{addr}/b"), Some(&dir)).await;

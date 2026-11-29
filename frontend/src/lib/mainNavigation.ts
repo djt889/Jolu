@@ -22,7 +22,7 @@ export const PRIMARY_PAGES: readonly MainPageItem[] = [
   { id: "usage", label: "用量统计" },
   { id: "sessions", label: "会话线程" },
   { id: "automation", label: "自动化" },
-  { id: "skills", label: "Skills 管理" },
+  { id: "skills", label: "扩展与工具" },
   { id: "agents", label: "Agent" },
   { id: "gateway", label: "模型路由" },
 ]

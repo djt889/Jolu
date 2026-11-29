@@ -312,7 +312,11 @@ pub(crate) async fn execute(call: &Call) -> (String, bool, String) {
             if configs.iter().all(|api| api.off) {
                 return ("搜索不可用：用户还没有在 Jolu 里配置搜索后端。".into(), true, format!("搜索「{}」失败（未配置搜索后端）", call.argument));
             }
-            match crate::gateway::search::search_in_order(&configs, &call.argument, 6).await {
+            let (masked_query, rec_id) = match crate::gateway::mask::mask_search_query(&call.argument) {
+                Ok(pair) => pair,
+                Err(reason) => return (reason.clone(), true, reason),
+            };
+            match crate::gateway::search::search_in_order(&configs, &masked_query, 6).await {
                 Ok(hits) => {
                     let mut text = String::new();
                     for (index, hit) in hits.iter().enumerate() {
@@ -320,10 +324,12 @@ pub(crate) async fn execute(call: &Call) -> (String, bool, String) {
                     }
                     if text.is_empty() {
                         text = "没有搜索结果。".into();
+                    } else {
+                        text = crate::gateway::mask::restore_search_text(&text, rec_id);
                     }
-                    (text, false, format!("搜索「{}」，{} 条结果", call.argument, hits.len()))
+                    (text, false, format!("搜索「{}」，{} 条结果", masked_query, hits.len()))
                 }
-                Err(reason) => (reason, true, format!("搜索「{}」失败", call.argument)),
+                Err(reason) => (reason, true, format!("搜索「{}」失败", masked_query)),
             }
         }
         _ => match crate::gateway::search::fetch::fetch(&call.argument, 20_000).await {

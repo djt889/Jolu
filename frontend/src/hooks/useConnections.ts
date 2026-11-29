@@ -47,6 +47,7 @@ function toConnection(d: ConnectionDto): Connection {
     poolSlug: d.pool_slug ?? d.slug ?? null,
     poolRank: d.pool_rank ?? 0,
     autoCheckin: d.auto_checkin ?? true,
+    unredacted: d.unredacted ?? false,
     startChannel: d.start_channel ?? null,
     billingMode: d.billing_mode ?? "auto",
     priceMultiplier: d.price_multiplier ?? 1,

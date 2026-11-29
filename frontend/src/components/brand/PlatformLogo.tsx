@@ -4,6 +4,7 @@ import type { PlatformId } from "@/types"
 import type { ProviderId } from "@/lib/providerCatalog"
 import antigravityLogo from "@/assets/platforms/antigravity.svg"
 import claudeLogo from "@/assets/platforms/claude.svg"
+import croliLogo from "@/assets/platforms/croli.png"
 import deepseekLogo from "@/assets/platforms/deepseek.svg"
 import fireworksLogo from "@/assets/platforms/fireworks.svg"
 import geminiLogo from "@/assets/platforms/gemini.svg"
@@ -74,6 +75,7 @@ const SHAPES: Partial<Record<ProviderId, Shape>> = {
 const IMAGE_SOURCES: Partial<Record<ProviderId, string>> = {
   antigravity: antigravityLogo,
   claude: claudeLogo,
+  croli: croliLogo,
   deepseek: deepseekLogo,
   fireworks: fireworksLogo,
   gemini: geminiLogo,

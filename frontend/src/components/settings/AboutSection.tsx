@@ -10,7 +10,6 @@ import { useSettings } from "@/hooks/useSettings"
 import { useUpdate } from "@/components/panel/UpdateContext"
 import { useToast } from "@/components/ui/Toast"
 import { ActionButton, SettingsGroup, SettingsRow, Switch } from "./settingsUi"
-import { CapabilitySection } from "./CapabilitySection"
 
 /** 关于与更新（画板 96）：检查更新默认启用；构建时停用（UPDATES_ENABLED = false）则如实显示停用状态 */
 export function AboutSection() {
@@ -82,9 +81,6 @@ export function AboutSection() {
           control={<ActionButton tone="soft" onClick={() => void openUrl(`${REPO_URL}/issues`)}>提交 Issues<ExternalLink aria-hidden className="size-3.5" /></ActionButton>}
         />
       </SettingsGroup>
-
-      <CapabilitySection />
-
     </>
   )
 }

@@ -14,6 +14,8 @@ import { formatResetAt, quotaTitle } from "@/lib/accountDisplay"
 import { changeText, formatPercent, formatTokens } from "@/lib/usageStats"
 import { PLATFORMS } from "@/lib/platforms"
 import { useQuota } from "@/hooks/useQuota"
+import { useSettings } from "@/hooks/useSettings"
+import { effectivePrivacyConfig, isPrivacyActive } from "@/components/settings/privacyMasking"
 import { isMemberPaused, strategyText, type RoutingGroupDto } from "@/components/gateway/routingGroups"
 import { AgentBadge } from "@/components/agents/AgentBadge"
 import { PlatformLogo } from "@/components/brand/PlatformLogo"
@@ -88,6 +90,7 @@ export function OverviewPanel(props: {
   onOpenContext: (platform: string, sessionId: string) => void
 }) {
   const { day, todayStats, activeMiddlewares, connections, defaultConnection, range, onRange, sessions, contexts, logRows, nowMs, updatedAt, attention, busy, status } = props
+  const privacyActive = isPrivacyActive(effectivePrivacyConfig(useSettings().settings))
   const [search, setSearch] = useState("")
   const [filter, setFilter] = useState<StatusFilter>("all")
   const partial = day?.partial ?? false
@@ -210,8 +213,11 @@ export function OverviewPanel(props: {
           <Icon name="sliders" size="md" className="shrink-0 text-jn-text-2" />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="truncate text-[14px] font-semibold text-jn-text">中间件链</span>
-            <span className={cn("truncate text-[12px]", activeMiddlewares && activeMiddlewares > 0 ? "text-jn-primary-ink" : "text-jn-text-3")}>
-              {activeMiddlewares === null ? "查看规则与命中" : activeMiddlewares > 0 ? `${activeMiddlewares} 条规则生效` : "未启用规则"}
+            <span className={cn("truncate text-[12px]", (activeMiddlewares && activeMiddlewares > 0) || privacyActive ? "text-jn-primary-ink" : "text-jn-text-3")}>
+              {[
+                activeMiddlewares === null ? "查看规则" : activeMiddlewares > 0 ? `${activeMiddlewares} 条规则` : "0 条规则",
+                privacyActive ? "隐私脱敏已开" : "隐私脱敏未开",
+              ].join(" · ")}
             </span>
           </span>
           <Icon name="next" size="sm" className="shrink-0 text-jn-text-3" />

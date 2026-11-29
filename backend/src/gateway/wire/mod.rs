@@ -115,13 +115,39 @@ pub(crate) async fn handle(
     path_and_query: &str,
     client_key: Option<String>,
 ) -> Response {
-    let prepared = match ingress::prepare(protocol, &deps, headers, body, client_key).await {
+    let mut prepared = match ingress::prepare(protocol, &deps, headers, body, client_key).await {
         Ok(ctx) => ctx,
         Err(early_response) => return early_response,
     };
-    let response = match select::resolve_candidates(&deps, &prepared).await {
-        Ok(plan) => dispatch::execute_with_failover(&deps, &prepared, plan, path_and_query).await,
-        Err(reject_response) => reject_response,
+    let (response, restore_record) = match select::resolve_candidates(&deps, &prepared).await {
+        Ok(mut plan) => {
+            let all_unredacted = !plan.candidates.is_empty()
+                && plan.candidates.iter().all(|(entry, _)| entry.skips_redaction(&deps.db));
+            if all_unredacted {
+                // 全部候选均为用户显式豁免的本机/局域网供应商：发原文，不记脱敏记录，不回填
+                prepared.body = prepared.plain_body.clone();
+                let resp = dispatch::execute_with_failover(&deps, &prepared, plan, path_and_query).await;
+                (resp, None)
+            } else {
+                let rec_id = crate::gateway::mask::remember(
+                    prepared.entry_label,
+                    plan.meta.agent.clone(),
+                    None,
+                    Some(prepared.model.clone()),
+                    &prepared.mask_report,
+                );
+                plan.meta.masked_count = prepared.mask_report.masked as u32;
+                plan.meta.warned_count = prepared.mask_report.warned as u32;
+                plan.meta.mask_record_id = rec_id;
+                let resp = dispatch::execute_with_failover(&deps, &prepared, plan, path_and_query).await;
+                (resp, Some(rec_id))
+            }
+        }
+        Err(reject_response) => (reject_response, None),
+    };
+    let response = match restore_record {
+        Some(rec_id) => crate::gateway::mask::restore_response_with_record(response, rec_id).await,
+        None => response,
     };
     egress::finalize(response, prepared)
 }
