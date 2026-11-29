@@ -85,6 +85,8 @@ toml_edit = "0.22"
 # Qoder 模型入口的 COSY 签名（gateway/adapter/qoder_cosy.rs）：RSA 公钥包裹 AES 密钥，MD5 校验
 rsa = { version = "0.9", features = ["getrandom"] }
 md-5 = "0.10"
+# Croli 0.0.18+ 独立设备签名（auth/browser/croli_device.rs）：ECDSA P-256 / SHA-256 DER（已随 rustls 锁入 Cargo.lock）
+ring = "0.17"
 
 [profile.release]
 codegen-units = 1

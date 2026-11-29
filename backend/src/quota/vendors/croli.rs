@@ -1,13 +1,14 @@
-//! Croli 路线 A（原生 `csk_` 网关 Key + 本机登录态一次性导入 + Clerk 续期 + 积分额度）。
+//! Croli 原生接入（`csk_` 网关 Key + 本机登录态一次性导入 + 0.0.18+ P-256 设备注册与签名 + Clerk 续期 + 积分额度）。
 //!
-//! 协议参考 MIT 开源插件 `MYCF711/magpie-croli` / `qaz139688/magpie-croli`：
-//! - 网关基址：`https://ds.croli.net/v1`（OpenAI 兼容，必须携带完整浏览器 User-Agent）
+//! - 网关基址：`https://ds.croli.net/v1`（OpenAI 兼容，0.0.18+ 需带 `croli/<version>` UA 与 `x-croli-device-*` 签名）
+//! - 设备挑战与注册：`POST https://api.croli.net/relay/api/device/{challenge,register}`
 //! - 换取网关 Key：`GET https://api.croli.net/relay/api/relay/search`（Bearer Clerk JWT）
 //! - 账户 JWT 续期：`POST https://clerk.croli.net/oauth/token`（公共客户端 `znV4SkcUsY1AektQ`）
 //! - 积分与今日免费额度：`GET https://ds.croli.net/credits/v1/account/balance`（Bearer Clerk JWT）
 
 use crate::{
     croli_browser_auth::Session,
+    croli_device,
     login_detect::LoginDetection,
     quota::{AccountMetadata, QuotaAmountRange, QuotaState, QuotaWindow},
 };
@@ -23,10 +24,6 @@ pub(crate) const RELAY_SEARCH_URL: &str = "https://api.croli.net/relay/api/relay
 pub(crate) const CREDITS_BALANCE_URL: &str = "https://ds.croli.net/credits/v1/account/balance";
 pub(crate) const CLERK_TOKEN_URL: &str = "https://clerk.croli.net/oauth/token";
 pub(crate) const CLERK_CLIENT_ID: &str = "znV4SkcUsY1AektQ";
-
-/// Croli 上游网关按 `<product>/<version>` UA 拦截第三方请求（403 TM.00000001），必须带标准浏览器 UA。
-pub(crate) const OFFICIAL_UA: &str =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const CORE_MODEL_IDS: [&str; 2] = ["DeepSeek-V4.1-Flash", "claude-opus-5.5"];
 const PRIORITY_MODELS: [&str; 8] = [
@@ -397,9 +394,10 @@ pub(crate) fn exchange_relay_key_at(jwt: &str, url: &str) -> Result<(String, Vec
     if !looks_like_jwt(&token) {
         return Err("Croli auth.json 中的 access_token 不是有效 JWT".into());
     }
+    let ua = croli_device::client_user_agent_blocking();
     let resp = blocking_client(20)?
         .get(url)
-        .header("user-agent", OFFICIAL_UA)
+        .header("user-agent", &ua)
         .header("accept", "application/json")
         .bearer_auth(&token)
         .send()
@@ -421,9 +419,10 @@ pub(crate) fn refresh_clerk_blocking(
     token_url: &str,
 ) -> Result<(String, Option<String>, i64), (bool, String)> {
     let client = blocking_client(20).map_err(|e| (false, e))?;
+    let ua = croli_device::client_user_agent_blocking();
     let resp = client
         .post(token_url)
-        .header("user-agent", OFFICIAL_UA)
+        .header("user-agent", &ua)
         .header("accept", "application/json")
         .form(&[
             ("grant_type", "refresh_token"),
@@ -453,32 +452,72 @@ pub(crate) fn refresh_clerk_blocking(
     Ok((access, next_refresh, expires_at))
 }
 
-/// 用 `csk_` 网关 Key 拉取 Croli 实时模型列表（`GET https://ds.croli.net/v1/models`）。
+/// 用 `csk_` 网关 Key 拉取 Croli 实时模型列表（若本机存在已注册设备则自动附带 P-256 签名）。
 pub(crate) fn fetch_models_blocking(secret: &str) -> Result<Vec<String>, String> {
-    fetch_models_at(secret, &format!("{GATEWAY_BASE}/models"))
+    let dev = croli_device::load_any_registered();
+    let pair = dev
+        .as_ref()
+        .map(|d| (d.device_id.as_str(), d.pkcs8_b64.as_str()));
+    fetch_models_signed_at(secret, &format!("{GATEWAY_BASE}/models"), pair).map_err(|(_, m)| m)
 }
 
-pub(crate) fn fetch_models_at(secret: &str, url: &str) -> Result<Vec<String>, String> {
-    let key = assert_gateway_key(secret)?;
-    let resp = blocking_client(15)?
+/// 用加密保存的 Croli `Session` 校验并拉取实时模型列表（附带对应账号的设备签名）。
+pub(crate) fn fetch_models_for_session(session: &Session) -> Result<Vec<String>, String> {
+    let pair = session
+        .device_id
+        .as_deref()
+        .zip(session.device_pkcs8.as_deref());
+    let fallback = if pair.is_none() {
+        croli_device::load_any_registered()
+    } else {
+        None
+    };
+    let effective = pair.or_else(|| {
+        fallback
+            .as_ref()
+            .map(|d| (d.device_id.as_str(), d.pkcs8_b64.as_str()))
+    });
+    fetch_models_signed_at(&session.gateway_key, &format!("{GATEWAY_BASE}/models"), effective)
+        .map_err(|(_, m)| m)
+}
+
+pub(crate) fn fetch_models_signed_at(
+    secret: &str,
+    url: &str,
+    device: Option<(&str, &str)>,
+) -> Result<Vec<String>, (u16, String)> {
+    let key = assert_gateway_key(secret).map_err(|m| (401, m))?;
+    let ua = croli_device::client_user_agent_blocking();
+    let client = blocking_client(15).map_err(|m| (503, m))?;
+    let mut req = client
         .get(url)
-        .header("user-agent", OFFICIAL_UA)
+        .header("user-agent", &ua)
         .header("accept", "application/json")
-        .bearer_auth(&key)
+        .bearer_auth(&key);
+    if let Some((dev_id, pkcs8)) = device {
+        let signed = croli_device::sign_request(dev_id, pkcs8, &key, "GET", url, b"")
+            .map_err(|m| (500, m))?;
+        req = req
+            .header("x-croli-device-id", signed.device_id)
+            .header("x-croli-timestamp", signed.timestamp)
+            .header("x-croli-nonce", signed.nonce)
+            .header("x-croli-signature", signed.signature);
+    }
+    let resp = req
         .send()
-        .map_err(|e| format!("无法连接 Croli 网关：{}", e.without_url()))?;
+        .map_err(|e| (503, format!("无法连接 Croli 网关：{}", e.without_url())))?;
     let status = resp.status();
     if status.is_redirection() {
-        return Err("Croli 网关返回异常重定向，已拒绝发送 Key".into());
+        return Err((502, "Croli 网关返回异常重定向，已拒绝发送 Key".into()));
     }
     let body: Value = resp.json().unwrap_or(Value::Null);
     if !status.is_success() {
-        return Err(upstream_error(&body, status.as_u16()));
+        return Err((status.as_u16(), upstream_error(&body, status.as_u16())));
     }
-    extract_live_models(&body)
+    extract_live_models(&body).map_err(|m| (502, m))
 }
 
-/// 一次性导入本机 Croli 登录态：必要时经 Clerk 续期，换取独立 `csk_` 网关 Key 并立刻拉取模型列表。
+/// 一次性导入本机 Croli 登录态：必要时经 Clerk 续期，完成 0.0.18+ P-256 设备注册，换取 `csk_` 网关 Key 并拉取模型列表。
 pub(crate) fn import_desktop_session() -> Result<ImportedDesktop, String> {
     let (auth, _) = read_desktop_auth().ok_or_else(|| {
         "未读取到本机 Croli 登录态（auth.json），请先在 Croli 客户端中登录".to_string()
@@ -505,8 +544,30 @@ pub(crate) fn import_desktop_session() -> Result<ImportedDesktop, String> {
     let user_id = jwt_sub(jwt_str)
         .or_else(|| (!auth.user_id.is_empty()).then(|| auth.user_id.clone()))
         .ok_or("Croli 登录态缺少可识别的用户身份（sub）")?;
+    let client = blocking_client(20)?;
+    let mut device = croli_device::ensure_registered_blocking(&client, &user_id, jwt_str, false)?;
     let (gateway_key, relay_models) = exchange_relay_key_at(jwt_str, RELAY_SEARCH_URL)?;
-    let models = fetch_models_blocking(&gateway_key).unwrap_or(relay_models);
+    let models_url = format!("{GATEWAY_BASE}/models");
+    let models = match fetch_models_signed_at(
+        &gateway_key,
+        &models_url,
+        Some((&device.device_id, &device.pkcs8_b64)),
+    ) {
+        Ok(list) => list,
+        Err((403, _)) => {
+            // 已缓存的设备若在 Croli 侧被撤销，强制重新注册一次再拉模型
+            device = croli_device::ensure_registered_blocking(&client, &user_id, jwt_str, true)?;
+            fetch_models_signed_at(
+                &gateway_key,
+                &models_url,
+                Some((&device.device_id, &device.pkcs8_b64)),
+            )
+            .map_err(|(_, m)| m)
+            .or_else(|err| if !relay_models.is_empty() { Ok(relay_models) } else { Err(err) })?
+        }
+        Err(_) if !relay_models.is_empty() => relay_models,
+        Err((_, msg)) => return Err(msg),
+    };
 
     let account = auth.account.clone().or_else(|| {
         decode_jwt_payload(jwt_str).as_ref().and_then(jwt_account)
@@ -518,13 +579,15 @@ pub(crate) fn import_desktop_session() -> Result<ImportedDesktop, String> {
         expires_at,
         user_id: user_id.clone(),
         account: account.clone(),
+        device_id: Some(device.device_id),
+        device_pkcs8: Some(device.pkcs8_b64),
     };
     let detection = LoginDetection {
         found: true,
         masked: Some(crate::connections::mask(&gateway_key)),
         account: account.or_else(|| display_account(&auth)),
         plan: Some("Croli 免费池".into()),
-        sources: vec!["本机 Croli 登录态（已换取独立网关 Key）".into()],
+        sources: vec!["本机 Croli 登录态（已注册设备并换取网关 Key）".into()],
         message: None,
     };
     Ok(ImportedDesktop {
@@ -635,9 +698,10 @@ fn query_credits_with_jwt(jwt: &str, account_email: Option<String>, url: &str) -
         Ok(c) => c,
         Err(reason) => return QuotaState::Failed { reason },
     };
+    let ua = croli_device::client_user_agent_blocking();
     let resp = match client
         .get(url)
-        .header("user-agent", OFFICIAL_UA)
+        .header("user-agent", &ua)
         .header("accept", "application/json")
         .bearer_auth(jwt)
         .send()

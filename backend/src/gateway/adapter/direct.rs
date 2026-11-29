@@ -84,11 +84,17 @@ pub(crate) async fn forward(
     let mut rewritten = rewrite_model(&body, &upstream_model).unwrap_or_else(|| body.to_vec());
     let mut headers = build_upstream_headers(caller_headers, &entry.protocol, secret);
     if entry.platform == "croli" || crate::croli_quota::is_croli_gateway_base(base) {
-        headers.insert(
-            "user-agent",
-            axum::http::HeaderValue::from_static(crate::croli_quota::OFFICIAL_UA),
-        );
         rewritten = super::croli::ensure_stream_usage(&rewritten).to_vec();
+        super::croli::apply_signed_headers(
+            &deps,
+            entry,
+            &method,
+            &url,
+            &rewritten,
+            secret,
+            &mut headers,
+        )
+        .await;
     }
 
     let mut request = deps.client.request(method, &url).headers(headers);

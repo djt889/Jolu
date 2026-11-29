@@ -2,6 +2,7 @@
 
 pub(crate) mod cli;
 pub(crate) mod croli;
+pub(crate) mod croli_device;
 pub(crate) mod grok;
 pub(crate) mod trae;
 pub(crate) mod workbuddy;
@@ -80,7 +81,7 @@ impl Credential {
             Self::Workbuddy { edition, session } => { crate::workbuddy_browser_auth::verify_session(edition, session)?; true },
             Self::Qoder { edition, session } => { crate::qoder_desktop::verify_session(edition, session)?; true },
             Self::Trae { edition, session } => { crate::trae_browser_auth::verify_session(edition, session)?; true },
-            Self::Croli { session } => { crate::croli_quota::fetch_models_blocking(&session.gateway_key)?; true },
+            Self::Croli { session } => { crate::croli_quota::fetch_models_for_session(session)?; true },
             _ => false,
         };
         let state = self.query();

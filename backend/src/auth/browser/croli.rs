@@ -18,4 +18,10 @@ pub(crate) struct Session {
     pub(crate) user_id: String,
     /// 可选账号展示名（邮箱 / 用户名），无则由后端生成稳定脱敏标签。
     pub(crate) account: Option<String>,
+    /// 已向 Croli 注册的 P-256 设备 ID（0.0.18+ 必需，兼容旧会话缺省为 None）。
+    #[serde(default)]
+    pub(crate) device_id: Option<String>,
+    /// 已向 Croli 注册的 P-256 PKCS#8 私钥（base64url，随 Session 整体 DPAPI 加密落库）。
+    #[serde(default)]
+    pub(crate) device_pkcs8: Option<String>,
 }

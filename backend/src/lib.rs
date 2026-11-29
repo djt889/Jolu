@@ -57,8 +57,8 @@ pub(crate) use app::{
 };
 pub(crate) use auth::browser::{
     self as provider_browser_auth, cli as cli_browser_auth, croli as croli_browser_auth,
-    grok as grok_browser_auth, trae as trae_browser_auth, workbuddy as workbuddy_browser_auth,
-    zcode as zcode_browser_auth,
+    croli_device, grok as grok_browser_auth, trae as trae_browser_auth,
+    workbuddy as workbuddy_browser_auth, zcode as zcode_browser_auth,
 };
 pub(crate) use auth::{
     agent_configs, auth_snapshot, catalog_backfill, claude_auth, cli_apply, cli_switch,
