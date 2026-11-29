@@ -7,8 +7,10 @@ import {
   hasEnvRef,
   looksLikePlaintextSecret,
   mcpRowStatus,
+  mcpScopeSummary,
   mcpStats,
   mcpTargetSummary,
+  mcpToolsSummary,
   parseArgsInput,
   suggestEnvVarName,
 } from "./mcpManager.ts"
@@ -27,14 +29,27 @@ const sampleServers = [
     note: "内置免费搜索",
     source: "builtin",
     updated_ms: 1,
+    disabled_tools: [],
+    hub_mode: "auto",
+    cached_tools: [
+      { name: "web_search", description: "搜索" },
+      { name: "web_fetch", description: "读取" },
+    ],
+    tools_probed_ms: 1,
     builtin: true,
     uses_env_refs: false,
+    scope: "global",
+    project_dirs: [],
+    effective_mode: "hub",
     targets: [
-      { agent: "claude-code", selected: true, status: "synced", detail: null, path: "~/.claude.json", env_ref_blocked: false, transport_blocked: false },
-      { agent: "codex", selected: true, status: "synced", detail: null, path: "~/.codex/config.toml", env_ref_blocked: false, transport_blocked: false },
+      { agent: "claude-code", selected: true, status: "synced", detail: null, path: "~/.claude.json", env_ref_blocked: false, transport_blocked: false, via_hub: true },
+      { agent: "codex", selected: true, status: "synced", detail: null, path: "~/.codex/config.toml", env_ref_blocked: false, transport_blocked: false, via_hub: true },
     ],
     synced_count: 2,
     attention_count: 0,
+    runtime_running: true,
+    runtime_calls_today: 5,
+    runtime_error: null,
   },
   {
     name: "postgres-readonly",
@@ -49,14 +64,29 @@ const sampleServers = [
     note: "只读数据库",
     source: "jolu",
     updated_ms: 2,
+    disabled_tools: ["drop_table", "execute_write"],
+    hub_mode: "auto",
+    cached_tools: [
+      { name: "query", description: "查询" },
+      { name: "list_tables", description: "列表示" },
+      { name: "execute_write", description: "写入" },
+      { name: "drop_table", description: "删表" },
+    ],
+    tools_probed_ms: 2,
     builtin: false,
     uses_env_refs: true,
+    scope: "project",
+    project_dirs: ["D:/develop/Jolu"],
+    effective_mode: "direct",
     targets: [
-      { agent: "claude-code", selected: true, status: "synced", detail: null, path: "~/.claude.json", env_ref_blocked: false, transport_blocked: false },
-      { agent: "codex", selected: true, status: "user_modified", detail: "已手动修改", path: "~/.codex/config.toml", env_ref_blocked: false, transport_blocked: false },
+      { agent: "claude-code", selected: true, status: "synced", detail: null, path: "D:/develop/Jolu/.mcp.json", env_ref_blocked: false, transport_blocked: false, via_hub: false },
+      { agent: "codex", selected: true, status: "user_modified", detail: "已手动修改", path: "D:/develop/Jolu/.codex/config.toml", env_ref_blocked: false, transport_blocked: false, via_hub: false },
     ],
     synced_count: 1,
     attention_count: 1,
+    runtime_running: false,
+    runtime_calls_today: 0,
+    runtime_error: null,
   },
   {
     name: "filesystem-docs",
@@ -71,38 +101,54 @@ const sampleServers = [
     note: "文档目录",
     source: "jolu",
     updated_ms: 3,
+    disabled_tools: [],
+    hub_mode: "direct",
+    cached_tools: [],
+    tools_probed_ms: null,
     builtin: false,
     uses_env_refs: false,
+    scope: "global",
+    project_dirs: [],
+    effective_mode: "direct",
     targets: [
-      { agent: "claude-code", selected: true, status: "disabled_preserved", detail: null, path: "~/.claude.json", env_ref_blocked: false, transport_blocked: false },
-      { agent: "gemini", selected: true, status: "disabled_preserved", detail: null, path: "~/.gemini/settings.json", env_ref_blocked: false, transport_blocked: false },
+      { agent: "claude-code", selected: true, status: "disabled_preserved", detail: null, path: "~/.claude.json", env_ref_blocked: false, transport_blocked: false, via_hub: false },
+      { agent: "gemini", selected: true, status: "disabled_preserved", detail: null, path: "~/.gemini/settings.json", env_ref_blocked: false, transport_blocked: false, via_hub: false },
     ],
     synced_count: 0,
     attention_count: 0,
+    runtime_running: false,
+    runtime_calls_today: 0,
+    runtime_error: null,
   },
 ]
 
-test("汇总统计与行状态计算准确", () => {
+test("汇总统计、作用域、子工具与行状态计算准确", () => {
   const stats = mcpStats(sampleServers)
   assert.equal(stats.total, 3)
-  assert.equal(stats.builtinCount, 1)
-  assert.equal(stats.customCount, 2)
+  assert.equal(stats.globalCount, 2)
+  assert.equal(stats.projectCount, 1)
   assert.equal(stats.enabledCount, 2)
-  assert.equal(stats.syncedAgentsCount, 2)
+  assert.equal(stats.hubCount, 1)
+  assert.equal(stats.directCount, 1)
+  assert.equal(stats.availableToolsCount, 4)
+  assert.equal(stats.blockedToolsCount, 2)
   assert.equal(stats.attentionCount, 1)
-  assert.match(stats.attentionNote, /Codex/)
 
-  assert.equal(mcpRowStatus(sampleServers[0]).label, "已同步")
+  assert.equal(mcpRowStatus(sampleServers[0]).label, "运行中")
   assert.equal(mcpRowStatus(sampleServers[1]).label, "有手动改动")
   assert.equal(mcpRowStatus(sampleServers[1]).actionLabel, "处理")
   assert.equal(mcpRowStatus(sampleServers[2]).label, "已停用")
+  assert.equal(mcpScopeSummary(sampleServers[1]).label, "项目 · Jolu")
+  assert.equal(mcpToolsSummary(sampleServers[1]).text, "2 / 4（2 屏蔽）")
   assert.equal(mcpTargetSummary(sampleServers[2]).text, "已记住 2 个目标")
 })
 
-test("筛选支持 Agent、方式与关键词组合", () => {
+test("筛选支持作用域、Agent、方式与子工具关键词组合", () => {
+  assert.equal(filterMcpServers(sampleServers, { ...EMPTY_MCP_FILTERS, scope: "D:/develop/Jolu" }).length, 1)
+  assert.equal(filterMcpServers(sampleServers, { ...EMPTY_MCP_FILTERS, scope: "global" }).length, 2)
   assert.equal(filterMcpServers(sampleServers, { ...EMPTY_MCP_FILTERS, transport: "builtin" }).length, 1)
   assert.equal(filterMcpServers(sampleServers, { ...EMPTY_MCP_FILTERS, agent: "gemini" }).length, 1)
-  assert.equal(filterMcpServers(sampleServers, { ...EMPTY_MCP_FILTERS, search: "数据库" }).length, 1)
+  assert.equal(filterMcpServers(sampleServers, { ...EMPTY_MCP_FILTERS, search: "web_fetch" }).length, 1)
 })
 
 test("明文密钥与环境变量引用校验一致", () => {

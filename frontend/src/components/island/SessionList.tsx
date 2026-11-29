@@ -116,7 +116,7 @@ export function SessionList({
   return (
     <div className="flex w-full flex-col gap-[7px]">
       <div ref={listRef} role="region" aria-label="会话列表，可滚动查看全部会话"
-        className="relative flex w-full flex-col gap-[7px] overflow-y-auto overscroll-contain [scrollbar-width:thin]"
+        className="relative flex w-full flex-col gap-[7px] overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         style={{ maxHeight: listHeight }}
         onScroll={(event) => { const list = event.currentTarget; setAtEnd(list.scrollTop + list.clientHeight >= list.scrollHeight - 1) }}
         onPointerDown={(event) => event.stopPropagation()}

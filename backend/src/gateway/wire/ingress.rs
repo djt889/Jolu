@@ -172,6 +172,181 @@ pub(crate) fn session_identity(
     Some(crate::gateway::activity::SessionRef { platform: platform.into(), session_id: session })
 }
 
+fn platform_of_agent(agent: Option<&str>) -> String {
+    match agent.map(str::trim).filter(|s| !s.is_empty()) {
+        Some("claude-code") => "claude".into(),
+        Some(other) => other.to_string(),
+        None => "gateway".into(),
+    }
+}
+
+fn explicit_routed_session(headers: &HeaderMap, body: &[u8]) -> Option<String> {
+    for name in [
+        "x-jolu-session",
+        "x-session-id",
+        "session-id",
+        "session_id",
+        "x-conversation-id",
+        "conversation-id",
+        "x-thread-id",
+        "thread-id",
+        "x-chat-id",
+        "x-opencode-parent-session-id",
+        "x-opencode-session-id",
+        "x-opencode-session",
+        "x-claude-code-session-id",
+        "x-zcode-session-id",
+        "x-kimi-session-id",
+        "x-workbuddy-session-id",
+        "x-qoder-session-id",
+    ] {
+        if let Some(id) = header_value(headers, name).and_then(|v| plausible_session_id(&v)) {
+            return Some(id);
+        }
+    }
+    if let Some(id) = claude_session_from_user_id(body) {
+        return Some(id);
+    }
+    let value: Value = serde_json::from_slice(body).ok()?;
+    for ptr in [
+        "/metadata/session_id",
+        "/metadata/conversation_id",
+        "/session_id",
+        "/conversation_id",
+        "/prompt_cache_key",
+    ] {
+        if let Some(id) = value
+            .pointer(ptr)
+            .and_then(Value::as_str)
+            .and_then(plausible_session_id)
+        {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn extract_content_text(val: &Value) -> Option<String> {
+    if let Some(s) = val.as_str() {
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+        return None;
+    }
+    if let Some(arr) = val.as_array() {
+        let mut buf = String::new();
+        for item in arr {
+            let piece = item
+                .as_str()
+                .or_else(|| item.get("text").and_then(Value::as_str))
+                .or_else(|| item.get("content").and_then(Value::as_str));
+            if let Some(t) = piece.map(str::trim).filter(|s| !s.is_empty()) {
+                if !buf.is_empty() {
+                    buf.push(' ');
+                }
+                buf.push_str(t);
+                if buf.len() >= 512 {
+                    break;
+                }
+            }
+        }
+        if !buf.is_empty() {
+            return Some(buf);
+        }
+    }
+    None
+}
+
+/// 从 Anthropic / OpenAI Chat / OpenAI Responses / Gemini 请求体提取首轮用户文本，用于同会话稳定归组。
+fn first_turn_fingerprint_seed(body: &[u8]) -> Option<String> {
+    let value: Value = serde_json::from_slice(body).ok()?;
+    // 1. OpenAI Chat & Anthropic Messages: `messages[]`
+    if let Some(messages) = value.get("messages").and_then(Value::as_array) {
+        for msg in messages {
+            if msg.get("role").and_then(Value::as_str) == Some("user") {
+                if let Some(text) = msg.get("content").and_then(extract_content_text) {
+                    return Some(text);
+                }
+            }
+        }
+    }
+    // 2. OpenAI Responses: `input`
+    if let Some(input) = value.get("input") {
+        if let Some(s) = input.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(s.to_string());
+        }
+        if let Some(arr) = input.as_array() {
+            for item in arr {
+                let role = item.get("role").and_then(Value::as_str);
+                if matches!(role, Some("user") | None) {
+                    if let Some(text) = item
+                        .get("content")
+                        .and_then(extract_content_text)
+                        .or_else(|| extract_content_text(item))
+                    {
+                        return Some(text);
+                    }
+                }
+            }
+        }
+    }
+    // 3. Gemini native: `contents[]`
+    if let Some(contents) = value.get("contents").and_then(Value::as_array) {
+        for turn in contents {
+            let role = turn.get("role").and_then(Value::as_str);
+            if matches!(role, Some("user") | None) {
+                if let Some(text) = turn.get("parts").and_then(extract_content_text) {
+                    return Some(text);
+                }
+            }
+        }
+    }
+    // 4. 兜底：无用户消息时按 system / instructions / model 归组，保证经过路由的请求仍可被观测
+    value
+        .get("system")
+        .and_then(extract_content_text)
+        .or_else(|| value.get("instructions").and_then(extract_content_text))
+        .or_else(|| value.get("model").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+}
+
+fn conversation_hash(platform: &str, seed: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let normalized: String = seed.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(256).collect();
+    let mut hasher = Sha256::new();
+    hasher.update(b"jolu-gw-session-v1\0");
+    hasher.update(platform.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(normalized.as_bytes());
+    let digest = format!("{:x}", hasher.finalize());
+    format!("gw:{}", &digest[..12])
+}
+
+/// 面向模型路由活跃会话与上下文观察的统一会话归组：
+/// - 优先沿用原生可校验会话 ID（Claude Code / Codex / OpenCode），与本地会话线程无缝关联；
+/// - 其余全部内置/自定义 Agent 依次尝试显式会话头/字段、首轮对话指纹（`gw:<12hex>`），
+///   让 WorkBuddy / ZCode / Gemini CLI / Antigravity / Kimi / Qoder / Pi / Pencil / DSH / Qwen 等
+///   所有经网关请求都能稳定归组、展示上下文与观察历史。
+pub(crate) fn routed_session_identity(
+    agent: Option<&str>,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Option<crate::gateway::activity::SessionRef> {
+    if let Some(native) = session_identity(agent, headers, body) {
+        return Some(native);
+    }
+    let platform = platform_of_agent(agent);
+    if let Some(explicit) = explicit_routed_session(headers, body) {
+        return Some(crate::gateway::activity::SessionRef {
+            platform,
+            session_id: format!("gw:{explicit}"),
+        });
+    }
+    let seed = first_turn_fingerprint_seed(body)?;
+    let session_id = conversation_hash(&platform, &seed);
+    Some(crate::gateway::activity::SessionRef { platform, session_id })
+}
+
 /// Codex 伪装成 Claude Code 的纠正（magpie `codexForClaudeCode` 同款）。
 fn codex_masquerading_as_claude(headers: &HeaderMap) -> bool {
     let has_codex_marker = headers.contains_key("x-codex-window-id")
@@ -230,13 +405,20 @@ pub(crate) fn agent_from_headers(headers: &HeaderMap) -> AgentIdentity {
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .map(|s| s.strip_prefix("Bearer ").unwrap_or(s).trim())
-        .or_else(|| headers.get("x-api-key").and_then(|v| v.to_str().ok()).map(str::trim));
-    if let Some(agent) = token
+        .or_else(|| headers.get("x-api-key").and_then(|v| v.to_str().ok()).map(str::trim))
+        .or_else(|| headers.get("x-goog-api-key").and_then(|v| v.to_str().ok()).map(str::trim));
+    if let Some(raw_agent) = token
         .and_then(|token| token.strip_prefix("jolu-"))
         .and_then(|rest| rest.split('.').next())
-        .filter(|agent| crate::gateway::wiring::agents().contains(agent))
     {
-        return AgentIdentity::identified(agent, "token");
+        if crate::gateway::wiring::agents().contains(&raw_agent) {
+            return AgentIdentity::identified(raw_agent, "token");
+        }
+        if let Some(custom_slug) = raw_agent.strip_prefix("custom-").filter(|s| {
+            !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        }) {
+            return AgentIdentity::identified(custom_slug, "custom_token");
+        }
     }
     if let Some(originator) = headers.get("originator").and_then(|v| v.to_str().ok()) {
         let originator = originator.to_ascii_lowercase();
@@ -378,7 +560,7 @@ pub(super) async fn prepare(
         None => None,
     };
 
-    let session_ref = session_identity(agent.as_deref(), &headers, &body);
+    let session_ref = routed_session_identity(agent.as_deref(), &headers, &body);
     crate::gateway::header_probe::record(
         agent.as_deref(),
         &headers,

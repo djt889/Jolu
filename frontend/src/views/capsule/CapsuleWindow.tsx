@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { FollowingBar, SignalRing } from "@/components/island/IslandLinkageBits"
 import { CapsuleIsland } from "@/components/island/CapsuleIsland"
+import { IslandControlPanel } from "@/components/island/IslandControlPanel"
 import { IslandExprLab } from "@/components/island/IslandExprLab"
-import { LazyConnectionSwitcher } from "@/components/island/LazyConnectionSwitcher"
 import { DockControls, FreeControls } from "@/components/island/PreviewControls"
 import { QuickActionWheel } from "@/components/island/QuickActionWheel"
 import { RecapCard } from "@/components/island/RecapCard"
@@ -64,7 +64,6 @@ export function CapsuleWindow() {
     peekTimer,
     snapIndicator,
     onPointerDown,
-    contextMenu,
     undock,
     collapseExpanded,
   } = shell
@@ -74,6 +73,7 @@ export function CapsuleWindow() {
   const [previewProp, setPreviewProp] = useState<BotProp>("none")
   const [previewBubble, setPreviewBubble] = useState(false)
   const [previewLightBg, setPreviewLightBg] = useState(false)
+  const [panelMode, setPanelMode] = useState<"overview" | "controls">("overview")
   const [botActivity, setBotActivity] = useState<{ shot: BotShot | null; inactiveMs: number }>({ shot: null, inactiveMs: 0 })
   const [quickToast, setQuickToast] = useState<string | null>(null)
   const quickToastTimer = useRef(0)
@@ -340,8 +340,29 @@ export function CapsuleWindow() {
     }
   }, [wheel.open, dockedRef, peekRef, expandedRef, setPeek])
 
-  // 强制交互态：下拉、拖动、轮盘或今日回顾卡展开时关闭鼠标穿透
-  const interactive = connectionMenuOpen || dragging || wheel.open || theater.recapOpen
+  useEffect(() => {
+    if (mode !== "expanded") {
+      setPanelMode("overview")
+      setConnectionMenuOpen(false)
+    }
+  }, [mode, setConnectionMenuOpen])
+
+  // 右键胶囊不再弹 440px 传统菜单，直接原地展开到内置「窗口控制面」（I-08）
+  const onCapsuleContextMenu = useCallback((event: React.MouseEvent) => {
+    event.preventDefault()
+    event.stopPropagation()
+    if (peekTimer.current) window.clearTimeout(peekTimer.current)
+    closeWheel()
+    if (mode !== "expanded") {
+      openDockEdge.current = mode === "docked" ? edge : profile.dock.edge ?? null
+      setMode("expanded")
+    }
+    setConnectionMenuOpen(false)
+    setPanelMode("controls")
+  }, [closeWheel, edge, mode, openDockEdge, peekTimer, profile.dock.edge, setConnectionMenuOpen, setMode])
+
+  // 强制交互态：内嵌抽屉、控制面、拖动、轮盘或今日回顾卡展开时关闭鼠标穿透
+  const interactive = connectionMenuOpen || panelMode === "controls" || dragging || wheel.open || theater.recapOpen
   useEffect(() => {
     if (!isTauri || lastRectsRef.current.length === 0) return
     reportHitRegion(lastRectsRef.current, interactive, true)
@@ -384,7 +405,7 @@ export function CapsuleWindow() {
       ref={stageRef}
       style={{ opacity: settings.island_opacity / 100 }}
       className={`relative h-full w-full ${dragging ? "island-dragging" : ""}`}
-      onContextMenu={contextMenu}
+      onContextMenu={onCapsuleContextMenu}
       onPointerDown={onPointerDown}
       onPointerMove={onCapsulePointerMove}
       onDragStart={(e) => e.preventDefault()}
@@ -399,12 +420,17 @@ export function CapsuleWindow() {
               open={mode === "expanded"}
               mini={edgeTab}
               connectionMenuOpen={connectionMenuOpen}
+              onConnectionMenuOpenChange={setConnectionMenuOpen}
+              panelMode={panelMode}
+              onPanelModeChange={setPanelMode}
               onOpenChange={(next) => {
                 if (next) {
                   openDockEdge.current = mode === "docked" ? edge : profile.dock.edge ?? null
                   setMode("expanded")
+                  setPanelMode("overview")
                   setConnectionMenuOpen(false)
                 } else {
+                  setPanelMode("overview")
                   collapseExpanded(capsuleHoverRef.current)
                 }
               }}
@@ -432,28 +458,36 @@ export function CapsuleWindow() {
               previewBubble={previewBubble}
               onHoverChange={onCapsuleHover}
               onHitRects={onHitRects}
-              connectionSwitcher={
-                <LazyConnectionSwitcher
-                  connections={connections}
-                  selectedId={active?.id}
-                  followActive={!cloneId && linkage.follow_active}
-                  loading={connectionsLoading}
-                  onOpenChange={setConnectionMenuOpen}
-                  onSelectFollowActive={
-                    isTauri && !cloneId
-                      ? () => api.setIslandLinkage({ ...linkage, follow_active: true })
-                      : undefined
+              connectionControl={{
+                connections,
+                selectedId: active?.id,
+                followActive: !cloneId && linkage.follow_active,
+                loading: connectionsLoading,
+                onSelectFollowActive: !cloneId
+                  ? () =>
+                      isTauri
+                        ? api.setIslandLinkage({ ...linkage, follow_active: true })
+                        : Promise.resolve(showQuickFeedback("预览：已开启智能跟随"))
+                  : undefined,
+                onSelect: async (id) => {
+                  if (!isTauri) {
+                    showQuickFeedback("预览：已切换连接")
+                    return
                   }
-                  onSelect={
-                    isTauri
-                      ? async (id) => {
-                          if (!cloneId && linkage.follow_active) {
-                            await api.setIslandLinkage({ ...linkage, follow_active: false })
-                          }
-                          return api.setIslandConnection(id, cloneId)
-                        }
-                      : undefined
+                  if (!cloneId && linkage.follow_active) {
+                    await api.setIslandLinkage({ ...linkage, follow_active: false })
                   }
+                  return api.setIslandConnection(id, cloneId)
+                },
+              }}
+              controlPanel={
+                <IslandControlPanel
+                  style="capsule"
+                  settings={settings}
+                  cloneId={cloneId}
+                  onBack={() => setPanelMode("overview")}
+                  onCollapse={() => collapseExpanded(false)}
+                  onFeedback={showQuickFeedback}
                 />
               }
             />

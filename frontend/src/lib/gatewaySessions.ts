@@ -304,8 +304,9 @@ export function routeTypeTag(kind: string | null | undefined, platformId: string
 
 const TOOL_LABELS: Readonly<Record<string, string>> = {
   claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", opencode: "OpenCode", zcode: "ZCode",
-  qoder: "Qoder", trae: "Trae", workbuddy: "WorkBuddy", grok: "Grok",
-  // 这两家的会话来自本地会话文件（kimi_sessions / pi_sessions），不是网关流水
+  qoder: "Qoder", "qoder-cn": "Qoder CN", trae: "Trae", workbuddy: "WorkBuddy", grok: "Grok",
+  qwen: "Qwen Code", pencil: "Pencil", antigravity: "Antigravity", gateway: "模型路由",
+  // 这三家的会话来自本地会话文件（kimi_sessions / pi_sessions / dsh），也可经网关路由
   kimi: "Kimi CLI", pi: "Pi", dsh: "DeepSeek Harness",
 }
 

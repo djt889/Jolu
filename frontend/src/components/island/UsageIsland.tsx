@@ -1,11 +1,18 @@
-import { useId, useState } from "react"
-import { LazyConnectionSwitcher } from "./LazyConnectionSwitcher"
+import { useId, useState, type ReactNode } from "react"
+import "./capsule.css"
 import { cn } from "@/lib/utils"
 import { SHIMMER_CYCLE_MS, SHIMMER_MIN_CYCLES, useCycleExit } from "@/lib/motion"
 import { quotaRowsFor } from "@/lib/authQuotaRows"
+import { remainingPercent } from "@/lib/quota"
+import { windowRingColor, windowShortLabel } from "@/lib/providers/registry"
 import { PlatformLogo } from "@/components/brand/PlatformLogo"
-import { ConnectionKindChip, Divider, StatusDot } from "@/components/ui/primitives"
-import { UsageRow } from "./UsageRow"
+import { Icon } from "@/icons"
+import { StatusDot } from "@/components/ui/primitives"
+import {
+  IslandConnectionDrawer,
+  IslandConnectionTrigger,
+  type IslandConnectionControl,
+} from "./IslandConnectionDrawer"
 import { AnimatedTokens, TokenDelta, type DeltaPhase } from "./TokenDelta"
 import { SessionList } from "./SessionList"
 import type { CarriedDeltaSource } from "@/lib/carriedDelta"
@@ -175,7 +182,7 @@ function Shell({
       onDoubleClick={onDoubleClick}
       // 拖动由 IslandWindow 统一处理，避免与系统默认拖拽重复启动。
       className={cn(
-        "island-shell relative flex shrink-0 select-none flex-col gap-2.5 rounded-island border bg-surface px-4 py-3 shadow-island",
+        "island-shell cls-shell relative flex shrink-0 select-none flex-col gap-2.5 px-4 py-3.5",
         className,
       )}
       style={{ width: `var(--island-shell-width, ${ISLAND_WIDTH}px)`, minHeight }}
@@ -196,13 +203,78 @@ function PlatformHead({ data }: { data: IslandData }) {
   return (
     <div className="flex items-center gap-1.5">
       <PlatformLogo platform={data.platform} />
-      <span className="text-[13px] font-semibold text-text-primary">{data.platformName}</span>
-      <ConnectionKindChip kind={data.kind} local={!!data.localMetrics} />
+      <span className="text-[13.5px] font-semibold text-[var(--pn-capsule-text)]">{data.platformName}</span>
+      <span className={cn("cap-chip", data.localMetrics ? "" : data.kind === "auth" ? "cap-g" : "cap-b")}>
+        {data.localMetrics ? "本机" : data.kind === "auth" ? "Auth" : "API"}
+      </span>
     </div>
   )
 }
 
-/** 收缩态：Auth 双额度 / API 今日 Token 与费用 / 未连接 */
+function classicBarColor(quota: QuotaWindow, platform: PlatformId): string {
+  const used = quota.usedPercent
+  if (used !== null && used >= 100) return "var(--pn-capsule-red)"
+  if (used !== null && used >= 80) return "var(--pn-capsule-orange)"
+  return windowRingColor(quota.key, platform)
+}
+
+function ClassicQuotaBarRow({
+  quota,
+  platform,
+  detailed = false,
+}: {
+  quota: QuotaWindow
+  platform: PlatformId
+  detailed?: boolean
+}) {
+  const pct = quota.usedPercent === null ? null : Math.max(0, Math.min(100, Math.round(quota.usedPercent)))
+  const rem = quota.usedPercent === null ? null : remainingPercent(quota.usedPercent)
+  const label = windowShortLabel(quota.key) ?? quota.windowName
+  const reset = quota.resetCountdown?.replace(/^还剩\s*/, "") ?? null
+  const color = classicBarColor(quota, platform)
+
+  if (detailed) {
+    return (
+      <div className="flex flex-col gap-1" data-quota-row={quota.key}>
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11.5px] font-semibold text-[var(--pn-capsule-text)]">{label}</span>
+          {reset && <span className="text-[10px] text-[var(--pn-capsule-text-3)]">{reset} 后重置</span>}
+          <span className="flex-1" />
+          <span className="tnum font-mono text-xs font-bold" style={{ color }} title={rem !== null ? `剩余 ${rem}%` : undefined}>
+            {pct === null ? "—" : `${pct}%`}
+          </span>
+        </div>
+        <div className="cap-bento-bar-track h-1.5">
+          {pct !== null && (
+            <div
+              className="cap-bento-bar-fill"
+              style={{ width: `${Math.max(pct, pct > 0 ? 4 : 0)}%`, background: color }}
+            />
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex w-full items-center gap-2.5" data-quota-row={quota.key}>
+      <span className="w-12 shrink-0 truncate text-[11px] font-medium text-[var(--pn-capsule-text-2)]">{label}</span>
+      <div className="cap-bento-bar-track h-1.5 flex-1">
+        {pct !== null && (
+          <div
+            className="cap-bento-bar-fill"
+            style={{ width: `${Math.max(pct, pct > 0 ? 4 : 0)}%`, background: color }}
+          />
+        )}
+      </div>
+      <span className="tnum w-9 shrink-0 text-right font-mono text-[11.5px] font-bold text-[var(--pn-capsule-text)]">
+        {pct === null ? "—" : `${pct}%`}
+      </span>
+    </div>
+  )
+}
+
+/** 收缩态：图二风深色进度条卡片（零 Bot 干扰，信息直读） */
 export function IslandCollapsed({
   data,
   onExpand,
@@ -214,23 +286,30 @@ export function IslandCollapsed({
   refreshKey?: number
   refreshing?: boolean
 }) {
-  // 统一订阅条（批 6）：所有平台走同一条 quotas 渲染管道——
-  // fetch-only 平台的后端同样返回 QuotaWindow[]，此前用 remainingMetrics
-  // 文本行渲染导致同一个岛上有两套订阅样式。
   const showQuotas = data.kind === "auth" || (data.quotas?.length ?? 0) > 0
   const quotaRows = quotaRowsFor(data.platform, data.quotas)
   return (
     <Shell onDoubleClick={onExpand} refreshKey={refreshKey} refreshing={refreshing}>
-      <div className="flex w-full items-center justify-between">
+      <div className="flex w-full items-center gap-2">
         <PlatformHead data={data} />
-        {/* 只在来源提供可信运行状态时显示，否则留白 */}
-        {data.sessionCountText && (
-          <span className="text-[11px] text-text-secondary">{data.sessionCountText}</span>
+        {data.status && (
+          <span className="inline-flex h-5 items-center gap-1 rounded-full bg-white/10 px-2 text-[10px] font-semibold text-[var(--pn-capsule-text-2)]">
+            <StatusDot tone={data.status.tone} />
+            {data.status.label}
+          </span>
         )}
+        <span className="flex-1" />
+        {data.todayTokenText ? (
+          <span className="tnum font-mono text-[11px] font-semibold text-[var(--pn-capsule-text-2)]">
+            今日 {data.todayTokenText}
+          </span>
+        ) : data.sessionCountText ? (
+          <span className="text-[11px] text-[var(--pn-capsule-text-2)]">{data.sessionCountText}</span>
+        ) : null}
       </div>
 
-      <div className="flex w-full items-center gap-4">
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+      <div className="flex w-full items-center gap-3.5">
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
           {data.unregisteredLocal ? (
             <div className="flex flex-col gap-1">
               <div className="flex items-center gap-1.5">
@@ -259,7 +338,7 @@ export function IslandCollapsed({
           ) : data.localMetrics ? (
             <><MetricRow label="本机今日 Token" value={data.localMetrics.token} /><MetricRow label="今日上报积分" value={data.localMetrics.credits} /></>
           ) : showQuotas ? (
-            quotaRows.slice(0, 2).map((q) => <UsageRow key={q.key} quota={q} />)
+            quotaRows.slice(0, 2).map((q) => <ClassicQuotaBarRow key={q.key} quota={q} platform={data.platform} />)
           ) : (
             <>
               <MetricRow label={data.apiToday?.tokenLabel ?? "今日 Token"} value={data.apiToday?.token} />
@@ -271,17 +350,21 @@ export function IslandCollapsed({
             </>
           )}
         </div>
-        <TokenDelta
-          text={data.unavailable ? "—" : (data.deltaText ?? null)}
-          tokens={data.unavailable ? null : data.deltaTokens}
-          countKey={data.unavailable ? undefined : data.deltaCountKey}
-          phase={data.deltaPhase ?? "hold"}
-        />
+        {(data.deltaTokens != null || (data.deltaText && data.deltaText !== "—")) && !data.unavailable && (
+          <TokenDelta
+            text={data.deltaText ?? null}
+            tokens={data.deltaTokens}
+            countKey={data.deltaCountKey}
+            phase={data.deltaPhase ?? "hold"}
+          />
+        )}
       </div>
       {showQuotas && data.quotaMessage && (
-        <p className="w-full text-[10px] leading-relaxed text-text-tertiary">{data.quotaMessage}</p>
+        <p className="w-full truncate text-[10px] text-text-tertiary" title={data.quotaMessage}>{data.quotaMessage}</p>
       )}
-      {!showQuotas && data.apiMessage && <p className="text-[10px] leading-relaxed text-text-tertiary">{data.apiMessage}</p>}
+      {!showQuotas && data.apiMessage && (
+        <p className="w-full truncate text-[10px] text-text-tertiary" title={data.apiMessage}>{data.apiMessage}</p>
+      )}
     </Shell>
   )
 }
@@ -327,179 +410,263 @@ function MetricRow({
 }
 
 /**
- * 展开态：右上角提供连接切换入口。
- * 双击岛体收回收缩态（§2.1 的双击规则在两个方向上都成立）；
- * 连接切换不触发拖动或收缩。
+ * 经典展开态（I-08 中列）：采纳图 2 深色双进度条卡片 + 3 格紧凑统计，
+ * 顶栏共用原生深色内嵌连接抽屉与内置窗口控制面。
  */
 export function IslandExpanded({
   data,
   connectionSwitcher,
+  connectionControl,
   connectionMenuOpen = false,
+  onConnectionMenuOpenChange,
+  panelMode = "overview",
+  onPanelModeChange,
+  controlPanel,
+  refreshMinutes = 5,
   onCollapse,
   refreshKey,
   refreshing,
 }: {
   data: IslandData
-  connectionSwitcher?: React.ReactNode
+  connectionSwitcher?: ReactNode
+  connectionControl?: IslandConnectionControl
   connectionMenuOpen?: boolean
+  onConnectionMenuOpenChange?: (open: boolean) => void
+  panelMode?: "overview" | "controls"
+  onPanelModeChange?: (mode: "overview" | "controls") => void
+  controlPanel?: ReactNode
+  refreshMinutes?: number
   onCollapse?: () => void
   refreshKey?: number
   refreshing?: boolean
 }) {
   const sessionTotal = data.sessions?.length ?? 0
-  // 统一订阅条（批 6）：所有平台走同一条 quotas 渲染管道
   const showQuotas = data.kind === "auth" || (data.quotas?.length ?? 0) > 0
   const quotaRows = quotaRowsFor(data.platform, data.quotas)
+  const footnoteItems = [
+    showQuotas && data.quotaMessage,
+    data.localMetrics?.message,
+    !showQuotas && !data.localMetrics && data.apiMessage,
+    data.todayTokenNote,
+    data.sourceText,
+  ].filter(Boolean) as string[]
+  const footnoteCompact = footnoteItems.join(" · ")
+  const footnoteFull = footnoteItems.join("\n")
+
   return (
-    <Shell onDoubleClick={onCollapse} minHeight={connectionMenuOpen ? 240 : undefined} refreshKey={refreshKey} refreshing={refreshing}>
-      <div className="flex w-full items-center justify-between">
-        <PlatformHead data={data} />
-        {connectionSwitcher ?? <LazyConnectionSwitcher />}
-      </div>
-
-      <Divider />
-
-      {data.unregisteredLocal ? (
-        <div className="flex flex-col gap-2">
-          <p className="text-[11px] leading-relaxed text-text-secondary">
-            检测到{data.unregisteredLocal.sourceAgent ? ` ${data.unregisteredLocal.sourceAgent} ` : "本机"}当前生效凭证{" "}
-            <code className="font-mono text-warn">{data.unregisteredLocal.masked}</code>{" "}
-            尚未收录，已隐藏旧账号额度以防误导。
-          </p>
-          {data.enrollNotice?.tone === "err" && (
-            <p className="text-[11px] leading-relaxed text-danger">{data.enrollNotice.text}</p>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            {data.onEnrollLocal && (
-              <button
-                type="button"
-                disabled={Boolean(data.enrollingLocal)}
-                onDoubleClick={(e) => e.stopPropagation()}
-                onClick={() => data.onEnrollLocal?.()}
-                className="rounded-[8px] bg-warn-soft px-2.5 py-1 text-[11px] font-medium text-warn transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                {data.enrollingLocal ? "正在收录…" : "一键收录到账号管理"}
-              </button>
-            )}
-            {data.onDismissUnregistered && (
-              <button
-                type="button"
-                onDoubleClick={(e) => e.stopPropagation()}
-                onClick={() => data.onDismissUnregistered?.()}
-                className="rounded-[8px] border px-2.5 py-1 text-[11px] text-text-tertiary transition-colors hover:text-text-primary"
-              >
-                暂不收录
-              </button>
-            )}
-            {isTauri && (
-              <button
-                type="button"
-                onDoubleClick={(e) => e.stopPropagation()}
-                onClick={() => void api.openMainSection("connections").catch(() => {})}
-                className="rounded-[8px] border px-2.5 py-1 text-[11px] text-text-secondary transition-colors hover:text-text-primary"
-              >
-                供应商页 →
-              </button>
-            )}
+    <Shell onDoubleClick={onCollapse} refreshKey={refreshKey} refreshing={refreshing}>
+      {panelMode === "controls" && controlPanel ? (
+        controlPanel
+      ) : (
+        <>
+          <div className="flex w-full items-center gap-2">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <PlatformHead data={data} />
+              {data.status && (
+                <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--pn-capsule-text-2)]">
+                  <StatusDot tone={data.status.tone} />
+                  <span className="truncate">{data.status.label}</span>
+                </div>
+              )}
+            </div>
+            <div className="cap-hd-actions">
+              {connectionControl ? (
+                <IslandConnectionTrigger
+                  open={connectionMenuOpen}
+                  followActive={connectionControl.followActive}
+                  canFollowActive={Boolean(connectionControl.onSelectFollowActive)}
+                  loading={connectionControl.loading}
+                  onToggle={() => onConnectionMenuOpenChange?.(!connectionMenuOpen)}
+                />
+              ) : (
+                connectionSwitcher
+              )}
+              {controlPanel && (
+                <button
+                  type="button"
+                  aria-label="窗口控制"
+                  title="窗口控制（也可右键卡片直达）"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onConnectionMenuOpenChange?.(false)
+                    onPanelModeChange?.("controls")
+                  }}
+                  className="cap-gear-btn"
+                >
+                  <Icon name="sliders" size="xs" />
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-      ) : data.localOnlyMode ? (
-        <div className="flex flex-col gap-1.5">
-          <p className="text-[11px] leading-relaxed text-text-secondary">
-            {data.localOnlyMode === "external_proxy"
-              ? "检测到当前由外部本机代理托管，已隐藏旧账号额度，仅显示本机实时统计。"
-              : "已忽略当前未收录凭证，仅显示本机实时统计（切换新凭证后会自动恢复提醒）。"}
-          </p>
-          {data.localOnlyMode === "ignored_unregistered" && data.onRestoreIgnoredUnregistered && (
-            <div>
-              <button
-                type="button"
-                onDoubleClick={(e) => e.stopPropagation()}
-                onClick={() => data.onRestoreIgnoredUnregistered?.()}
-                className="text-[11px] text-accent-blue hover:underline"
-              >
-                恢复收录提醒
-              </button>
+
+          {connectionMenuOpen && connectionControl && (
+            <IslandConnectionDrawer
+              {...connectionControl}
+              onClose={() => onConnectionMenuOpenChange?.(false)}
+            />
+          )}
+
+          {data.unregisteredLocal ? (
+            <div className="cls-bars-box">
+              <p className="text-[11px] leading-relaxed text-[var(--pn-capsule-text-2)]">
+                检测到{data.unregisteredLocal.sourceAgent ? ` ${data.unregisteredLocal.sourceAgent} ` : "本机"}当前生效凭证{" "}
+                <code className="font-mono text-[var(--pn-capsule-orange)]">{data.unregisteredLocal.masked}</code>{" "}
+                尚未收录，已隐藏旧账号额度以防误导。
+              </p>
+              {data.enrollNotice?.tone === "err" && (
+                <p className="text-[11px] leading-relaxed text-[var(--pn-capsule-red)]">{data.enrollNotice.text}</p>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {data.onEnrollLocal && (
+                  <button
+                    type="button"
+                    disabled={Boolean(data.enrollingLocal)}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onClick={() => data.onEnrollLocal?.()}
+                    className="cap-pill text-[var(--pn-capsule-cyan)] disabled:opacity-50"
+                  >
+                    {data.enrollingLocal ? "正在收录…" : "一键收录到账号管理"}
+                  </button>
+                )}
+                {data.onDismissUnregistered && (
+                  <button
+                    type="button"
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onClick={() => data.onDismissUnregistered?.()}
+                    className="cap-pill text-[var(--pn-capsule-text-3)]"
+                  >
+                    暂不收录
+                  </button>
+                )}
+                {isTauri && (
+                  <button
+                    type="button"
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onClick={() => void api.openMainSection("connections").catch(() => {})}
+                    className="cap-pill"
+                  >
+                    供应商页 →
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : data.localOnlyMode ? (
+            <div className="cls-bars-box">
+              <p className="text-[11px] leading-relaxed text-[var(--pn-capsule-text-2)]">
+                {data.localOnlyMode === "external_proxy"
+                  ? "检测到当前由外部本机代理托管，已隐藏旧账号额度，仅显示本机实时统计。"
+                  : "已忽略当前未收录凭证，仅显示本机实时统计（切换新凭证后会自动恢复提醒）。"}
+              </p>
+              {data.localOnlyMode === "ignored_unregistered" && data.onRestoreIgnoredUnregistered && (
+                <button
+                  type="button"
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  onClick={() => data.onRestoreIgnoredUnregistered?.()}
+                  className="cap-pill text-[var(--pn-capsule-cyan)]"
+                >
+                  恢复收录提醒
+                </button>
+              )}
+            </div>
+          ) : data.unavailable ? (
+            <div className="cls-bars-box">
+              <div className="flex items-center gap-1.5">
+                <StatusDot tone={data.unavailable.tone} />
+                <span className={cn("text-xs font-medium", data.unavailable.tone === "warn" ? "text-warn" : "text-danger")}>
+                  {data.unavailable.title}
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--pn-capsule-text-3)]">{data.unavailable.hint}</p>
+            </div>
+          ) : showQuotas ? (
+            <div className="cls-bars-box">
+              {quotaRows.slice(0, 2).map((q) => (
+                <ClassicQuotaBarRow key={q.key} quota={q} platform={data.platform} detailed />
+              ))}
+              {data.balanceText && (
+                <MetricRow label="网关余额" value={data.balanceText} hint={data.balanceTimeText} tone={data.balanceLevel === "empty" ? "empty" : "success"} />
+              )}
+            </div>
+          ) : data.localMetrics ? (
+            <div className="cls-bars-box">
+              <MetricRow label="本机今日 Token" value={data.localMetrics.token} />
+              <MetricRow label="今日上报积分" value={data.localMetrics.credits} />
+            </div>
+          ) : (
+            <div className="cls-bars-box">
+              <MetricRow label={data.apiToday?.tokenLabel ?? "今日 Token"} value={data.apiToday?.token} />
+              <MetricRow
+                label={data.apiToday?.costEstimated ? "本机费用（估算）" : "今日费用"}
+                value={data.apiToday?.cost}
+                tone={data.apiToday?.costEstimated ? "warn" : "default"}
+              />
+              {data.connectionLabel && <MetricRow label="连接" value={data.connectionLabel} />}
+              {data.balanceText && (
+                <MetricRow label="网关余额" value={data.balanceText} hint={data.balanceTimeText} tone={data.balanceLevel === "empty" ? "empty" : "success"} />
+              )}
             </div>
           )}
-        </div>
-      ) : data.unavailable ? (
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-1.5">
-            <StatusDot tone={data.unavailable.tone} />
-            <span
-              className={cn(
-                "text-xs font-medium",
-                data.unavailable.tone === "warn" ? "text-warn" : "text-danger",
-              )}
-            >
-              {data.unavailable.title}
-            </span>
+
+          {/* 3 格紧凑统计块 */}
+          <div className="cls-stat-grid">
+            <div className="cls-stat-cell">
+              <span className="text-[10px] text-[var(--pn-capsule-text-3)]">今日 Token</span>
+              <span className="tnum truncate font-mono text-xs font-bold text-[var(--pn-capsule-text)]">
+                {data.todayTokenText ?? data.apiToday?.token ?? data.localMetrics?.token ?? "—"}
+              </span>
+            </div>
+            <div className="cls-stat-cell">
+              <span className="text-[10px] text-[var(--pn-capsule-text-3)]">活跃会话</span>
+              <span className="tnum truncate font-mono text-xs font-bold text-[var(--pn-capsule-text)]">
+                {sessionTotal > 0 ? `${sessionTotal} 条` : "空闲"}
+              </span>
+            </div>
+            <div className="cls-stat-cell">
+              <span className="text-[10px] text-[var(--pn-capsule-text-3)]">刷新周期</span>
+              <span className="tnum truncate font-mono text-xs font-bold text-[var(--pn-capsule-text)]">
+                {refreshMinutes} 分钟
+              </span>
+            </div>
           </div>
-          <p className="text-[11px] text-text-tertiary">{data.unavailable.hint}</p>
-        </div>
-      ) : showQuotas ? (
-        <div className="flex w-full flex-col gap-2">
-          <div className="flex w-full items-center justify-between">
-            <span className="text-[11px] text-text-secondary">{data.kind === "auth" ? "官方订阅额度" : "套餐额度"}</span>
-            {data.status && (
-              <span className={cn("inline-flex items-center gap-[5px] whitespace-nowrap rounded-[8px] px-2 py-[3px] text-[11px] font-medium",
-                data.status.tone === "success" ? "bg-success-soft text-success-text" : data.status.tone === "warn" ? "bg-warn-soft text-warn" : "bg-danger-soft text-danger")}>
-                <StatusDot tone={data.status.tone} />
-                {data.status.label}
+
+          {sessionTotal > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex w-full items-center justify-between">
+                <span className="text-[11px] font-semibold text-[var(--pn-capsule-text-3)]">
+                  {data.sessionSectionTitle ?? `运行中的会话 · ${sessionTotal}`}
+                </span>
+                <AnimatedTokens tokens={data.deltaTokens} text={data.deltaText} countKey={data.deltaCountKey} />
+              </div>
+              <SessionList sessions={data.sessions!} showUnknownTag={data.sessionStatusUnknown} />
+            </div>
+          )}
+
+          {!data.unregisteredLocal && data.enrollNotice && (
+            <p className={cn("text-[10.5px] leading-relaxed", data.enrollNotice.tone === "warn" ? "text-warn" : "text-success-text")}>
+              {data.enrollNotice.text}
+            </p>
+          )}
+
+          <div className="cap-foot-compact">
+            <span className="cap-foot-note" title={footnoteFull || undefined}>
+              {footnoteCompact || "右键或点 ⚙ 翻切窗口控制面"}
+            </span>
+            {isTauri && (
+              <span className="cap-lnk shrink-0">
+                <button
+                  type="button"
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  onClick={() => void api.openMainUsage(data.platform, data.usageConnectionId ?? null).catch(() => {})}
+                >
+                  查看用量 →
+                </button>
               </span>
             )}
           </div>
-          {quotaRows.slice(0, 2).map((q) => <UsageRow key={q.key} quota={q} />)}
-          {(data.quotas?.length ?? 0) > 2 && (
-            <p className="text-[10px] text-text-tertiary">另有 {(data.quotas?.length ?? 0) - 2} 个额度窗口，请在主面板查看</p>
-          )}
-          {data.balanceText && <MetricRow label="网关余额" value={data.balanceText} hint={data.balanceTimeText} tone={data.balanceLevel === "empty" ? "empty" : "success"} />}
-          {data.quotaMessage && <p className="text-[10px] text-text-tertiary">{data.quotaMessage}</p>}
-        </div>
-      ) : data.localMetrics ? (
-        <div className="flex flex-col gap-2"><MetricRow label="本机今日 Token" value={data.localMetrics.token} /><MetricRow label="今日上报积分" value={data.localMetrics.credits} /><p className="text-[10px] text-text-tertiary">{data.localMetrics.message}</p></div>
-      ) : (
-        <div className="flex w-full flex-col gap-1.5">
-          <MetricRow label={data.apiToday?.tokenLabel ?? "今日 Token"} value={data.apiToday?.token} />
-          <MetricRow
-            label={data.apiToday?.costEstimated ? "本机费用（估算）" : "今日费用"}
-            value={data.apiToday?.cost}
-            tone={data.apiToday?.costEstimated ? "warn" : "default"}
-          />
-          {data.connectionLabel && <MetricRow label="连接" value={data.connectionLabel} />}
-          {data.balanceText && <MetricRow label="网关余额" value={data.balanceText} hint={data.balanceTimeText} tone={data.balanceLevel === "empty" ? "empty" : "success"} />}
-          {data.apiMessage && <p className="text-[10px] leading-relaxed text-text-tertiary">{data.apiMessage}</p>}
-        </div>
-      )}
-
-      {(sessionTotal > 0 || data.deltaTokens != null || (data.deltaCountKey != null && data.deltaPhase !== "idle")) && (
-        <>
-          <Divider />
-          <div className="flex w-full items-center justify-between">
-            <span className="text-xs font-medium text-text-primary">
-              {sessionTotal > 0 ? (data.sessionSectionTitle ?? `运行中的会话 · ${sessionTotal}`) : "本轮 Token"}
-            </span>
-            <AnimatedTokens tokens={data.deltaTokens} text={data.deltaText} countKey={data.deltaCountKey} />
-          </div>
-          {sessionTotal > 0 && <SessionList sessions={data.sessions!} showUnknownTag={data.sessionStatusUnknown} />}
         </>
       )}
-
-      {!data.unregisteredLocal && data.enrollNotice && (
-        <p className={cn("text-[10px] leading-relaxed", data.enrollNotice.tone === "warn" ? "text-warn" : "text-success-text")}>
-          {data.enrollNotice.text}
-        </p>
-      )}
-
-      {data.todayTokenText && (
-        <>
-          <Divider />
-          <MetricRow label="本地今日 Token" value={data.todayTokenText} hint={data.todayTokenNote} />
-        </>
-      )}
-
-      {data.sourceText && <SourceFooter text={data.sourceText} />}
     </Shell>
   )
 }

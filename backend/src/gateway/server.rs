@@ -33,6 +33,12 @@ pub(crate) fn router(deps: Arc<ProxyDeps>) -> Router {
         .route("/v1beta/models", get(gemini_models))
         .route("/v1beta/models/{*call}", post(gemini_generate))
         .route("/__jolu/claude-mcp/{token}", post(claude_mcp))
+        .route(
+            "/mcp/jolu/hub/{target}",
+            post(mcp_hub_post)
+                .get(crate::gateway::mcp_hub::handle_get)
+                .delete(crate::gateway::mcp_hub::handle_delete),
+        )
         .layer(axum::middleware::from_fn_with_state(deps.clone(), local_only))
         .layer(axum::extract::DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(deps)
@@ -73,6 +79,14 @@ async fn local_only(State(deps): State<Arc<ProxyDeps>>, request: axum::extract::
     if request.uri().path().starts_with(CLAUDE_MCP) {
         return next.run(request).await;
     }
+    let is_loopback_peer = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|ci| ci.0.ip().is_loopback())
+        .unwrap_or(true);
+    if request.uri().path().starts_with(MCP_HUB_PREFIX) && is_loopback_peer {
+        return next.run(request).await;
+    }
     let token = request.headers().get("authorization").and_then(|h| h.to_str().ok())
         .and_then(|h| h.split_once(' ')).filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer")).map(|(_, token)| token)
         .or_else(|| request.headers().get("x-api-key").and_then(|h| h.to_str().ok()))
@@ -111,6 +125,8 @@ enum GateFailure {
 
 /// Claude 订阅工具桥的路径前缀（见 `adapter::claude_bridge`）。
 const CLAUDE_MCP: &str = "/__jolu/claude-mcp/";
+/// 通用 MCP 汇聚路由路径前缀（见 `gateway::mcp_hub`）。
+const MCP_HUB_PREFIX: &str = "/mcp/jolu/hub/";
 
 /// 计费口径（对齐 magpie keyLimited 的豁免规则）：POST 请求计入命名 Key 的
 /// 当日请求数；读取类（GET 模型清单）与 Gemini countTokens 不计。
@@ -194,6 +210,29 @@ fn host_allowed(value: &str, allow_lan_ip: bool) -> bool {
 /// Claude 订阅工具桥的 MCP 端点（3.1，Streamable HTTP 的 POST）。
 async fn claude_mcp(axum::extract::Path(token): axum::extract::Path<String>, body: axum::body::Bytes) -> Response {
     crate::gateway::adapter::claude_mcp(&token, &body).await
+}
+
+/// 通用 MCP 网关汇聚端点（第二期，Streamable HTTP POST）。
+async fn mcp_hub_post(
+    State(deps): State<Arc<ProxyDeps>>,
+    axum::extract::Path(target): axum::extract::Path<String>,
+    request: Request,
+) -> Response {
+    let remote_caller = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|ci| !ci.0.ip().is_loopback())
+        .unwrap_or(false);
+    let body = match axum::body::to_bytes(request.into_body(), crate::gateway::mcp_hub::HUB_BODY_LIMIT + 1).await {
+        Ok(b) => b,
+        Err(_) => {
+            return error_json(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "MCP 汇聚请求体超过 4 MiB 上限",
+            );
+        }
+    };
+    crate::gateway::mcp_hub::handle_post(deps, target, remote_caller, body).await
 }
 
 /// JSON 响应。不启用 axum 的 json feature，手工拼装保持依赖面不变。
@@ -640,7 +679,7 @@ async fn serve(deps: Arc<ProxyDeps>, protocol: crate::gateway::wire::CallerProto
         let ctx = crate::gateway::js_hooks::RequestCtx {
             protocol: hook_protocol,
             path: path.clone(),
-            session: crate::gateway::wire::session_identity(agent.as_deref(), &headers, &body).map(|s| s.session_id),
+            session: crate::gateway::wire::routed_session_identity(agent.as_deref(), &headers, &body).map(|s| s.session_id),
             agent,
             subagent: headers.contains_key("x-claude-code-agent-id")
                 || headers.get("x-openai-subagent").and_then(|v| v.to_str().ok()) == Some("collab_spawn"),
@@ -679,7 +718,18 @@ async fn gemini_generate(
     };
     // 先留一份请求头：Agent 识别与流水记录要用，请求体读取会消费 request
     let client_key = request.extensions().get::<ClientKeyName>().map(|k| k.0.clone());
-    let headers = request.headers().clone();
+    let mut headers = request.headers().clone();
+    if !headers.contains_key("x-goog-api-key") {
+        if let Some(key) = request.uri().query().and_then(|q| {
+            url::form_urlencoded::parse(q.as_bytes())
+                .find(|(k, _)| k == "key")
+                .map(|(_, v)| v.into_owned())
+        }) {
+            if let Ok(val) = axum::http::HeaderValue::from_str(&key) {
+                headers.insert("x-goog-api-key", val);
+            }
+        }
+    }
     let body = match axum::body::to_bytes(request.into_body(), BODY_LIMIT).await {
         Ok(bytes) => bytes,
         Err(error) => {

@@ -146,7 +146,7 @@ pub(crate) fn seal(id: &str, credential: &Credential) -> Result<String, String> 
     Ok(format!("{PREFIX}{}", STANDARD.encode(protected)))
 }
 
-pub(crate) fn refresh_bound(conn: &Connection, id: &str, platform: &str, old: &str, next: &Credential) -> Result<(), String> {
+pub(crate) fn refresh_bound_sealed(conn: &Connection, id: &str, platform: &str, old: &str, next: &Credential) -> Result<String, String> {
     let previous = load(id, platform, old)?;
     if next.platform() != platform || previous.edition() != next.edition()
         || previous.identity().is_none() || previous.identity() != next.identity() {
@@ -156,7 +156,11 @@ pub(crate) fn refresh_bound(conn: &Connection, id: &str, platform: &str, old: &s
     let changed = conn.execute("UPDATE connections SET secret=?3,masked='已加密保存' WHERE id=?1 AND platform=?2 AND kind='auth' AND secret=?4",
         params![id, platform, sealed, old]).map_err(|_| "无法保存刷新后的授权")?;
     if changed != 1 { return Err("账号授权已被更新，旧请求不会覆盖新登录".into()); }
-    Ok(())
+    Ok(sealed)
+}
+
+pub(crate) fn refresh_bound(conn: &Connection, id: &str, platform: &str, old: &str, next: &Credential) -> Result<(), String> {
+    refresh_bound_sealed(conn, id, platform, old, next).map(|_| ())
 }
 
 fn save(conn: &Connection, id: &str, _name: &str, credential: &Credential, detection: &LoginDetection) -> Result<String, String> {
@@ -246,7 +250,7 @@ pub(crate) fn save_croli_imported(
 fn supported(platform: &str, edition: &str) -> bool {
     // zcode 的 "default" 兼容不带版本的前端调用（按 BigModel 处理）；"bigmodel" / "zai"
     // 是双账号家族（providerCatalog 的 ZCode 国内版 / 国际版），begin_family 已归一化。
-    matches!((platform, edition), ("workbuddy", "cn" | "ai") | ("qoder"|"trae", "cn" | "global") | ("claude"|"codex"|"gemini"|"grok"|"opencode", "default") | ("zcode", "default" | "bigmodel" | "zai"))
+    matches!((platform, edition), ("workbuddy", "cn" | "ai") | ("qoder"|"trae", "cn" | "global") | ("claude"|"codex"|"gemini"|"grok"|"opencode"|"croli", "default") | ("zcode", "default" | "bigmodel" | "zai"))
 }
 /// 所有供应商的浏览器授权统一交给操作系统默认处理器，不指定浏览器或创建内嵌窗口。
 fn open_default_browser(app:&tauri::AppHandle,url:String)->Result<(),String> {
@@ -307,12 +311,17 @@ fn ready(attempt: &Shared, credential: Credential, state: QuotaState) {
                 Credential::Workbuddy { session, .. } => session.email.clone(),
                 Credential::Qoder { session, .. } => session.account.clone(),
                 Credential::Trae { session, .. } => session.account.clone(),
+                Credential::Croli { session } => crate::croli_quota::display_account_for(&session.user_id, session.account.as_deref()),
                 _ => return,
             };
             (None, account, Some(format!("账号身份已验证；额度查询：{reason}")))
         },
     };
     let account = credential.official_account().or_else(|| account.as_deref().and_then(safe_account))
+        .or_else(|| match &credential {
+            Credential::Croli { session } => crate::croli_quota::display_account_for(&session.user_id, session.account.as_deref()),
+            _ => None,
+        })
         .or_else(|| credential.account_label());
     if account.is_none() { fail(attempt, "官方未返回可识别账号，请重新授权"); return; }
     if let Ok(mut attempt) = attempt.lock() {
@@ -329,6 +338,7 @@ enum PendingLogin {
     Trae{edition:String,pending:crate::trae_browser_auth::Pending},
     Grok(crate::grok_browser_auth::Pending),
     Zcode(crate::zcode_browser_auth::Pending),
+    Croli(crate::croli_browser_auth::Pending),
     Cli(crate::cli_browser_auth::Pending),
 }
 impl PendingLogin {
@@ -346,13 +356,14 @@ impl PendingLogin {
             // ZCode 有两个账号家族：BigModel（智谱中国版）与 z.ai（国际版）。
             // edition 在这里当家族用；空值走 BigModel，保持历史行为不变。
             "zcode"=>crate::zcode_browser_auth::begin_family(if edition.trim().is_empty(){"bigmodel"}else{edition.trim()}).map(Self::Zcode),
+            "croli"=>crate::croli_browser_auth::begin().map(Self::Croli),
             "claude"|"codex"|"gemini"|"opencode"=>crate::cli_browser_auth::begin(platform).map(Self::Cli),
             _=>Err("该供应商没有可用的浏览器登录协议".into()),
         }
     }
     fn login_url(&self)->Option<&str>{match self {
         Self::Qoder{login_url,..}=>Some(login_url),Self::Workbuddy{pending,..}=>Some(&pending.login_url),Self::Trae{pending,..}=>Some(&pending.login_url),
-        Self::Grok(p)=>Some(&p.login_url),Self::Zcode(p)=>Some(&p.login_url),Self::Cli(_)=>None,
+        Self::Grok(p)=>Some(&p.login_url),Self::Zcode(p)=>Some(&p.login_url),Self::Croli(p)=>Some(&p.login_url),Self::Cli(_)=>None,
     }}
     fn user_code(&self)->Option<&str>{match self {Self::Grok(p)=>p.user_code.as_deref(),Self::Zcode(p)=>p.user_code.as_deref(),_=>None}}
     fn poll(&mut self)->Result<Option<Credential>,String>{match self {
@@ -361,6 +372,7 @@ impl PendingLogin {
         Self::Trae{edition,pending}=>Ok(crate::trae_browser_auth::poll(pending)?.map(|session|Credential::Trae{edition:edition.clone(),session})),
         Self::Grok(p)=>Ok(crate::grok_browser_auth::poll(p)?.map(|session|Credential::Grok{session})),
         Self::Zcode(p)=>Ok(crate::zcode_browser_auth::poll(p)?.map(|session|Credential::Zcode{session})),
+        Self::Croli(p)=>Ok(crate::croli_browser_auth::poll(p)?.map(|session|Credential::Croli{session})),
         Self::Cli(p)=>Ok(p.poll()?.map(|session|Credential::Cli{session})),
     }}
 }
@@ -733,7 +745,7 @@ mod tests {
         assert!(supported("workbuddy", "cn"));
         assert!(supported("qoder", "global"));
         assert!(!supported("workbuddy", "unknown"));
-        for platform in ["claude","codex","gemini","grok","opencode"] {assert!(supported(platform,"default"));assert!(!supported(platform,"cn"));}
+        for platform in ["claude","codex","gemini","grok","opencode","croli"] {assert!(supported(platform,"default"));assert!(!supported(platform,"cn"));}
         // ZCode 的 default 兼容旧调用（按 BigModel），bigmodel / zai 是双账号家族
         assert!(supported("zcode","default"));assert!(supported("zcode","bigmodel"));assert!(supported("zcode","zai"));assert!(!supported("zcode","cn"));
         for platform in ["qoder","trae"] {assert!(supported(platform,"cn"));assert!(supported(platform,"global"));assert!(!supported(platform,"ai"));}

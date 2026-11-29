@@ -5,8 +5,13 @@ import {
   mcpApi,
   type McpAgentMetaDto,
   type McpDiffPlanDto,
+  type McpHubMode,
+  type McpHubStateDto,
+  type McpProjectEntryDto,
+  type McpScope,
   type McpServerInputDto,
   type McpServerViewDto,
+  type McpToolInfoDto,
   type McpTransport,
 } from "@/lib/mcpApi"
 import {
@@ -15,14 +20,17 @@ import {
   looksLikePlaintextSecret,
   mcpAgentDotClass,
   mcpAgentLabel,
+  mcpScopeSummary,
   mcpTransportLabel,
   parseArgsInput,
   suggestEnvVarName,
 } from "@/lib/mcpManager"
+import { convertDraftSecretsToEnvRefs, parseMcpPaste, type ParsedMcpDraft } from "@/lib/mcpPasteParser"
 import { useToast } from "@/components/ui/Toast"
 import { Icon, type IconName } from "@/icons"
 import { DURATION, EASE, Presence, m } from "@/motion"
 import { Button, ConfirmDialog, IconButton, Input, StatusPill, Switch, Tabs } from "@/ui"
+import { McpScopeToolsTab } from "./McpScopeToolsTab"
 
 interface KvPair {
   id: number
@@ -30,7 +38,7 @@ interface KvPair {
   value: string
 }
 
-type DrawerTab = "config" | "diff"
+export type DrawerTab = "config" | "scope" | "diff"
 
 function toPairs(record: Record<string, string>): KvPair[] {
   return Object.entries(record).map(([key, value], idx) => ({ id: idx + 1, key, value }))
@@ -57,15 +65,21 @@ function serverIcon(server: McpServerViewDto | null, transport: McpTransport): {
  */
 export function McpDetailDrawer({
   open,
+  initialTab = "config",
   server,
   agents,
+  projects,
+  hub,
   backupDir,
   onClose,
   onChanged,
 }: {
   open: boolean
+  initialTab?: DrawerTab
   server: McpServerViewDto | null
   agents: readonly McpAgentMetaDto[]
+  projects: readonly McpProjectEntryDto[]
+  hub: McpHubStateDto | null
   backupDir: string
   onClose: () => void
   onChanged: () => void
@@ -74,7 +88,7 @@ export function McpDetailDrawer({
   const isNew = server === null
   const isBuiltin = server?.builtin ?? false
 
-  const [tab, setTab] = useState<DrawerTab>("config")
+  const [tab, setTab] = useState<DrawerTab>(initialTab)
   const [name, setName] = useState("")
   const [transport, setTransport] = useState<McpTransport>("stdio")
   const [command, setCommand] = useState("")
@@ -86,6 +100,11 @@ export function McpDetailDrawer({
   const [envPairs, setEnvPairs] = useState<KvPair[]>([])
   const [headerPairs, setHeaderPairs] = useState<KvPair[]>([])
   const [selectedAgents, setSelectedAgents] = useState<Set<string>>(new Set())
+  const [scope, setScope] = useState<McpScope>("global")
+  const [projectDirs, setProjectDirs] = useState<string[]>([])
+  const [hubMode, setHubMode] = useState<McpHubMode>("auto")
+  const [disabledTools, setDisabledTools] = useState<string[]>([])
+  const [tools, setTools] = useState<McpToolInfoDto[]>([])
   const [nextPairId, setNextPairId] = useState(100)
 
   const [diffPlan, setDiffPlan] = useState<McpDiffPlanDto | null>(null)
@@ -95,11 +114,22 @@ export function McpDetailDrawer({
   const [resolving, setResolving] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
+  const [pasteOpen, setPasteOpen] = useState(false)
+  const [pasteText, setPasteText] = useState("")
+  const [pasteError, setPasteError] = useState<string | null>(null)
+  const [parsedDrafts, setParsedDrafts] = useState<ParsedMcpDraft[]>([])
+  const [activeDraftIdx, setActiveDraftIdx] = useState(0)
+
   useEffect(() => {
     if (!open) return
-    setTab("config")
+    setTab(initialTab)
     setConfirmDelete(false)
     setDiffError(null)
+    setPasteOpen(false)
+    setPasteText("")
+    setPasteError(null)
+    setParsedDrafts([])
+    setActiveDraftIdx(0)
     if (server) {
       setName(server.name)
       setTransport(server.transport)
@@ -112,6 +142,11 @@ export function McpDetailDrawer({
       setEnvPairs(toPairs(server.env))
       setHeaderPairs(toPairs(server.headers))
       setSelectedAgents(new Set(server.targets.filter((t) => t.selected).map((t) => t.agent)))
+      setScope(server.scope)
+      setProjectDirs([...server.project_dirs])
+      setHubMode(server.hub_mode)
+      setDisabledTools([...server.disabled_tools])
+      setTools([...server.cached_tools])
     } else {
       setName("")
       setTransport("stdio")
@@ -124,8 +159,13 @@ export function McpDetailDrawer({
       setEnvPairs([])
       setHeaderPairs([])
       setSelectedAgents(new Set(["claude-code"]))
+      setScope("global")
+      setProjectDirs([])
+      setHubMode("auto")
+      setDisabledTools([])
+      setTools([])
     }
-  }, [open, server])
+  }, [open, server, initialTab])
 
   useEffect(() => {
     if (!open) return
@@ -177,12 +217,17 @@ export function McpDetailDrawer({
       enabled,
       note: note.trim(),
       targets: [...selectedAgents],
+      scope,
+      project_dirs: scope === "project" ? projectDirs : [],
+      hub_mode: hubMode,
+      disabled_tools: disabledTools,
     }),
-    [name, transport, command, parsedArgs, cwd, envRecord, url, headerRecord, enabled, note, selectedAgents],
+    [name, transport, command, parsedArgs, cwd, envRecord, url, headerRecord, enabled, note, selectedAgents, scope, projectDirs, hubMode, disabledTools],
   )
 
   const formReady = useMemo(() => {
     if (!draftInput.name || plaintextErrors.length > 0) return false
+    if (draftInput.scope === "project" && draftInput.project_dirs.length === 0) return false
     if (isBuiltin) return true
     if (draftInput.transport === "stdio") return draftInput.command.length > 0
     return /^https?:\/\//i.test(draftInput.url)
@@ -245,6 +290,72 @@ export function McpDetailDrawer({
   const removePair = (kind: "env" | "header", id: number) => {
     const setter = kind === "env" ? setEnvPairs : setHeaderPairs
     setter((list) => list.filter((p) => p.id !== id))
+  }
+
+  const applyParsedDraft = (draft: ParsedMcpDraft) => {
+    if (isNew && draft.name) setName(draft.name)
+    setTransport(draft.transport)
+    if (draft.transport === "stdio") {
+      setCommand(draft.command)
+      setArgsText(formatArgsInput(draft.args))
+      setCwd(draft.cwd)
+      setEnvPairs(toPairs(draft.env))
+      setUrl("")
+      setHeaderPairs([])
+    } else {
+      setUrl(draft.url)
+      setHeaderPairs(toPairs(draft.headers))
+      setCommand("")
+      setArgsText("")
+      setCwd("")
+      setEnvPairs([])
+    }
+    setNextPairId((n) => n + 20)
+  }
+
+  const runSmartParse = (raw: string, silentOnFail = false): boolean => {
+    const res = parseMcpPaste(raw)
+    if (!res.ok) {
+      if (!silentOnFail) setPasteError(res.error)
+      setParsedDrafts([])
+      return false
+    }
+    setPasteError(null)
+    setParsedDrafts(res.drafts)
+    setActiveDraftIdx(0)
+    const first = res.drafts[0]
+    applyParsedDraft(first)
+    const label = first.name || (first.transport === "stdio" ? first.command : first.url)
+    toast.success(
+      res.drafts.length > 1 ? `已识别 ${res.drafts.length} 个配置，已填入「${label}」` : `已自动识别并填入「${label}」`,
+      first.plaintextKeys.length > 0
+        ? `检测到 ${first.plaintextKeys.length} 处明文或占位密钥，请转为 \${变量名} 引用`
+        : first.transport === "stdio"
+          ? "已拆分启动命令、参数与环境变量"
+          : `已识别为远程 ${first.transport.toUpperCase()} 配置`,
+    )
+    if (res.drafts.length === 1 && first.plaintextKeys.length === 0) {
+      setPasteOpen(false)
+    } else {
+      setPasteOpen(true)
+    }
+    return true
+  }
+
+  const handleClipboardRecognize = async () => {
+    try {
+      const text = await navigator.clipboard.readText()
+      if (!text.trim()) {
+        setPasteOpen(true)
+        setPasteError("剪贴板为空，请直接在下方粘贴官方 JSON 配置")
+        return
+      }
+      setPasteText(text)
+      if (!runSmartParse(text)) setPasteOpen(true)
+    } catch {
+      setPasteOpen(true)
+      setPasteError("未能自动读取剪贴板，请直接按 Ctrl+V 粘贴到下方文本框")
+    }
   }
 
   const handleSave = async () => {
@@ -318,6 +429,16 @@ export function McpDetailDrawer({
   const iconMeta = serverIcon(server, transport)
   const writeCount = diffPlan?.write_count ?? 0
   const changedAgentNames = (diffPlan?.changes ?? []).map((c) => mcpAgentLabel(c.agent))
+  const scopeMeta = mcpScopeSummary({ scope, project_dirs: projectDirs })
+  const hubEnabled = hub?.enabled ?? false
+  const hubAgentIds = useMemo(
+    () => new Set((hub?.agents ?? []).filter((a) => a.enabled).map((a) => a.agent)),
+    [hub],
+  )
+  const enabledToolsCount = tools.length > 0
+    ? Math.max(0, tools.length - disabledTools.filter((d) => tools.some((t) => t.name === d)).length)
+    : 0
+  const scopeTabLabel = tools.length > 0 ? `范围与子工具 (${enabledToolsCount}/${tools.length})` : "范围与子工具"
 
   const drawerContent = (
     <Presence>
@@ -352,16 +473,16 @@ export function McpDetailDrawer({
                       <h2 className="truncate text-[16px] font-bold text-jn-text">
                         {isNew ? "添加 MCP 工具" : server.name}
                       </h2>
-                      <StatusPill tone={transport === "stdio" ? "neutral" : "info"}>
-                        {mcpTransportLabel({ builtin: isBuiltin, transport })}
+                      <StatusPill tone={scopeMeta.isProject ? "info" : transport === "stdio" ? "neutral" : "info"}>
+                        {scopeMeta.isProject ? scopeMeta.label : mcpTransportLabel({ builtin: isBuiltin, transport })}
                       </StatusPill>
                     </div>
                     <p className="truncate text-[11.5px] text-jn-text-3">
                       {isNew
-                        ? "一处配置，按勾选分发至本机全局配置"
+                        ? "一处配置，支持全局 / 项目分发与网关汇聚"
                         : tab === "diff"
-                          ? `即将同步 ${writeCount} 个全局配置文件`
-                          : server.note || "全局 MCP 配置条目"}
+                          ? `即将同步 ${writeCount} 个配置文件`
+                          : server.note || "MCP 配置条目"}
                     </p>
                   </div>
                 </div>
@@ -377,7 +498,8 @@ export function McpDetailDrawer({
                   value={tab}
                   onChange={setTab}
                   items={[
-                    { key: "config", label: "配置与分发" },
+                    { key: "config", label: "连接与分发" },
+                    { key: "scope", label: scopeTabLabel },
                     { key: "diff", label: `改动预览 (${writeCount})` },
                   ]}
                 />
@@ -388,6 +510,113 @@ export function McpDetailDrawer({
             <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-[22px] py-4">
               {tab === "config" ? (
                 <>
+                  {/* 快速粘贴识别官方 JSON / 命令（仅非内置条目显示） */}
+                  {!isBuiltin && (
+                    <section className="flex flex-col gap-2.5 rounded-[16px] bg-jn-well px-4 py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Icon name="file" size="sm" className="shrink-0 text-jn-primary-ink" />
+                          <div className="flex min-w-0 flex-col">
+                            <span className="text-xs font-semibold text-jn-text">粘贴官方 JSON 快速填入</span>
+                            <span className="truncate text-[11px] text-jn-text-3">支持 mcpServers JSON、单条对象或 claude mcp add 命令</span>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Button kind="soft" size="sm" icon="copy" onClick={() => void handleClipboardRecognize()}>
+                            剪贴板识别
+                          </Button>
+                          <Button
+                            kind="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setPasteOpen((v) => !v)
+                              setPasteError(null)
+                            }}
+                          >
+                            {pasteOpen ? "收起" : "粘贴框"}
+                          </Button>
+                        </div>
+                      </div>
+
+                      {pasteOpen && (
+                        <div className="flex flex-col gap-2">
+                          <textarea
+                            rows={4}
+                            value={pasteText}
+                            onChange={(e) => {
+                              setPasteText(e.target.value)
+                              if (pasteError) setPasteError(null)
+                            }}
+                            onPaste={(e) => {
+                              const pasted = e.clipboardData.getData("text")
+                              if (pasted.trim()) {
+                                e.preventDefault()
+                                setPasteText(pasted)
+                                runSmartParse(pasted)
+                              }
+                            }}
+                            placeholder={'直接 Ctrl+V 粘贴即可自动识别，例如：\n{"mcpServers":{"context7":{"command":"npx","args":["-y","@upstash/context7-mcp"]}}}'}
+                            aria-label="粘贴 MCP JSON 配置"
+                            className="w-full resize-none rounded-[12px] border border-jn-line bg-jn-surface p-2.5 font-mono text-[11.5px] leading-relaxed text-jn-text placeholder:text-jn-text-3 focus:border-jn-primary focus:outline-none"
+                          />
+                          {pasteError && (
+                            <span className="text-[11px] text-jn-danger">{pasteError}</span>
+                          )}
+                          {parsedDrafts.length > 1 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[11px] text-jn-text-3">检测到 {parsedDrafts.length} 条，点击切换：</span>
+                              {parsedDrafts.map((d, idx) => (
+                                <button
+                                  key={`${d.name}-${idx}`}
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveDraftIdx(idx)
+                                    applyParsedDraft(d)
+                                  }}
+                                  className={cn(
+                                    "rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold transition-colors",
+                                    idx === activeDraftIdx
+                                      ? "bg-jn-primary text-jn-on-primary"
+                                      : "bg-jn-surface text-jn-text-2 hover:text-jn-text",
+                                  )}
+                                >
+                                  {d.name || `条目 ${idx + 1}`}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          <div className="flex items-center justify-between gap-2">
+                            {parsedDrafts[activeDraftIdx]?.plaintextKeys.length ? (
+                              <Button
+                                kind="soft"
+                                size="sm"
+                                onClick={() => {
+                                  const fixed = convertDraftSecretsToEnvRefs(parsedDrafts[activeDraftIdx])
+                                  setParsedDrafts((list) => list.map((item, i) => (i === activeDraftIdx ? fixed : item)))
+                                  applyParsedDraft(fixed)
+                                  if (parsedDrafts.length === 1) setPasteOpen(false)
+                                  toast.success("已转为环境变量引用", "请在系统环境变量中配置对应真实密钥")
+                                }}
+                              >
+                                一键转为 {"${变量}"} 引用
+                              </Button>
+                            ) : (
+                              <span className="text-[11px] text-jn-text-3">粘贴后自动拆分并填入下方表单</span>
+                            )}
+                            <Button
+                              kind="primary"
+                              size="sm"
+                              disabled={!pasteText.trim()}
+                              onClick={() => runSmartParse(pasteText)}
+                            >
+                              识别并填入
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </section>
+                  )}
+
                   {/* 分组 1：连接配置 */}
                   <section className="flex flex-col gap-3 rounded-[18px] bg-jn-well p-4">
                     <div className="flex items-center justify-between gap-2">
@@ -424,7 +653,15 @@ export function McpDetailDrawer({
                           size="md"
                           value={name}
                           onChange={(e) => setName(e.target.value)}
-                          placeholder="例如 context7、playwright、postgres-readonly"
+                          onPaste={(e) => {
+                            const text = e.clipboardData.getData("text").trim()
+                            if (text.startsWith("{") || text.startsWith('"') || text.startsWith("```") || text.startsWith("claude mcp add")) {
+                              e.preventDefault()
+                              setPasteText(text)
+                              runSmartParse(text)
+                            }
+                          }}
+                          placeholder="例如 context7、playwright（也可直接粘贴官方 JSON）"
                           className="bg-jn-surface font-mono text-xs"
                         />
                       </div>
@@ -563,16 +800,19 @@ export function McpDetailDrawer({
                   <section className="flex flex-col gap-2.5 rounded-[18px] bg-jn-well p-4">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[13px] font-semibold text-jn-text">分发到 Agent</span>
-                      <span className="text-[11.5px] font-medium text-jn-text-3">已选 {selectedAgents.size} / {agents.length} · 全局生效</span>
+                      <span className="text-[11.5px] font-medium text-jn-text-3">
+                        已选 {selectedAgents.size} / {agents.length} · {scopeMeta.isProject ? scopeMeta.label : "全局生效"}
+                      </span>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       {agents.map((agent) => {
                         const checked = selectedAgents.has(agent.id)
-                        const envBlocked = usesEnvRefs && !agent.supports_env_refs
-                        const sseBlocked = transport === "sse" && !agent.supports_sse
+                        const viaHub = hubEnabled && hubMode === "auto" && hubAgentIds.has(agent.id)
+                        const envBlocked = !viaHub && usesEnvRefs && !agent.supports_env_refs
+                        const sseBlocked = !viaHub && transport === "sse" && !agent.supports_sse
                         const blocked = envBlocked || sseBlocked
                         const liveTarget = targetByAgent.get(agent.id)
-                        const hasIssue = liveTarget?.status === "user_modified" || liveTarget?.status === "foreign_conflict"
+                        const hasIssue = !viaHub && (liveTarget?.status === "user_modified" || liveTarget?.status === "foreign_conflict")
                         return (
                           <button
                             key={agent.id}
@@ -629,12 +869,38 @@ export function McpDetailDrawer({
                           ? "正在计算写入改动…"
                           : writeCount > 0
                             ? `将更新 ${changedAgentNames.slice(0, 2).join("、")}${changedAgentNames.length > 2 ? ` 等 ${writeCount} 个` : ""}（写入前自动备份）`
-                            : "当前无配置文件改动"}
+                            : hubEnabled && hubMode === "auto"
+                              ? "汇聚模式热更新生效，无需重写配置文件"
+                              : "当前无配置文件改动"}
                       </span>
                     </span>
                     <span className="shrink-0 text-xs font-semibold text-jn-primary-ink">查看 Diff ›</span>
                   </button>
                 </>
+              ) : tab === "scope" ? (
+                <McpScopeToolsTab
+                  serverName={name.trim()}
+                  isNew={isNew}
+                  hubEnabled={hubEnabled}
+                  scope={scope}
+                  onScopeChange={(next) => {
+                    setScope(next)
+                    if (next === "project" && projectDirs.length === 0 && projects.length > 0) {
+                      setProjectDirs([projects[0].path])
+                    }
+                  }}
+                  projectDirs={projectDirs}
+                  onProjectDirsChange={setProjectDirs}
+                  knownProjects={projects}
+                  hubMode={hubMode}
+                  onHubModeChange={setHubMode}
+                  tools={tools}
+                  onToolsChange={setTools}
+                  disabledTools={disabledTools}
+                  onDisabledToolsChange={setDisabledTools}
+                  runtimeError={server?.runtime_error ?? null}
+                  onReload={onChanged}
+                />
               ) : (
                 /* 页签 2：改动预览 Diff（M-04） */
                 <>

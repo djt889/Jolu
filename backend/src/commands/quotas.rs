@@ -103,6 +103,55 @@ pub(crate) fn cached_zcode_connection_quota(
     cached_native_quota(cache, ZCODE_CONNECTION_CACHE_KEY.to_string(), refresh, identity, query)
 }
 
+async fn croli_browser_quota(
+    app: tauri::AppHandle,
+    pool: Arc<Mutex<rusqlite::Connection>>,
+    id: String,
+    force: Refresh,
+) -> Result<quota::QuotaState, String> {
+    let _guard = crate::gateway::subscription::lock(&id).await;
+    let lookup_fresh = id.clone();
+    let Some(fresh) = with_database(pool.clone(), move |conn| {
+        connections::query_creds(conn, &lookup_fresh)
+    }).await? else {
+        return Ok(quota::QuotaState::Failed { reason: "连接不存在".into() });
+    };
+    let mut expected = fresh.clone();
+    let sealed_old = fresh.secret.clone().unwrap_or_default();
+    let cache_id = id.clone();
+    let (state, refreshed) = tauri::async_runtime::spawn_blocking(move || {
+        match provider_browser_auth::load(&cache_id, &fresh.platform, &sealed_old) {
+            Ok(provider_browser_auth::Credential::Croli { session }) => {
+                let mut next_session = None;
+                let state = cached_query(&QUOTA_CACHE, cache_id, force, quota_cache_outcome, || {
+                    let (qs, updated) = crate::croli_quota::authorized_quota_with_refresh(&session);
+                    next_session = updated;
+                    qs
+                });
+                (state, next_session)
+            }
+            Ok(_) => (quota::QuotaState::Unauthorized { reason: "Croli 授权类型不匹配".into() }, None),
+            Err(reason) => (quota::QuotaState::Unauthorized { reason }, None),
+        }
+    }).await.map_err(|_| "浏览器账号查询异常")?;
+    if let Some(next_session) = refreshed {
+        let save_id = id.clone();
+        let old_secret = expected.secret.clone().unwrap_or_default();
+        if let Ok(new_sealed) = with_database(pool.clone(), move |conn| {
+            provider_browser_auth::refresh_bound_sealed(
+                conn,
+                &save_id,
+                "croli",
+                &old_secret,
+                &provider_browser_auth::Credential::Croli { session: next_session },
+            )
+        }).await {
+            expected.secret = Some(new_sealed);
+        }
+    }
+    finish_quota_query(app, pool, id, expected, state).await
+}
+
 /// 查某个连接的额度。
 ///
 /// 路由规则：填了 `base_url` 时先按域名识别编程套餐供应商（智谱/Kimi/MiniMax/
@@ -123,6 +172,9 @@ pub(crate) async fn connection_quota(app: tauri::AppHandle, db: State<'_, Db>, i
     if c.kind == "auth" && provider_browser_auth::is_browser(c.secret.as_deref()) {
         if validation::isolated() {
             return Ok(quota::QuotaState::Unauthorized { reason: "隔离验收不读取浏览器真实授权".into() });
+        }
+        if c.platform == "croli" {
+            return croli_browser_quota(app, pool, id, force).await;
         }
         let cache_id = id.clone();
         let state = tauri::async_runtime::spawn_blocking(move || {

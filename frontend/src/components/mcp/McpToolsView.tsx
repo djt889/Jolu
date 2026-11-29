@@ -9,8 +9,10 @@ import {
   filterMcpServers,
   hasMcpFilters,
   mcpRowStatus,
+  mcpScopeSummary,
   mcpStats,
   mcpTargetSummary,
+  mcpToolsSummary,
   mcpTransportLabel,
   type McpFilters,
 } from "@/lib/mcpManager"
@@ -19,8 +21,10 @@ import { MenuFilter } from "@/components/usage/usageControls"
 import { LoadingSurface } from "@/components/ui/LoadingSurface"
 import { Icon, type IconName } from "@/icons"
 import { Button, IconButton, Input, PageActions, StatusPill, Switch } from "@/ui"
-import { McpDetailDrawer } from "./McpDetailDrawer"
+import { McpDetailDrawer, type DrawerTab } from "./McpDetailDrawer"
+import { McpHubModal } from "./McpHubModal"
 import { McpImportDialog } from "./McpImportDialog"
+import { McpProjectDialog } from "./McpProjectDialog"
 
 function rowIcon(server: McpServerViewDto): { name: IconName; tone: string } {
   if (server.builtin) return { name: "search", tone: "bg-jn-primary-soft text-jn-primary-ink" }
@@ -31,9 +35,8 @@ function rowIcon(server: McpServerViewDto): { name: IconName; tone: string } {
 }
 
 /**
- * 扩展与工具 · MCP 工具主视图（M-01 / M-04）：
- * 与 Skills 管理同款的极简视觉节奏——1 行筛选 + 3 张汇总卡 + 1 张清爽列表，
- * 复杂配置、8 Agent 分发与 Diff 预览全部收进右侧浮层抽屉。
+ * 扩展与工具 · MCP 工具主视图（M-01 / M-04 / M-05 / M-07）：
+ * 1 行筛选 + 克制的网关汇聚控制条 + 3 张汇总卡 + 1 张清爽列表。
  */
 export function McpToolsView({ active }: { active: boolean }) {
   const toast = useToast()
@@ -43,10 +46,15 @@ export function McpToolsView({ active }: { active: boolean }) {
   const [error, setError] = useState<string | null>(null)
   const [filters, setFilters] = useState<McpFilters>(EMPTY_MCP_FILTERS)
   const [busyToggle, setBusyToggle] = useState<Set<string>>(new Set())
+  const [hubBusy, setHubBusy] = useState(false)
+  const [startingGw, setStartingGw] = useState(false)
 
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>("config")
   const [editingName, setEditingName] = useState<string | null>(null)
   const [importOpen, setImportOpen] = useState(false)
+  const [hubModalOpen, setHubModalOpen] = useState(false)
+  const [projectDialogOpen, setProjectDialogOpen] = useState(false)
 
   const load = useCallback((silent = false) => {
     if (!silent) setRefreshing(true)
@@ -85,6 +93,8 @@ export function McpToolsView({ active }: { active: boolean }) {
 
   const servers = useMemo(() => data?.servers ?? [], [data])
   const agents = useMemo(() => data?.agents ?? [], [data])
+  const projects = useMemo(() => data?.projects ?? [], [data])
+  const hub = data?.hub ?? null
   const visible = useMemo(() => filterMcpServers(servers, filters), [servers, filters])
   const stats = useMemo(() => mcpStats(servers), [servers])
   const filtered = hasMcpFilters(filters)
@@ -94,18 +104,29 @@ export function McpToolsView({ active }: { active: boolean }) {
     [editingName, servers],
   )
 
+  const scopeOptions = useMemo(
+    () => [
+      { value: "all", label: "全部作用域" },
+      { value: "global", label: "仅全局" },
+      ...projects.map((p) => ({ value: p.path, label: `项目 · ${p.name}` })),
+    ],
+    [projects],
+  )
+
   const agentOptions = useMemo(
     () => [{ value: "all", label: "全部 Agent" }, ...agents.map((a) => ({ value: a.id, label: a.label }))],
     [agents],
   )
 
-  const openEdit = (server: McpServerViewDto) => {
+  const openEdit = (server: McpServerViewDto, tab: DrawerTab = "config") => {
     setEditingName(server.name)
+    setDrawerTab(tab)
     setDrawerOpen(true)
   }
 
   const openCreate = () => {
     setEditingName(null)
+    setDrawerTab("config")
     setDrawerOpen(true)
   }
 
@@ -133,8 +154,42 @@ export function McpToolsView({ active }: { active: boolean }) {
     }
   }
 
+  const handleToggleHub = async (nextEnabled: boolean) => {
+    setHubBusy(true)
+    try {
+      const res = await mcpApi.hubSet(nextEnabled)
+      toast.success(
+        nextEnabled ? "已开启网关汇聚（MCP Router）" : "已关闭网关汇聚并恢复直连",
+        nextEnabled
+          ? `已接入 ${res.hub.connected_agents} 个 Agent（改写前已自动备份）`
+          : "已移除汇聚入口并恢复各 MCP 直连配置（改写前已自动备份）",
+      )
+      load(true)
+    } catch (err) {
+      toast.danger(nextEnabled ? "开启汇聚失败" : "关闭汇聚失败", err instanceof Error ? err.message : String(err))
+    } finally {
+      setHubBusy(false)
+    }
+  }
+
+  const handleStartGateway = async () => {
+    setStartingGw(true)
+    try {
+      await mcpApi.startGateway()
+      toast.success("已启动模型路由网关", "网关汇聚 MCP 入口现已恢复可用")
+      load(true)
+    } catch (err) {
+      toast.danger("启动网关失败", err instanceof Error ? err.message : String(err))
+    } finally {
+      setStartingGw(false)
+    }
+  }
+
+  const hubEnabled = hub?.enabled ?? false
+  const hubOffline = hubEnabled && !(hub?.gateway_running ?? false)
+
   return (
-    <div className="flex w-full flex-col gap-3.5">
+    <div className="flex w-full flex-col gap-3">
       <PageActions active={active}>
         <Button kind="ghost" size="sm" icon="download" onClick={() => setImportOpen(true)}>
           从本机导入
@@ -146,6 +201,13 @@ export function McpToolsView({ active }: { active: boolean }) {
 
       {/* 工具条 */}
       <div className="flex flex-wrap items-center gap-2">
+        <MenuFilter
+          trailingChevron
+          label="作用域筛选"
+          value={filters.scope}
+          options={scopeOptions}
+          onChange={(v) => setFilters((f) => ({ ...f, scope: v }))}
+        />
         <MenuFilter
           trailingChevron
           label="Agent 筛选"
@@ -160,13 +222,13 @@ export function McpToolsView({ active }: { active: boolean }) {
           options={[...MCP_TRANSPORT_FILTER_OPTIONS]}
           onChange={(v) => setFilters((f) => ({ ...f, transport: v as McpFilters["transport"] }))}
         />
-        <div className="relative min-w-[200px] max-w-[300px] flex-1">
+        <div className="relative min-w-[190px] max-w-[280px] flex-1">
           <Input
             size="md"
             icon="search"
             value={filters.search}
             onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))}
-            placeholder="搜索名称、用途或目标 Agent"
+            placeholder="搜索名称、用途或子工具"
             aria-label="搜索 MCP 工具"
             className="bg-jn-surface shadow-jn-surface"
           />
@@ -182,6 +244,9 @@ export function McpToolsView({ active }: { active: boolean }) {
           )}
         </div>
         <span className="flex-1" />
+        <Button kind="ghost" size="sm" icon="openFolder" onClick={() => setProjectDialogOpen(true)}>
+          项目目录
+        </Button>
         <IconButton
           kind="surface"
           size="md"
@@ -192,6 +257,69 @@ export function McpToolsView({ active }: { active: boolean }) {
         />
       </div>
 
+      {/* 网关汇聚（MCP Router）控制条（M-05 / M-07 离线降级态） */}
+      {hub && (
+        <section
+          data-mcp-hub-bar
+          className={cn(
+            "flex flex-wrap items-center justify-between gap-3 rounded-[20px] border bg-jn-surface px-[18px] py-3 shadow-jn-surface transition-colors",
+            hubOffline ? "border-jn-warning" : "border-jn-line",
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              aria-hidden
+              className={cn(
+                "grid size-[38px] shrink-0 place-items-center rounded-[12px]",
+                hubOffline
+                  ? "bg-jn-warning-soft text-jn-warning"
+                  : hubEnabled
+                    ? "bg-jn-primary-soft text-jn-primary-ink"
+                    : "bg-jn-well text-jn-text-2",
+              )}
+            >
+              <Icon name={hubOffline ? "warning" : "navGateway"} size="md" />
+            </span>
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[13.5px] font-bold text-jn-text">网关汇聚（MCP Router）</span>
+                <StatusPill tone={!hubEnabled ? "muted" : hubOffline ? "warning" : "success"}>
+                  {!hubEnabled
+                    ? "未开启 · 默认直连"
+                    : hubOffline
+                      ? "网关未运行 · 汇聚暂不可用"
+                      : `运行中 · ${hub.running_processes} 个共享进程`}
+                </StatusPill>
+              </div>
+              <p className="truncate text-[11.5px] text-jn-text-3">
+                {hubOffline
+                  ? "模型路由网关已停止，已接入汇聚的 MCP 暂不可调用；可一键启动网关或切回直连"
+                  : hubEnabled
+                    ? "8 个 Agent 共用 1 个本地汇聚入口，改配置与屏蔽子工具秒生效；依赖目录的条目可保持直连"
+                    : "开启后多 Agent 共用同一后台进程，改配置、启停与单工具屏蔽秒生效，无需反复重写文件"}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2.5">
+            {hubOffline && (
+              <Button kind="primary" size="sm" icon="play" loading={startingGw} onClick={() => void handleStartGateway()}>
+                启动网关
+              </Button>
+            )}
+            <Button kind="ghost" size="sm" icon="sliders" onClick={() => setHubModalOpen(true)}>
+              接入状态 ({hubEnabled ? hub.connected_agents : agents.length})
+            </Button>
+            <Switch
+              checked={hubEnabled}
+              disabled={hubBusy}
+              aria-label="开启网关汇聚"
+              onChange={(next) => void handleToggleHub(next)}
+            />
+          </div>
+        </section>
+      )}
+
       {/* 3 张轻盈汇总卡 */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
         <McpStatCard
@@ -199,22 +327,38 @@ export function McpToolsView({ active }: { active: boolean }) {
           tone="neutral"
           value={data ? stats.total : null}
           label="已收录"
-          note={data ? `内置 ${stats.builtinCount} · 自定义 ${stats.customCount}` : "正在读取库内条目"}
+          note={data ? `全局 ${stats.globalCount} · 项目 ${stats.projectCount}` : "正在读取库内条目"}
         />
         <McpStatCard
-          icon="success"
+          icon={hubEnabled ? "navGateway" : "success"}
           tone="primary"
           value={data ? stats.enabledCount : null}
-          label="运行中"
-          note={data ? `已分发至 ${stats.syncedAgentsCount} 个 Agent` : "同步状态加载中"}
+          label="已启用"
+          note={
+            data
+              ? hubEnabled
+                ? `${stats.hubCount} 个汇聚共享 · ${stats.directCount} 个保持直连`
+                : `已分发至 ${stats.syncedAgentsCount} 个 Agent`
+              : "同步状态加载中"
+          }
         />
-        <McpStatCard
-          icon="warning"
-          tone={stats.attentionCount > 0 ? "warning" : "neutral"}
-          value={data ? stats.attentionCount : null}
-          label="待留意"
-          note={data ? stats.attentionNote : "正在核对配置哈希"}
-        />
+        {stats.attentionCount > 0 ? (
+          <McpStatCard
+            icon="warning"
+            tone="warning"
+            value={data ? stats.attentionCount : null}
+            label="待留意"
+            note={data ? stats.attentionNote : "正在核对配置哈希"}
+          />
+        ) : (
+          <McpStatCard
+            icon="sliders"
+            tone="info"
+            value={data ? stats.availableToolsCount : null}
+            label="可用子工具"
+            note={data ? (stats.blockedToolsCount > 0 ? `已屏蔽 ${stats.blockedToolsCount} 个高风险/冗余工具` : "在抽屉内可逐项拉取与屏蔽") : "读取中"}
+          />
+        )}
       </div>
 
       {error && (
@@ -231,11 +375,12 @@ export function McpToolsView({ active }: { active: boolean }) {
         <section className="flex flex-col gap-2 rounded-jn-card border border-jn-line bg-jn-surface px-[18px] pt-3.5 pb-4 shadow-jn-surface">
           <div className="hidden h-[30px] items-center gap-3 px-3 text-xs font-medium text-jn-text-3 md:flex">
             <span className="min-w-0 flex-1">MCP 工具</span>
-            <span className="w-[92px] shrink-0">连接方式</span>
-            <span className="w-[174px] shrink-0">同步目标</span>
-            <span className="w-[118px] shrink-0">状态</span>
-            <span className="w-[58px] shrink-0">启用</span>
-            <span className="w-[100px] shrink-0" />
+            <span className="w-[96px] shrink-0">生效范围</span>
+            <span className="w-[100px] shrink-0">{hubEnabled ? "接入方式" : "连接方式"}</span>
+            <span className="w-[138px] shrink-0">{hubEnabled ? "子工具" : "同步目标"}</span>
+            <span className="w-[112px] shrink-0">状态</span>
+            <span className="w-[56px] shrink-0">启用</span>
+            <span className="w-[88px] shrink-0" />
           </div>
 
           {visible.length === 0 ? (
@@ -263,15 +408,17 @@ export function McpToolsView({ active }: { active: boolean }) {
                 const alt = idx % 2 === 0
                 const iconMeta = rowIcon(server)
                 const status = mcpRowStatus(server)
+                const scopeInfo = mcpScopeSummary(server)
                 const targetInfo = mcpTargetSummary(server)
+                const toolsInfo = mcpToolsSummary(server)
                 const busy = busyToggle.has(server.name)
 
                 return (
                   <div
                     key={server.name}
-                    onClick={() => openEdit(server)}
+                    onClick={() => openEdit(server, "config")}
                     className={cn(
-                      "group flex min-h-[62px] cursor-pointer items-center gap-3 rounded-[16px] px-3 py-2 transition-colors",
+                      "group flex min-h-[60px] cursor-pointer items-center gap-3 rounded-[16px] px-3 py-2 transition-colors",
                       alt ? "bg-jn-well hover:bg-jn-well/80" : "bg-jn-surface hover:bg-jn-well/50",
                     )}
                   >
@@ -297,32 +444,62 @@ export function McpToolsView({ active }: { active: boolean }) {
                       </div>
                     </div>
 
-                    {/* 连接方式 */}
-                    <span className={cn("hidden w-[92px] shrink-0 text-[12.5px] font-medium md:inline", server.enabled ? "text-jn-text-2" : "text-jn-text-3")}>
-                      {mcpTransportLabel(server)}
-                    </span>
-
-                    {/* 同步目标 */}
-                    <div className="hidden w-[174px] shrink-0 items-center gap-1.5 md:flex">
-                      {targetInfo.dots.length > 0 && (
-                        <span className="flex items-center gap-1" aria-hidden>
-                          {targetInfo.dots.map((dotClass, i) => (
-                            <span key={i} className={cn("size-[7px] rounded-full", dotClass)} />
-                          ))}
-                        </span>
-                      )}
-                      <span className={cn("truncate text-xs font-medium", targetInfo.muted ? "text-jn-text-3" : "text-jn-text-2")}>
-                        {targetInfo.text}
+                    {/* 生效范围 */}
+                    <div className="hidden w-[96px] shrink-0 items-center gap-1 md:flex">
+                      {scopeInfo.isProject && <Icon name="folder" size="xs" className="shrink-0 text-jn-info" />}
+                      <span className={cn("truncate text-xs", scopeInfo.isProject ? "font-semibold text-jn-info" : "font-medium text-jn-text-2")}>
+                        {scopeInfo.label}
                       </span>
                     </div>
 
+                    {/* 接入方式 / 连接方式 */}
+                    <div className="hidden w-[100px] shrink-0 items-center gap-1.5 md:flex">
+                      {hubEnabled ? (
+                        <>
+                          <span
+                            aria-hidden
+                            className={cn("size-1.5 shrink-0 rounded-full", server.effective_mode === "hub" ? "bg-jn-primary" : "bg-jn-text-3")}
+                          />
+                          <span className={cn("truncate text-xs", server.effective_mode === "hub" ? "font-semibold text-jn-primary-ink" : "font-medium text-jn-text-2")}>
+                            {server.effective_mode === "hub" ? "网关汇聚" : "保持直连"}
+                          </span>
+                        </>
+                      ) : (
+                        <span className={cn("truncate text-[12.5px] font-medium", server.enabled ? "text-jn-text-2" : "text-jn-text-3")}>
+                          {mcpTransportLabel(server)}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* 子工具 / 同步目标 */}
+                    <div className="hidden w-[138px] shrink-0 items-center gap-1.5 md:flex">
+                      {hubEnabled ? (
+                        <span className={cn("truncate text-xs", toolsInfo.highlighted ? "font-semibold text-jn-text" : "text-jn-text-3")}>
+                          {toolsInfo.text}
+                        </span>
+                      ) : (
+                        <>
+                          {targetInfo.dots.length > 0 && (
+                            <span className="flex items-center gap-1" aria-hidden>
+                              {targetInfo.dots.map((dotClass, i) => (
+                                <span key={i} className={cn("size-[7px] rounded-full", dotClass)} />
+                              ))}
+                            </span>
+                          )}
+                          <span className={cn("truncate text-xs font-medium", targetInfo.muted ? "text-jn-text-3" : "text-jn-text-2")}>
+                            {targetInfo.text}
+                          </span>
+                        </>
+                      )}
+                    </div>
+
                     {/* 状态 */}
-                    <div className="w-[118px] shrink-0">
+                    <div className="w-[112px] shrink-0">
                       <StatusPill tone={status.tone}>{status.label}</StatusPill>
                     </div>
 
                     {/* 启用开关 */}
-                    <div className="w-[58px] shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <div className="w-[56px] shrink-0" onClick={(e) => e.stopPropagation()}>
                       <Switch
                         checked={server.enabled}
                         disabled={busy}
@@ -332,12 +509,12 @@ export function McpToolsView({ active }: { active: boolean }) {
                     </div>
 
                     {/* 操作 */}
-                    <div className="flex w-[100px] shrink-0 items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex w-[88px] shrink-0 items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
                       <Button
-                        kind={status.actionLabel === "处理" ? "soft" : "ghost"}
+                        kind={status.actionLabel === "配置" ? "ghost" : "soft"}
                         size="sm"
                         className={status.actionLabel === "配置" && alt ? "bg-jn-surface hover:bg-jn-surface/80" : undefined}
-                        onClick={() => openEdit(server)}
+                        onClick={() => openEdit(server, status.actionLabel === "工具" ? "scope" : "config")}
                       >
                         {status.actionLabel}
                       </Button>
@@ -352,17 +529,27 @@ export function McpToolsView({ active }: { active: boolean }) {
           <footer className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-jn-line px-2 pt-3 text-[11.5px] text-jn-text-3">
             <span className="flex items-center gap-1.5">
               <Icon name="shield" size="xs" className="shrink-0" />
-              <span>仅管理全局配置 · 凭证仅使用环境变量引用 · 写入前自动备份</span>
+              <span>
+                {hubEnabled && hub
+                  ? `汇聚地址：${hub.hub_url_template} · 局域网远端仅允许调用远程 HTTP MCP`
+                  : "支持全局与项目级配置 · 凭证仅使用环境变量引用 · 写入前自动备份"}
+              </span>
             </span>
-            <span>支持 Claude Code、Codex 等 {agents.length || 8} 个工具{!isTauri && " · 示例数据"}</span>
+            <span>
+              {hubEnabled ? "关闭汇聚可随时退回直连" : `支持 Claude Code、Codex 等 ${agents.length || 8} 个工具`}
+              {!isTauri && " · 示例数据"}
+            </span>
           </footer>
         </section>
       )}
 
       <McpDetailDrawer
         open={drawerOpen}
+        initialTab={drawerTab}
         server={editingServer}
         agents={agents}
+        projects={projects}
+        hub={hub}
         backupDir={data?.backup_dir ?? "gateway-backups/"}
         onClose={() => setDrawerOpen(false)}
         onChanged={() => load(true)}
@@ -372,6 +559,20 @@ export function McpToolsView({ active }: { active: boolean }) {
         open={importOpen}
         onClose={() => setImportOpen(false)}
         onImported={() => load(true)}
+      />
+
+      <McpHubModal
+        open={hubModalOpen}
+        hub={hub}
+        onClose={() => setHubModalOpen(false)}
+        onChanged={() => load(true)}
+      />
+
+      <McpProjectDialog
+        open={projectDialogOpen}
+        projects={projects}
+        onClose={() => setProjectDialogOpen(false)}
+        onSaved={() => load(true)}
       />
     </div>
   )
@@ -385,7 +586,7 @@ function McpStatCard({
   note,
 }: {
   icon: IconName
-  tone: "neutral" | "primary" | "warning"
+  tone: "neutral" | "primary" | "warning" | "info"
   value: number | null
   label: string
   note: string
@@ -394,7 +595,9 @@ function McpStatCard({
     ? "bg-jn-primary-soft text-jn-primary-ink"
     : tone === "warning"
       ? "bg-jn-warning-soft text-jn-warning"
-      : "bg-jn-well text-jn-text-2"
+      : tone === "info"
+        ? "bg-jn-info-soft text-jn-info"
+        : "bg-jn-well text-jn-text-2"
   return (
     <section className="flex min-h-[82px] items-center gap-3.5 rounded-jn-card border border-jn-line bg-jn-surface px-[18px] py-3.5 shadow-jn-surface">
       <span aria-hidden className={cn("grid size-[42px] shrink-0 place-items-center rounded-[14px]", iconBox)}>

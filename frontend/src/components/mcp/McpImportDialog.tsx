@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { mcpApi, type McpImportCandidateDto, type McpImportPreviewDto } from "@/lib/mcpApi"
-import { mcpAgentLabel, suggestEnvVarName } from "@/lib/mcpManager"
+import { mcpAgentLabel, projectShortName, suggestEnvVarName } from "@/lib/mcpManager"
 import { useToast } from "@/components/ui/Toast"
 import { Icon } from "@/icons"
 import { Button, Checkbox, Dialog, Input, StatusPill } from "@/ui"
@@ -230,7 +230,14 @@ function CandidateRow({
             }}
           />
           <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="truncate text-[13.5px] font-semibold text-jn-text">{candidate.name}</span>
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-[13.5px] font-semibold text-jn-text">{candidate.name}</span>
+              {candidate.scope === "project" && candidate.project_dir && (
+                <span className="shrink-0 rounded-full bg-jn-info-soft px-2 py-0.5 text-[10px] font-semibold text-jn-info">
+                  项目 · {projectShortName(candidate.project_dir)}
+                </span>
+              )}
+            </div>
             <span className={needsAttention ? "truncate text-[11.5px] text-jn-warning" : "truncate text-[11.5px] text-jn-text-3"}>
               {needsAttention
                 ? candidate.conflict_reason ?? "存在冲突或明文密钥，已默认跳过"

@@ -353,7 +353,12 @@ pub(crate) fn ensure_library_shared_schema(conn: &Connection) -> rusqlite::Resul
             written_ms INTEGER NOT NULL,
             PRIMARY KEY (agent, path, name)
         );",
-    )
+    )?;
+    let _ = conn.execute("ALTER TABLE mcp_servers ADD COLUMN disabled_tools_json TEXT NOT NULL DEFAULT '[]'", []);
+    let _ = conn.execute("ALTER TABLE mcp_servers ADD COLUMN hub_mode TEXT NOT NULL DEFAULT 'auto'", []);
+    let _ = conn.execute("ALTER TABLE mcp_servers ADD COLUMN cached_tools_json TEXT NOT NULL DEFAULT '[]'", []);
+    let _ = conn.execute("ALTER TABLE mcp_servers ADD COLUMN tools_probed_ms INTEGER", []);
+    Ok(())
 }
 
 pub(crate) fn ensure_daily_checkin_schema(conn: &Connection) -> rusqlite::Result<()> {

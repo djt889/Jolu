@@ -1,17 +1,40 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
-import { AppWindow, BellOff, Check, ChevronRight, CopyMinus, CopyPlus, Crown, Info, LayoutGrid, LogOut, Move, PanelBottom, PanelLeft, PanelRight, PanelTop, PanelTopOpen, Pin, RefreshCw, Settings } from "lucide-react"
-import { api, isTauri, listenEvent } from "@/lib/api"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import { api, isTauri, listenEvent, resolveIslandLinkage } from "@/lib/api"
 import { EVENTS } from "@/lib/events"
+import { buildIslandConnectionOptions } from "@/lib/islandConnections"
 import { cloneActions, islandCount, islandIdFromSearch, islandProfile } from "@/lib/islandProfile"
 import { useSettings } from "@/hooks/useSettings"
 import { useConnections } from "@/hooks/useConnections"
 import { cn } from "@/lib/utils"
+import { Icon, type IconName } from "@/icons"
 import { PlatformLogo } from "@/components/brand/PlatformLogo"
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog"
+import type { PlatformId } from "@/types"
 
+const POSITION_ITEMS: { id: "free" | "top" | "bottom" | "left" | "right"; label: string; icon: IconName }[] = [
+  { id: "free", label: "自由悬浮", icon: "appWindow" },
+  { id: "top", label: "顶部停靠", icon: "panelTop" },
+  { id: "bottom", label: "底部停靠", icon: "panelBottom" },
+  { id: "left", label: "左侧停靠", icon: "panelLeft" },
+  { id: "right", label: "右侧停靠", icon: "panelRight" },
+]
+
+const POSITION_SHORT: Record<string, string> = {
+  free: "悬浮",
+  top: "顶部",
+  bottom: "底部",
+  left: "左侧",
+  right: "右侧",
+}
+
+/**
+ * 系统托盘与后备右键菜单窗口（jolu-new.pen I-06）：
+ * - 统一采用新版 `jn-*` 圆角 18px 视觉，随主窗口浅/深色自动切换；
+ * - 移除原版叠加在「打开主面板」上的孤立数字、修正「隐藏灵动岛」为 `eyeOff` 图标；
+ * - 「切换连接」子菜单置顶「智能跟随」并列出全部已录入平台（不再写死 Claude/Codex）。
+ */
 export function ContextMenuWindow() {
   const [islandMenu, setIslandMenu] = useState(() => new URLSearchParams(window.location.search).get("source") === "island")
-  // 右键所在的岛：分身 id 或本体 null。连接、位置、分身操作都作用于它。
   const [cloneId, setCloneId] = useState<string | null>(() => islandIdFromSearch(window.location.search))
   const [reopenRequest, setReopenRequest] = useState(0)
   const { settings } = useSettings()
@@ -26,17 +49,26 @@ export function ContextMenuWindow() {
   const closeTimer = useRef<number | undefined>(undefined)
   const [layout, setLayout] = useState<Awaited<ReturnType<typeof api.menuFit>> | null>(null)
   const [subTop, setSubTop] = useState(6)
+
   const cancelClose = () => window.clearTimeout(closeTimer.current)
-  const closeLater = () => { cancelClose(); closeTimer.current = window.setTimeout(() => setPage("root"), 180) }
-  const openSub = (next: "connections" | "position") => { cancelClose(); setPage(next) }
+  const closeLater = () => {
+    cancelClose()
+    closeTimer.current = window.setTimeout(() => setPage("root"), 180)
+  }
+  const openSub = (next: "connections" | "position") => {
+    cancelClose()
+    setPage(next)
+  }
   useEffect(() => () => window.clearTimeout(closeTimer.current), [])
+
   useEffect(() => {
     let disposed = false
     const offs: Array<() => void> = []
-    const refresh = () => { void api.menuRefreshing().then((v) => { if (!disposed) setRefreshing(v) }).catch(() => {}) }
+    const refresh = () => {
+      void api.menuRefreshing().then((v) => { if (!disposed) setRefreshing(v) }).catch(() => {})
+    }
     refresh()
     const keep = (off: () => void) => { if (disposed) off(); else offs.push(off) }
-    // menu-state-changed 没有载荷，只需重读刷新状态；menu-reopen 带菜单来源，要把菜单复位到根页
     void listenEvent(EVENTS.MENU_STATE_CHANGED, refresh).then(keep)
     void listenEvent(EVENTS.MENU_REOPEN, (source) => {
       refresh()
@@ -50,14 +82,17 @@ export function ContextMenuWindow() {
     }).then(keep)
     return () => { disposed = true; offs.forEach((off) => off()) }
   }, [])
+
   useLayoutEffect(() => {
     const element = ref.current
     if (!element) return
     let disposed = false
     const fit = () => {
-      if (isTauri) void api.menuFit(Math.ceil(element.scrollHeight + 2))
-        .then((next) => { if (!disposed) setLayout(next) })
-        .catch((reason) => { if (!disposed) setError(String(reason)) })
+      if (isTauri) {
+        void api.menuFit(Math.ceil(element.scrollHeight + 2))
+          .then((next) => { if (!disposed) setLayout(next) })
+          .catch((reason) => { if (!disposed) setError(String(reason)) })
+      }
     }
     const observer = new ResizeObserver(fit)
     observer.observe(element)
@@ -65,18 +100,22 @@ export function ContextMenuWindow() {
     element.focus()
     return () => { disposed = true; observer.disconnect() }
   }, [islandMenu, reopenRequest])
+
   useLayoutEffect(() => {
     if (layout && isTauri) {
       ref.current?.focus()
       void api.menuShow().catch((reason) => setError(String(reason)))
     }
   }, [layout])
+
   useLayoutEffect(() => {
     if (page === "root") return
     const place = () => {
       const trigger = ref.current?.querySelector<HTMLElement>(`[data-submenu="${page}"]`)
       const panel = subRef.current
-      if (trigger && panel) setSubTop(Math.max(6, Math.min(trigger.getBoundingClientRect().top, window.innerHeight - panel.offsetHeight - 6)))
+      if (trigger && panel) {
+        setSubTop(Math.max(6, Math.min(trigger.getBoundingClientRect().top, window.innerHeight - panel.offsetHeight - 6)))
+      }
     }
     place()
     const observer = new ResizeObserver(place)
@@ -84,48 +123,129 @@ export function ContextMenuWindow() {
     window.addEventListener("resize", place)
     return () => { observer.disconnect(); window.removeEventListener("resize", place) }
   }, [page, layout])
+
   const act = async (action: () => Promise<unknown>) => {
     if (busy) return
     setBusy(true)
     setError(null)
-    try { await action() } catch (reason) { setError(String(reason)); setBusy(false) }
+    try {
+      await action()
+    } catch (reason) {
+      setError(String(reason))
+      setBusy(false)
+    }
   }
-  // 目标岛的配置：本体读 island_*，分身读 island_clones 对应条目
+
   const target = islandMenu ? cloneId : null
   const profile = islandProfile(settings, target)
+  const linkage = resolveIslandLinkage(settings.island_linkage)
+  const followActive = !target && Boolean(linkage.follow_active)
   const total = islandCount(settings)
   const { canCreate, canDestroy } = cloneActions(total)
-  const icons: Partial<Record<string, typeof RefreshCw>> = {
-    "打开主面板": PanelTopOpen, "立即刷新": RefreshCw, "刷新中…": RefreshCw,
-    "显示灵动岛": PanelTop, "切换连接": LayoutGrid, "显示位置": Move, "始终置顶": Pin, "免打扰": BellOff,
-    "开启分身": CopyPlus, "销毁分身": CopyMinus, "以此分身为主": Crown,
-    "重置窗口位置": Move, "设置": Settings, "关于 Jolu": Info, "退出": LogOut,
-  }
-  const row = (label: string, action: () => void, options: { checked?: boolean; sub?: "connections" | "position"; radio?: boolean; disabled?: boolean; danger?: boolean; platform?: "claude" | "codex"; itemIcon?: typeof RefreshCw } = {}) => {
-    const Icon = icons[label]
-    const ItemIcon = options.itemIcon
+  const connectionOptions = useMemo(() => buildIslandConnectionOptions(connections), [connections])
+  const posMeta = POSITION_SHORT[profile.dock.edge ?? "free"] ?? "悬浮"
+  const connMeta = followActive ? "自动" : (profile.connection_name ?? undefined)
+
+  const row = (
+    label: string,
+    action: () => void,
+    options: {
+      icon?: IconName
+      platform?: PlatformId
+      checked?: boolean
+      sub?: "connections" | "position"
+      radio?: boolean
+      disabled?: boolean
+      danger?: boolean
+      accent?: boolean
+      meta?: string
+      badge?: string
+      badgeAccent?: boolean
+      subtext?: string
+      spin?: boolean
+    } = {},
+  ) => {
+    const activeRow = Boolean(options.checked && options.accent)
     return (
-    <button key={label} type="button" role={options.checked !== undefined ? (options.radio ? "menuitemradio" : "menuitemcheckbox") : "menuitem"}
-      aria-checked={options.checked} aria-haspopup={options.sub ? "menu" : undefined}
-      aria-expanded={options.sub ? page === options.sub : undefined} aria-controls={options.sub && page === options.sub ? "island-submenu" : undefined}
-      data-submenu={options.sub} disabled={busy || options.disabled} onClick={action}
-      onPointerEnter={(event) => {
-        if (event.currentTarget.closest("#island-submenu")) cancelClose()
-        else if (!busy && !options.disabled) { if (options.sub) openSub(options.sub); else closeLater() }
-      }}
-      className={cn("flex h-8 shrink-0 w-full items-center gap-2.5 rounded-md px-2 text-left text-[13px] outline-none transition-colors hover:bg-surface-3 focus-visible:bg-surface-3 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-border-strong disabled:pointer-events-none", options.disabled && "opacity-[0.42]", options.sub === page && "bg-surface-3", options.danger ? "text-danger" : "text-text-primary")}
-    >
-      <span className="grid size-4 shrink-0 place-items-center">{Icon ? <Icon className={cn("size-3.5", !options.danger && "text-text-secondary", refreshing && label === "刷新中…" && "animate-spin")} /> : options.checked ? <Check className="size-3.5 text-text-primary" /> : null}</span>
-      {options.platform && <PlatformLogo platform={options.platform} size={14} />}
-      {ItemIcon && <ItemIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-secondary" />}
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {Icon && options.checked !== undefined && <span className="grid size-3.5 shrink-0 place-items-center">{options.checked && <Check className="size-3.5 text-text-primary" />}</span>}
-      {options.sub && <ChevronRight className="size-3.5 text-text-primary" />}
-    </button>
+      <button
+        key={`${label}:${options.meta ?? ""}`}
+        type="button"
+        role={options.checked !== undefined ? (options.radio ? "menuitemradio" : "menuitemcheckbox") : "menuitem"}
+        aria-checked={options.checked}
+        aria-haspopup={options.sub ? "menu" : undefined}
+        aria-expanded={options.sub ? page === options.sub : undefined}
+        aria-controls={options.sub && page === options.sub ? "island-submenu" : undefined}
+        data-submenu={options.sub}
+        disabled={busy || options.disabled}
+        onClick={action}
+        onPointerEnter={(event) => {
+          if (event.currentTarget.closest("#island-submenu")) cancelClose()
+          else if (!busy && !options.disabled) {
+            if (options.sub) openSub(options.sub)
+            else closeLater()
+          }
+        }}
+        className={cn(
+          "flex w-full shrink-0 items-center gap-2.5 rounded-[10px] px-2.5 text-left text-[12.5px] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-jn-primary disabled:pointer-events-none",
+          options.subtext ? "py-2" : "h-[34px]",
+          options.disabled && "opacity-40",
+          activeRow
+            ? "bg-jn-primary-wash text-jn-primary-ink hover:bg-jn-primary-soft/80"
+            : options.sub === page
+              ? "bg-jn-well font-semibold text-jn-text"
+              : options.danger
+                ? "text-jn-danger hover:bg-jn-danger-soft"
+                : "text-jn-text hover:bg-jn-well",
+        )}
+      >
+        <span className="grid size-4 shrink-0 place-items-center">
+          {options.platform ? (
+            <PlatformLogo platform={options.platform} size={14} />
+          ) : options.icon ? (
+            <Icon
+              name={options.icon}
+              size="sm"
+              className={cn(
+                options.danger
+                  ? "text-jn-danger"
+                  : options.accent || options.checked
+                    ? "text-jn-primary"
+                    : "text-jn-text-2",
+                options.spin && "animate-spin",
+              )}
+            />
+          ) : null}
+        </span>
+
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className={cn("truncate", activeRow && "font-semibold")}>{label}</span>
+          {options.subtext && <span className="truncate text-[10.5px] text-jn-text-3">{options.subtext}</span>}
+        </span>
+
+        {options.meta && (
+          <span className={cn("tnum shrink-0 text-[11px]", options.accent ? "font-medium text-jn-primary-ink" : "text-jn-text-3")}>
+            {options.meta}
+          </span>
+        )}
+        {options.badge && (
+          <span
+            className={cn(
+              "tnum inline-flex h-5 shrink-0 items-center rounded-full px-2 font-mono text-[10.5px] font-semibold",
+              options.badgeAccent ? "bg-jn-primary-soft text-jn-primary-ink" : "bg-jn-well text-jn-text-3",
+            )}
+          >
+            {options.badge}
+          </span>
+        )}
+        {options.checked && <Icon name="check" size="sm" className="shrink-0 text-jn-primary" />}
+        {options.sub && <Icon name="next" size="xs" className="shrink-0 text-jn-text-3" />}
+      </button>
     )
   }
+
   const command = (id: string) => () => { void act(() => api.menuAction(id)) }
-  const separator = <div role="separator" className="mx-2 my-1 border-t" />
+  const separator = <div role="separator" className="mx-2 my-1 h-px bg-jn-line" />
+
   const keyDown = (event: KeyboardEvent<HTMLDivElement>, submenu = false) => {
     if (event.key === "Escape" || (submenu && event.key === "ArrowLeft")) {
       event.preventDefault()
@@ -133,12 +253,15 @@ export function ContextMenuWindow() {
       if (page !== "root") {
         ref.current?.querySelector<HTMLButtonElement>(`[data-submenu="${page}"]`)?.focus()
         setPage("root")
-      } else void api.menuClose()
+      } else {
+        void api.menuClose()
+      }
     }
     if (!submenu && event.key === "ArrowRight") {
-      const target = (document.activeElement as HTMLElement)?.dataset.submenu
-      if (target === "connections" || target === "position") {
-        event.preventDefault(); openSub(target)
+      const subTarget = (document.activeElement as HTMLElement)?.dataset.submenu
+      if (subTarget === "connections" || subTarget === "position") {
+        event.preventDefault()
+        openSub(subTarget)
         window.requestAnimationFrame(() => subRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus())
       }
     }
@@ -147,74 +270,230 @@ export function ContextMenuWindow() {
       const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"))
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
       const step = event.key === "ArrowUp" || (event.key === "Tab" && event.shiftKey) ? -1 : 1
-      const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : index < 0 ? (step > 0 ? 0 : buttons.length - 1) : (index + step + buttons.length) % buttons.length
+      const next =
+        event.key === "Home"
+          ? 0
+          : event.key === "End"
+            ? buttons.length - 1
+            : index < 0
+              ? step > 0 ? 0 : buttons.length - 1
+              : (index + step + buttons.length) % buttons.length
       buttons[next]?.focus()
     }
   }
+
   const rootX = layout?.root_x ?? 6
   const rootY = layout?.root_y ?? 6
   const rootWidth = layout?.root_width ?? 268
   const subWidth = layout?.sub_width ?? 300
-  const panelClass = "absolute outline-none flex flex-col gap-px max-h-[calc(100dvh-12px)] overflow-y-auto rounded-lg border bg-surface p-1 shadow-popover"
+  const panelClass =
+    "absolute outline-none flex flex-col gap-0.5 max-h-[calc(100dvh-12px)] overflow-y-auto rounded-[18px] border border-jn-line bg-jn-surface p-[7px] shadow-[0_12px_30px_var(--jn-shadow)]"
+
+  const cloneIdx = target ? settings.island_clones.findIndex((c) => c.id === target) : -1
+  const headerName = islandMenu
+    ? `${target ? `分身 ${cloneIdx >= 0 ? cloneIdx + 1 : ""}`.trim() : "本体"}${profile.connection_name ? ` · ${profile.connection_name}` : ""}`
+    : "Jolu"
+
   return (
-    <div className="fixed inset-0" onContextMenu={(event) => event.preventDefault()}
-      onPointerDown={(event) => { if (event.target === event.currentTarget) void api.menuClose() }}>
-      <div ref={ref} tabIndex={-1} role="menu" aria-label={islandMenu ? "灵动岛菜单" : "托盘菜单"}
-        className={panelClass} style={{ left: rootX, top: rootY, width: rootWidth, visibility: isTauri && !layout ? "hidden" : undefined }}
-        onPointerEnter={cancelClose} onPointerLeave={closeLater} onKeyDown={(event) => keyDown(event)}>
-          {islandMenu && (
-            // 画布 22：面板右上角的纯数字 = 灵动岛总数（含本体）
-            <span aria-label={`当前 ${total} 个灵动岛`} className="tnum pointer-events-none absolute right-3 top-[14px] font-mono text-[11px] font-semibold leading-none text-text-tertiary">{total}</span>
+    <div
+      className="fixed inset-0"
+      onContextMenu={(event) => event.preventDefault()}
+      onPointerDown={(event) => { if (event.target === event.currentTarget) void api.menuClose() }}
+    >
+      <div
+        ref={ref}
+        tabIndex={-1}
+        role="menu"
+        aria-label={islandMenu ? "灵动岛菜单" : "托盘菜单"}
+        className={panelClass}
+        style={{ left: rootX, top: rootY, width: rootWidth, visibility: isTauri && !layout ? "hidden" : undefined }}
+        onPointerEnter={cancelClose}
+        onPointerLeave={closeLater}
+        onKeyDown={(event) => keyDown(event)}
+      >
+        {/* 顶部身份状态条（取代原版叠加在打开主面板上的孤立数字 1） */}
+        <div className="mb-1 flex h-9 items-center gap-2 rounded-[12px] bg-jn-well px-2.5">
+          <i className={cn("size-[7px] shrink-0 rounded-full", target ? "bg-jn-info" : settings.island_visible ? "bg-jn-primary" : "bg-jn-text-3")} />
+          <span className="min-w-0 flex-1 truncate text-xs font-bold text-jn-text">{headerName}</span>
+          {islandMenu ? (
+            <span className="tnum font-mono text-[11px] font-semibold text-jn-text-3">{total}/8</span>
+          ) : (
+            <span className="text-[11px] font-medium text-jn-primary-ink">
+              {settings.island_visible ? `运行中 · ${total} 岛` : "已隐藏"}
+            </span>
           )}
-          {row("打开主面板", command("open_main"))}
-          {row(refreshing ? "刷新中…" : "立即刷新", command("refresh"), { disabled: refreshing })}
-          {separator}
-          {!islandMenu && row("显示灵动岛", command("toggle_island"), { checked: settings.island_visible })}
-          {row("切换连接", () => openSub("connections"), { sub: "connections", disabled: !settings.island_visible })}
-          {row("显示位置", () => openSub("position"), { sub: "position", disabled: !settings.island_visible })}
-          {row("始终置顶", command("topmost"), { checked: settings.always_on_top })}
-          {islandMenu && <>
-          {separator}
-          {row("开启分身", command("clone_create"), { disabled: !canCreate })}
-          {row("销毁分身", () => setDestroying(true), { disabled: !canDestroy })}
-          {/* 4.2b #6：分身与本体互换所看的连接（窗口不动）；本体上不显示（无画板，待确认） */}
-          {target && row("以此分身为主", command("clone_promote"))}
-          {separator}
-          {/* 灵动岛上的右键也应能隐藏本体：以前只有托盘菜单有这个入口 */}
-          {row("隐藏灵动岛", command("toggle_island"), { checked: settings.island_visible })}
-          </>}
-          {!islandMenu && <>
-          {row("免打扰", command("dnd"), { checked: settings.dnd })}
-          {separator}
-          {row("重置窗口位置", command("reset_layout"))}
-          {row("设置", command("open_source_settings"))}
-          {row("关于 Jolu", command("about"))}
-          {separator}
-          {row("退出", command("quit"), { danger: true })}
-          </>}
-        {error && <p role="alert" className="p-2 text-xs text-danger">{error}</p>}
+        </div>
+
+        {row("打开主面板", command("open_main"), { icon: "panelOpen" })}
+        {row(refreshing ? "刷新中…" : "立即刷新", command("refresh"), {
+          icon: "refresh",
+          disabled: refreshing,
+          spin: refreshing,
+          meta: refreshing ? undefined : `${settings.refresh_minutes}m`,
+        })}
+        {separator}
+
+        {!islandMenu &&
+          row("显示灵动岛", command("toggle_island"), {
+            icon: settings.island_visible ? "eye" : "eyeOff",
+            checked: settings.island_visible,
+          })}
+        {row("切换连接", () => openSub("connections"), {
+          icon: "connect",
+          sub: "connections",
+          meta: connMeta,
+          disabled: !settings.island_visible,
+        })}
+        {row("显示位置", () => openSub("position"), {
+          icon: "move",
+          sub: "position",
+          meta: posMeta,
+          disabled: !settings.island_visible,
+        })}
+        {row("始终置顶", command("topmost"), { icon: "pin", checked: settings.always_on_top })}
+        {row("免打扰", command("dnd"), {
+          icon: "bellOff",
+          badge: settings.dnd ? "已开启" : undefined,
+          badgeAccent: settings.dnd,
+          meta: settings.dnd ? undefined : "关",
+          accent: settings.dnd,
+        })}
+
+        {islandMenu ? (
+          <>
+            {separator}
+            {row("开启分身", command("clone_create"), { icon: "copyPlus", badge: `${total}/8`, disabled: !canCreate })}
+            {target && row("以此分身为主", command("clone_promote"), { icon: "crown", accent: true })}
+            {canDestroy && row(target ? "销毁此分身" : "销毁灵动岛", () => setDestroying(true), { icon: "delete", danger: true })}
+            {separator}
+            {row(total > 1 ? "隐藏全部灵动岛" : "隐藏灵动岛", command("toggle_island"), { icon: "eyeOff" })}
+          </>
+        ) : (
+          <>
+            {separator}
+            {row("重置窗口位置", command("reset_layout"), { icon: "scan" })}
+            {row("设置", command("open_source_settings"), { icon: "sliders" })}
+            {row("关于 Jolu", command("about"), { icon: "info" })}
+            {separator}
+            {row("退出 Jolu", command("quit"), { icon: "logOut", danger: true })}
+          </>
+        )}
+
+        {error && <p role="alert" className="p-2 text-xs text-jn-danger">{error}</p>}
       </div>
-      {page !== "root" && <div ref={subRef} id="island-submenu" role="menu" aria-label={page === "position" ? "显示位置" : "切换连接"}
-        className={panelClass} style={{ top: subTop, left: layout?.side === "left" ? rootX - subWidth - 6 : rootX + rootWidth + 6, width: subWidth }}
-        onPointerEnter={cancelClose} onPointerLeave={closeLater} onKeyDown={(event) => keyDown(event, true)}>
-        {page === "position" && ([
-          ["free", "自由悬浮", AppWindow], ["top", "上边居中", PanelTop], ["bottom", "下边居中", PanelBottom], ["left", "左边居中", PanelLeft], ["right", "右边居中", PanelRight],
-        ] as const).map(([id, label, itemIcon]) => row(label, command(`pos_${id}`), { radio: true, itemIcon, checked: (profile.dock.edge ?? "free") === id }))}
-        {page === "connections" && <>
-          {loading && <p className="flex items-center gap-2 p-3 text-xs text-text-tertiary"><RefreshCw className="size-3 animate-spin" />正在读取连接…</p>}
-          {connectionError && <p role="alert" className="p-2 text-xs text-danger">连接读取失败：{connectionError}</p>}
-          {(["claude", "codex"] as const).flatMap((platform) => (["auth", "api"] as const).flatMap((kind) => {
-            const found = connections.filter((c) => c.platformId === platform && c.kind === kind)
-            const name = `${platform === "claude" ? "Claude" : "Codex"} · ${kind === "auth" ? "Auth" : "API Key"}`
-            return found.length ? found.map((c) => row(`${name} · ${c.name}`, () => {
-              void act(async () => { await api.setIslandConnection(c.id, target); await api.menuClose() })
-            }, { radio: true, checked: c.id === profile.connection_id, disabled: c.status !== "connected", platform })) : islandMenu ? [] : [row(`${name}（未配置）`, () => {}, { disabled: true, platform })]
-          }))}
-          {islandMenu && !loading && !connectionError && connections.length === 0 && <p className="p-3 text-xs text-text-tertiary">暂无连接，请在主面板添加</p>}
-          {separator}{row("管理连接…", command("open_source_settings"))}
-        </>}
-      </div>}
-      {destroying && <ConfirmDialog compact width={320} title="销毁此灵动岛？" description="将关闭此窗口并移除它的窗口配置，保留账号连接和历史统计。" confirmLabel="销毁灵动岛" danger onClose={() => setDestroying(false)} onConfirm={() => api.menuAction("clone_destroy")} />}
+
+      {page !== "root" && (
+        <div
+          ref={subRef}
+          id="island-submenu"
+          role="menu"
+          aria-label={page === "position" ? "显示位置" : "切换连接"}
+          className={panelClass}
+          style={{ top: subTop, left: layout?.side === "left" ? rootX - subWidth - 6 : rootX + rootWidth + 6, width: subWidth }}
+          onPointerEnter={cancelClose}
+          onPointerLeave={closeLater}
+          onKeyDown={(event) => keyDown(event, true)}
+        >
+          {page === "position" && (
+            <>
+              <div className="px-2.5 py-1 text-[11px] font-semibold text-jn-text-3">停靠位置</div>
+              {POSITION_ITEMS.map((item) =>
+                row(item.label, command(`pos_${item.id}`), {
+                  icon: item.icon,
+                  radio: true,
+                  checked: (profile.dock.edge ?? "free") === item.id,
+                  accent: (profile.dock.edge ?? "free") === item.id,
+                }),
+              )}
+            </>
+          )}
+
+          {page === "connections" && (
+            <>
+              <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold text-jn-text-3">
+                <span>切换连接 · 全部平台</span>
+                <span className="tnum font-mono text-[10.5px] text-jn-primary-ink">
+                  {loading ? "读取中…" : `${connectionOptions.filter((c) => c.connected).length} 个可用`}
+                </span>
+              </div>
+
+              {!target && (
+                <>
+                  {row(
+                    "智能跟随活跃 Agent / 账号",
+                    () => {
+                      void act(async () => {
+                        await api.setIslandLinkage({ ...linkage, follow_active: true })
+                        await api.menuClose()
+                      })
+                    },
+                    {
+                      icon: "zap",
+                      subtext: "自动切换正在写入的工具与本机登录账号",
+                      radio: true,
+                      checked: followActive,
+                      accent: followActive,
+                    },
+                  )}
+                  {separator}
+                </>
+              )}
+
+              {loading && (
+                <p className="flex items-center gap-2 px-2.5 py-3 text-xs text-jn-text-3">
+                  <Icon name="refresh" size="xs" className="animate-spin" />
+                  正在读取连接…
+                </p>
+              )}
+              {connectionError && <p role="alert" className="p-2 text-xs text-jn-danger">连接读取失败：{connectionError}</p>}
+
+              {!loading &&
+                connectionOptions.map((item) =>
+                  row(
+                    item.title,
+                    () => {
+                      void act(async () => {
+                        if (!target && linkage.follow_active) {
+                          await api.setIslandLinkage({ ...linkage, follow_active: false })
+                        }
+                        await api.setIslandConnection(item.id, target)
+                        await api.menuClose()
+                      })
+                    },
+                    {
+                      platform: item.platformId,
+                      radio: true,
+                      checked: !followActive && item.id === profile.connection_id,
+                      accent: !followActive && item.id === profile.connection_id,
+                      disabled: !item.connected,
+                      badge: item.statusLabel ?? item.kindLabel,
+                    },
+                  ),
+                )}
+
+              {!loading && !connectionError && connectionOptions.length === 0 && (
+                <p className="px-2.5 py-3 text-xs text-jn-text-3">暂无连接，请在主面板添加</p>
+              )}
+
+              {separator}
+              {row("管理连接与账号…", command("open_source_settings"), { icon: "sliders", meta: "供应商" })}
+            </>
+          )}
+        </div>
+      )}
+
+      {destroying && (
+        <ConfirmDialog
+          compact
+          width={320}
+          title="销毁此灵动岛？"
+          description="将关闭此窗口并移除它的窗口配置，保留账号连接和历史统计。"
+          confirmLabel="销毁灵动岛"
+          danger
+          onClose={() => setDestroying(false)}
+          onConfirm={() => api.menuAction("clone_destroy")}
+        />
+      )}
     </div>
   )
 }

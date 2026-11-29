@@ -160,12 +160,13 @@ async fn forward_subscription_attempt(
         }
     };
     let result = if response.status().is_success() { "ok" } else { "failed" };
+    let upstream_for_log = (!upstream_model.is_empty()).then_some(upstream_model);
     let row_id = record_route(
         deps,
         request_id,
         meta,
         Some(&entry.slug),
-        None,
+        upstream_for_log,
         Some(response.status().as_u16()),
         result,
         started,

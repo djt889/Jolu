@@ -27,7 +27,7 @@ const COLUMNS = "grid grid-cols-[76px_128px_minmax(0,1.1fr)_minmax(0,1.25fr)_64p
  * - 在第 1 页时，定时刷新与新请求会重新建立范围；在其他页时保持当前范围；
  * - 「耗时」是等待上游响应头的时间，不是首字耗时；结果是成功 / 拒绝 / 已取消 / 失败。
  */
-export function RouteLogPanel({ desktop, connections, tick }: { desktop: boolean; connections: Connection[]; tick: number }) {
+export function RouteLogPanel({ desktop, connections, tick, initialResult = "all" }: { desktop: boolean; connections: Connection[]; tick: number; initialResult?: string }) {
   const toast = useToast()
   const [data, setData] = useState<RouteLogPageDto | null>(null)
   const [busy, setBusy] = useState(false)
@@ -35,7 +35,8 @@ export function RouteLogPanel({ desktop, connections, tick }: { desktop: boolean
   const [paused, setPaused] = useState(false)
   const [search, setSearch] = useState("")
   const [agent, setAgent] = useState("all")
-  const [result, setResult] = useState("all")
+  const [result, setResult] = useState(initialResult)
+  useEffect(() => { setResult(initialResult) }, [initialResult])
   const [maskDialogRecordId, setMaskDialogRecordId] = useState<number | null | undefined>(undefined)
   const lock = useRef(false)
   const current = useRef<RouteLogPageDto | null>(null)

@@ -29,6 +29,103 @@ pub fn supports_sse(agent: &str) -> bool {
     agent != "codex"
 }
 
+pub fn supports_direct_tool_disable(agent: &str) -> bool {
+    matches!(agent, "codex" | "gemini" | "opencode")
+}
+
+pub fn project_approval_note(agent: &str) -> Option<&'static str> {
+    match agent {
+        "claude-code" => Some("Claude Code 首次加载项目级 .mcp.json 时需在终端确认批准"),
+        "qoder" | "qoder-cn" => Some("Qoder 首次加载项目级 MCP 配置时需手动确认信任"),
+        "workbuddy" => Some("WorkBuddy 需在 MCP 设置中手动批准后才连接"),
+        _ => None,
+    }
+}
+
+pub fn normalize_project_dir(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches(['/', '\\']);
+    if trimmed.len() == 2 && trimmed.ends_with(':') {
+        format!("{trimmed}/")
+    } else {
+        trimmed.replace('\\', "/")
+    }
+}
+
+pub fn project_config_path(agent: &str, project_dir: &str) -> Option<std::path::PathBuf> {
+    let norm = normalize_project_dir(project_dir);
+    if norm.is_empty() {
+        return None;
+    }
+    let root = std::path::PathBuf::from(norm);
+    Some(match agent {
+        "claude-code" => root.join(".mcp.json"),
+        "codex" => root.join(".codex").join("config.toml"),
+        "gemini" => root.join(".gemini").join("settings.json"),
+        "opencode" => root.join("opencode.json"),
+        "zcode" => root.join(".zcode").join("config.json"),
+        "qoder" => root.join(".qoder").join("settings.json"),
+        "qoder-cn" => root.join(".qoder-cn").join("settings.json"),
+        "workbuddy" => root.join(".workbuddy").join("mcp.json"),
+        _ => return None,
+    })
+}
+
+pub fn project_key(project_dir: &str) -> String {
+    let canonical = normalize_project_dir(project_dir).to_ascii_lowercase();
+    let digest = Sha256::digest(canonical.as_bytes());
+    digest.iter().take(5).map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn build_hub_record(agent: &str, port: u16, project_dir: Option<&str>) -> McpServerRecord {
+    let suffix = match project_dir.map(normalize_project_dir).filter(|s| !s.is_empty()) {
+        Some(dir) => format!("{agent}~{}", project_key(&dir)),
+        None => agent.to_string(),
+    };
+    McpServerRecord {
+        name: super::types::MCP_HUB_ENTRY_NAME.to_string(),
+        transport: McpTransport::Http,
+        command: String::new(),
+        args: Vec::new(),
+        cwd: String::new(),
+        env: BTreeMap::new(),
+        url: format!("http://127.0.0.1:{port}/mcp/jolu/hub/{suffix}"),
+        headers: BTreeMap::new(),
+        enabled: true,
+        note: "Jolu 网关汇聚 MCP 入口".into(),
+        source: "hub".into(),
+        updated_ms: 0,
+        disabled_tools: Vec::new(),
+        hub_mode: "auto".into(),
+        cached_tools: Vec::new(),
+        tools_probed_ms: None,
+    }
+}
+
+pub fn hub_tool_name(server: &str, tool: &str) -> String {
+    let sanitize = |s: &str| -> String {
+        let mut out = String::with_capacity(s.len());
+        for ch in s.chars() {
+            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+                out.push(ch);
+            } else {
+                out.push('_');
+            }
+        }
+        out
+    };
+    let candidate = format!("{}__{}", sanitize(server), sanitize(tool));
+    if candidate.len() <= 64 {
+        return candidate;
+    }
+    let digest = Sha256::digest(format!("{server}\0{tool}").as_bytes());
+    let tag: String = digest.iter().take(4).map(|b| format!("{b:02x}")).collect();
+    let mut prefix: String = candidate.chars().take(55).collect();
+    while prefix.ends_with('_') {
+        prefix.pop();
+    }
+    format!("{prefix}_{tag}")
+}
+
 pub fn is_supported_agent(agent: &str) -> bool {
     MCP_AGENTS.contains(&agent)
 }
@@ -50,7 +147,9 @@ pub fn agent_meta_list(path_of: &impl Fn(&str) -> Option<std::path::PathBuf>) ->
                 config_present,
                 supports_env_refs: supports_env_refs(agent),
                 supports_sse: supports_sse(agent),
+                supports_direct_tool_disable: supports_direct_tool_disable(agent),
                 note: install_note(agent).map(str::to_string),
+                project_approval_note: project_approval_note(agent).map(str::to_string),
             }
         })
         .collect()
@@ -292,6 +391,19 @@ pub fn validate_server_input(input: &McpServerInput) -> Result<McpServerRecord, 
         headers.insert(k.to_string(), v.to_string());
     }
 
+    let hub_mode = match input.hub_mode.trim().to_ascii_lowercase().as_str() {
+        "direct" => "direct".to_string(),
+        _ => "auto".to_string(),
+    };
+    let mut disabled_tools: Vec<String> = input
+        .disabled_tools
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    disabled_tools.sort();
+    disabled_tools.dedup();
+
     Ok(McpServerRecord {
         name,
         transport: input.transport,
@@ -305,6 +417,10 @@ pub fn validate_server_input(input: &McpServerInput) -> Result<McpServerRecord, 
         note,
         source: "jolu".into(),
         updated_ms: chrono::Utc::now().timestamp_millis(),
+        disabled_tools,
+        hub_mode,
+        cached_tools: Vec::new(),
+        tools_probed_ms: None,
     })
 }
 
@@ -405,6 +521,12 @@ fn format_gemini_value(server: &McpServerRecord) -> Value {
             }
         }
     }
+    if !server.disabled_tools.is_empty() {
+        obj.insert(
+            "excludeTools".into(),
+            Value::Array(server.disabled_tools.iter().cloned().map(Value::String).collect()),
+        );
+    }
     Value::Object(obj)
 }
 
@@ -491,6 +613,12 @@ fn format_codex_value(server: &McpServerRecord) -> Value {
             }
         }
     }
+    if !server.disabled_tools.is_empty() {
+        obj.insert(
+            "disabled_tools".into(),
+            Value::Array(server.disabled_tools.iter().cloned().map(Value::String).collect()),
+        );
+    }
     Value::Object(obj)
 }
 
@@ -538,9 +666,39 @@ pub fn render_file_upsert(path: &Path, existing_text: Option<&str>, agent: &str,
     }
     let mut root = agents::parse_lenient_json_or_empty(text, path)?;
     agents::object_at_mut(&mut root, key, path)?.insert(server.name.clone(), entry_val);
+    if agent == "opencode" {
+        sync_opencode_disabled_tools(&mut root, &server.name, &server.disabled_tools);
+    }
     let mut pretty = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
     pretty.push('\n');
     Ok(pretty)
+}
+
+fn sync_opencode_disabled_tools(root: &mut Value, server_name: &str, disabled_tools: &[String]) {
+    let prefix = format!("{server_name}_");
+    if let Some(tools) = root.get_mut("tools").and_then(Value::as_object_mut) {
+        tools.retain(|k, v| !(k.starts_with(&prefix) && v.as_bool() == Some(false)));
+    }
+    if !disabled_tools.is_empty() {
+        if let Some(obj) = root.as_object_mut() {
+            let tools = obj
+                .entry("tools".to_string())
+                .or_insert_with(|| Value::Object(Map::new()));
+            if let Some(map) = tools.as_object_mut() {
+                for tool in disabled_tools {
+                    map.insert(format!("{prefix}{tool}"), Value::Bool(false));
+                }
+            }
+        }
+    } else if root
+        .get("tools")
+        .and_then(Value::as_object)
+        .is_some_and(Map::is_empty)
+    {
+        if let Some(obj) = root.as_object_mut() {
+            obj.remove("tools");
+        }
+    }
 }
 
 pub fn render_file_remove(path: &Path, existing_text: Option<&str>, agent: &str, name: &str) -> Result<Option<String>, String> {
@@ -561,6 +719,9 @@ pub fn render_file_remove(path: &Path, existing_text: Option<&str>, agent: &str,
         return Ok(None);
     }
     agents::object_at_mut(&mut root, key, path)?.remove(name);
+    if agent == "opencode" {
+        sync_opencode_disabled_tools(&mut root, name, &[]);
+    }
     let segments: Vec<&str> = key.split('.').collect();
     for depth in (1..=segments.len()).rev() {
         let (parent, last) = (segments[..depth - 1].join("."), segments[depth - 1]);

@@ -1,33 +1,18 @@
-import {
-  Bell,
-  BellOff,
-  Check,
-  ChevronRight,
-  Eye,
-  Info,
-  LayoutGrid,
-  Loader,
-  LogOut,
-  Move,
-  PanelTopOpen,
-  RefreshCw,
-  Settings,
-} from "lucide-react"
+import { Icon, type IconName } from "@/icons"
 import { cn } from "@/lib/utils"
 
 /**
- * 系统托盘右键菜单 —— §2.6 / 画布 18
- * 宽 268、子菜单 300；菜单项高 32 r6、图标位 16、分隔线上下各 4。
- * 禁用项降低不透明度而非隐藏。
+ * 系统托盘右键菜单预览组件（jolu-new.pen I-06）。
+ * 同步升级为 `jn-*` 圆角 18px 视觉，与真实 `ContextMenuWindow.tsx` 保持一致。
  */
-export const TRAY_MENU_WIDTH = 268
+export const TRAY_MENU_WIDTH = 264
 
 type Item =
   | { sep: true }
   | {
       sep?: false
       label: string
-      icon?: React.ComponentType<{ className?: string }>
+      icon?: IconName
       check?: boolean
       sub?: boolean
       hint?: string
@@ -44,71 +29,85 @@ export interface TrayState {
 
 export function trayItems(s: TrayState = {}): Item[] {
   return [
-    { label: "打开主面板", icon: PanelTopOpen },
+    { label: "打开主面板", icon: "panelOpen" },
     s.refreshing
-      ? { label: "刷新中…", icon: Loader, disabled: true }
-      : { label: "立即刷新", icon: RefreshCw },
+      ? { label: "刷新中…", icon: "refresh", disabled: true }
+      : { label: "立即刷新", icon: "refresh", hint: "5m" },
     { sep: true },
-    s.islandHidden
-      ? { label: "显示灵动岛", icon: Eye }
-      : { label: "显示灵动岛", check: true },
-    { label: "切换连接", icon: LayoutGrid, sub: true, disabled: !!s.islandHidden },
-    { label: "显示位置", icon: Move, sub: true, disabled: !!s.islandHidden },
-    { label: "始终置顶", check: true },
+    { label: "显示灵动岛", icon: s.islandHidden ? "eyeOff" : "eye", check: !s.islandHidden },
+    { label: "切换连接", icon: "connect", sub: true, disabled: !!s.islandHidden },
+    { label: "显示位置", icon: "move", sub: true, disabled: !!s.islandHidden },
+    { label: "始终置顶", icon: "pin", check: true },
     s.dnd
-      ? { label: "免打扰", check: true, accent: true, hint: "已开启" }
-      : { label: "免打扰", icon: BellOff },
+      ? { label: "免打扰", icon: "bellOff", accent: true, hint: "已开启" }
+      : { label: "免打扰", icon: "bellOff", hint: "关" },
     { sep: true },
-    { label: "重置窗口位置", icon: Move },
-    { label: "设置", icon: Settings },
-    { label: "关于 Jolu", icon: Info },
+    { label: "重置窗口位置", icon: "scan" },
+    { label: "设置", icon: "sliders" },
+    { label: "关于 Jolu", icon: "info" },
     { sep: true },
-    { label: "退出", icon: LogOut, danger: true },
+    { label: "退出 Jolu", icon: "logOut", danger: true },
   ]
 }
 
 export function TrayMenu({ state = {} }: { state?: TrayState }) {
   return (
     <div
-      className="flex flex-col gap-px rounded-[8px] border bg-surface p-1 shadow-popover"
+      className="flex flex-col gap-0.5 rounded-[18px] border border-jn-line bg-jn-surface p-[7px] shadow-[0_12px_30px_var(--jn-shadow)]"
       style={{ width: TRAY_MENU_WIDTH }}
     >
+      <div className="mb-1 flex h-9 items-center gap-2 rounded-[12px] bg-jn-well px-2.5">
+        <i className={cn("size-[7px] shrink-0 rounded-full", state.islandHidden ? "bg-jn-text-3" : "bg-jn-primary")} />
+        <span className="min-w-0 flex-1 truncate text-xs font-bold text-jn-text">Jolu</span>
+        <span className="text-[11px] font-medium text-jn-primary-ink">
+          {state.islandHidden ? "已隐藏" : "运行中 · 1 岛"}
+        </span>
+      </div>
       {trayItems(state).map((it, i) =>
         "sep" in it && it.sep ? (
-          <div key={i} className="px-2 py-1">
-            <div className="h-px w-full bg-[var(--border)]" />
-          </div>
+          <div key={i} className="mx-2 my-1 h-px bg-jn-line" />
         ) : (
           <div
             key={i}
             className={cn(
-              "flex h-8 w-full items-center gap-2.5 rounded-[6px] px-2",
-              !it.disabled && "hover:bg-surface-3",
-              it.disabled && "pointer-events-none opacity-[0.42]",
+              "flex h-[34px] w-full items-center gap-2.5 rounded-[10px] px-2.5",
+              !it.disabled && (it.danger ? "hover:bg-jn-danger-soft" : "hover:bg-jn-well"),
+              it.disabled && "pointer-events-none opacity-40",
             )}
           >
             <span className="grid size-4 shrink-0 place-items-center">
-              {it.check ? (
-                <Check className={cn("size-3.5", it.accent ? "text-accent-blue" : "text-text-primary")} />
-              ) : it.icon ? (
-                <it.icon
+              {it.icon && (
+                <Icon
+                  name={it.icon}
+                  size="sm"
                   className={cn(
-                    "size-3.5",
-                    it.danger ? "text-danger" : it.accent ? "text-accent-blue" : "text-text-secondary",
+                    it.danger ? "text-jn-danger" : it.accent || it.check ? "text-jn-primary" : "text-jn-text-2",
                   )}
                 />
-              ) : null}
+              )}
             </span>
             <span
               className={cn(
-                "min-w-0 flex-1 truncate text-[13px]",
-                it.danger ? "text-danger" : it.accent ? "font-semibold text-accent-blue" : "text-text-primary",
+                "min-w-0 flex-1 truncate text-[12.5px]",
+                it.danger ? "text-jn-danger" : it.accent ? "font-semibold text-jn-primary-ink" : "text-jn-text",
               )}
             >
               {it.label}
             </span>
-            {it.hint && <span className="text-[11px] text-accent-blue">{it.hint}</span>}
-            {it.sub && <ChevronRight className="size-3.5 shrink-0 text-text-tertiary" />}
+            {it.hint && (
+              <span
+                className={cn(
+                  "text-[11px]",
+                  it.accent
+                    ? "rounded-full bg-jn-primary-soft px-2 py-0.5 text-[10.5px] font-semibold text-jn-primary-ink"
+                    : "text-jn-text-3",
+                )}
+              >
+                {it.hint}
+              </span>
+            )}
+            {it.check && <Icon name="check" size="sm" className="shrink-0 text-jn-primary" />}
+            {it.sub && <Icon name="next" size="xs" className="shrink-0 text-jn-text-3" />}
           </div>
         ),
       )}
@@ -129,20 +128,18 @@ export function TrayTooltip({
   updated: string
 }) {
   return (
-    <div className="flex w-[230px] flex-col gap-1 rounded-[8px] border bg-surface px-3 py-2.5 shadow-popover">
-      <span className="text-xs font-semibold text-text-primary">{app}</span>
-      <span className="break-words text-[11px] text-text-secondary">{connection}</span>
+    <div className="flex w-[230px] flex-col gap-1 rounded-[14px] border border-jn-line bg-jn-surface px-3 py-2.5 shadow-[0_8px_24px_var(--jn-shadow)]">
+      <span className="text-xs font-semibold text-jn-text">{app}</span>
+      <span className="break-words text-[11px] text-jn-text-2">{connection}</span>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         {quotas.map((q) => (
           <span key={q.key} className="flex items-center gap-1.5">
-            <span className="tnum font-mono text-[11px] text-text-tertiary">{q.key}</span>
-            <span className="tnum font-mono text-xs font-semibold text-text-primary">{q.value}</span>
+            <span className="tnum font-mono text-[11px] text-jn-text-3">{q.key}</span>
+            <span className="tnum font-mono text-xs font-semibold text-jn-text">{q.value}</span>
           </span>
         ))}
       </div>
-      <span className="text-[10px] text-text-tertiary">{updated}</span>
+      <span className="text-[10px] text-jn-text-3">{updated}</span>
     </div>
   )
 }
-
-export { Bell }

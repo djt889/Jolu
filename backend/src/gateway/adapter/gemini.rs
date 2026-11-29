@@ -48,7 +48,7 @@ pub(crate) async fn handle(
     let agent = identity.agent.clone();
     let meta = crate::gateway::activity::RouteMeta {
         request_uid,
-        session: crate::gateway::wire::session_identity(agent.as_deref(), headers, &body),
+        session: crate::gateway::wire::routed_session_identity(agent.as_deref(), headers, &body),
         agent,
         identified_by: identity.identified_by,
         unidentified_ua: identity.unidentified_ua,

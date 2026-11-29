@@ -92,7 +92,7 @@ pub(crate) fn jwt_sub(token: &str) -> Option<String> {
     clean_secret(decode_jwt_payload(token)?.get("sub")?.as_str())
 }
 
-fn jwt_account(payload: &Value) -> Option<String> {
+pub(crate) fn jwt_account(payload: &Value) -> Option<String> {
     for key in ["email", "email_address", "preferred_username", "username"] {
         if let Some(s) = payload
             .get(key)
@@ -194,15 +194,20 @@ pub(crate) fn read_desktop_auth() -> Option<(DesktopAuth, PathBuf)> {
     read_desktop_auth_from(&default_auth_files())
 }
 
-fn display_account(auth: &DesktopAuth) -> Option<String> {
-    if let Some(acc) = auth.account.clone() {
-        return Some(acc);
+pub(crate) fn display_account_for(user_id: &str, account: Option<&str>) -> Option<String> {
+    if let Some(acc) = account.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(acc.to_string());
     }
-    if !auth.user_id.is_empty() {
-        let tail: String = auth.user_id.chars().rev().take(8).collect::<String>().chars().rev().collect();
+    let uid = user_id.trim();
+    if !uid.is_empty() {
+        let tail: String = uid.chars().rev().take(8).collect::<String>().chars().rev().collect();
         return Some(format!("Croli ({tail})"));
     }
     None
+}
+
+fn display_account(auth: &DesktopAuth) -> Option<String> {
+    display_account_for(&auth.user_id, auth.account.as_deref())
 }
 
 /// 「检测本机登录」：只读 `%APPDATA%\croli\auth.json`，不发网络请求、不落库。
@@ -517,32 +522,17 @@ pub(crate) fn fetch_models_signed_at(
     extract_live_models(&body).map_err(|m| (502, m))
 }
 
-/// 一次性导入本机 Croli 登录态：必要时经 Clerk 续期，完成 0.0.18+ P-256 设备注册，换取 `csk_` 网关 Key 并拉取模型列表。
-pub(crate) fn import_desktop_session() -> Result<ImportedDesktop, String> {
-    let (auth, _) = read_desktop_auth().ok_or_else(|| {
-        "未读取到本机 Croli 登录态（auth.json），请先在 Croli 客户端中登录".to_string()
-    })?;
-    let now = chrono::Utc::now().timestamp_millis();
-    let mut jwt = auth.access_token.clone();
-    let mut refresh = auth.refresh_token.clone();
-    let mut expires_at = auth.expires_at;
-
-    let expired = expires_at.is_some_and(|at| at <= now + 60_000) || jwt.is_none();
-    if expired {
-        if let Some(rt) = refresh.as_deref() {
-            let (new_jwt, new_rt, new_exp) =
-                refresh_clerk_blocking(rt, CLERK_TOKEN_URL).map_err(|(_, msg)| msg)?;
-            jwt = Some(new_jwt);
-            if let Some(nr) = new_rt {
-                refresh = Some(nr);
-            }
-            expires_at = Some(new_exp);
-        }
-    }
-
-    let jwt_str = jwt.as_deref().ok_or("Croli 登录态缺少 access_token，请在客户端重新登录")?;
+/// 完成已认证 Clerk JWT 的设备注册、网关 Key 换取与实时模型校验（本机导入与浏览器 OAuth 共用）。
+pub(crate) fn complete_session(
+    jwt_str: &str,
+    refresh: Option<String>,
+    expires_at: Option<i64>,
+    fallback_user_id: Option<&str>,
+    fallback_account: Option<String>,
+    source_label: &str,
+) -> Result<ImportedDesktop, String> {
     let user_id = jwt_sub(jwt_str)
-        .or_else(|| (!auth.user_id.is_empty()).then(|| auth.user_id.clone()))
+        .or_else(|| fallback_user_id.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
         .ok_or("Croli 登录态缺少可识别的用户身份（sub）")?;
     let client = blocking_client(20)?;
     let mut device = croli_device::ensure_registered_blocking(&client, &user_id, jwt_str, false)?;
@@ -569,9 +559,9 @@ pub(crate) fn import_desktop_session() -> Result<ImportedDesktop, String> {
         Err((_, msg)) => return Err(msg),
     };
 
-    let account = auth.account.clone().or_else(|| {
-        decode_jwt_payload(jwt_str).as_ref().and_then(jwt_account)
-    });
+    let account = fallback_account
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| decode_jwt_payload(jwt_str).as_ref().and_then(jwt_account));
     let session = Session {
         gateway_key: gateway_key.clone(),
         access_token: Some(jwt_str.to_string()),
@@ -585,9 +575,9 @@ pub(crate) fn import_desktop_session() -> Result<ImportedDesktop, String> {
     let detection = LoginDetection {
         found: true,
         masked: Some(crate::connections::mask(&gateway_key)),
-        account: account.or_else(|| display_account(&auth)),
+        account: display_account_for(&user_id, account.as_deref()),
         plan: Some("Croli 免费池".into()),
-        sources: vec!["本机 Croli 登录态（已注册设备并换取网关 Key）".into()],
+        sources: vec![source_label.to_string()],
         message: None,
     };
     Ok(ImportedDesktop {
@@ -595,6 +585,40 @@ pub(crate) fn import_desktop_session() -> Result<ImportedDesktop, String> {
         detection,
         models,
     })
+}
+
+/// 一次性导入本机 Croli 登录态：必要时经 Clerk 续期，完成 0.0.18+ P-256 设备注册，换取 `csk_` 网关 Key 并拉取模型列表。
+pub(crate) fn import_desktop_session() -> Result<ImportedDesktop, String> {
+    let (auth, _) = read_desktop_auth().ok_or_else(|| {
+        "未读取到本机 Croli 登录态（auth.json），请先在 Croli 客户端中登录".to_string()
+    })?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut jwt = auth.access_token.clone();
+    let mut refresh = auth.refresh_token.clone();
+    let mut expires_at = auth.expires_at;
+
+    let expired = expires_at.is_some_and(|at| at <= now + 60_000) || jwt.is_none();
+    if expired {
+        if let Some(rt) = refresh.as_deref() {
+            let (new_jwt, new_rt, new_exp) =
+                refresh_clerk_blocking(rt, CLERK_TOKEN_URL).map_err(|(_, msg)| msg)?;
+            jwt = Some(new_jwt);
+            if let Some(nr) = new_rt {
+                refresh = Some(nr);
+            }
+            expires_at = Some(new_exp);
+        }
+    }
+
+    let jwt_str = jwt.as_deref().ok_or("Croli 登录态缺少 access_token，请在客户端重新登录")?;
+    complete_session(
+        jwt_str,
+        refresh,
+        expires_at,
+        (!auth.user_id.is_empty()).then_some(auth.user_id.as_str()),
+        auth.account.clone(),
+        "本机 Croli 登录态（已注册设备并换取网关 Key）",
+    )
 }
 
 pub(crate) fn parse_credits_quota(body: &Value, account_email: Option<String>) -> QuotaState {
@@ -750,26 +774,69 @@ fn query_credits_with_jwt(jwt: &str, account_email: Option<String>, url: &str) -
     credits_http_outcome(status.as_u16(), &body, account_email)
 }
 
-/// 供已加密保存的 Croli 订阅账号查询积分与今日免费额度（JWT 过期时自动用 Clerk 续期一次）。
-pub(crate) fn authorized_quota(session: &Session) -> QuotaState {
-    let now = chrono::Utc::now().timestamp_millis();
-    let mut jwt = session.access_token.clone();
-    let expired = session.expires_at.is_some_and(|at| at <= now + 30_000) || jwt.is_none();
-    if expired {
-        if let Some(rt) = session.refresh_token.as_deref() {
-            if let Ok((fresh_jwt, _, _)) = refresh_clerk_blocking(rt, CLERK_TOKEN_URL) {
-                if jwt_sub(&fresh_jwt).as_deref() == Some(session.user_id.as_str()) {
-                    jwt = Some(fresh_jwt);
-                }
-            }
+fn try_refresh_clerk_session(session: &Session) -> Option<Session> {
+    let mut rt = session
+        .refresh_token
+        .clone()
+        .filter(|s| !s.trim().is_empty())?;
+    let mut renewed = refresh_clerk_blocking(&rt, CLERK_TOKEN_URL);
+    if let Err((true, _)) = &renewed {
+        if let Some(desktop_rt) = desktop_refresh_for_user(&session.user_id, &rt) {
+            rt = desktop_rt;
+            renewed = refresh_clerk_blocking(&rt, CLERK_TOKEN_URL);
         }
     }
-    let Some(jwt) = jwt.as_deref() else {
-        return QuotaState::Unauthorized {
-            reason: "Croli 账户会话已过期，请重新导入登录态（网关 Key 仍可调用模型）".into(),
-        };
+    let (fresh_jwt, next_rt, new_exp) = renewed.ok()?;
+    if !session.user_id.is_empty()
+        && jwt_sub(&fresh_jwt).as_deref() != Some(session.user_id.as_str())
+    {
+        return None;
+    }
+    let mut next = session.clone();
+    next.access_token = Some(fresh_jwt);
+    next.refresh_token = next_rt.or(Some(rt));
+    next.expires_at = Some(new_exp);
+    Some(next)
+}
+
+/// 查积分并在 Clerk 续期时把轮换后的新 `Session` 一并返回，由调用方持久化到数据库，避免单次 refresh_token 丢弃后过期。
+pub(crate) fn authorized_quota_with_refresh(session: &Session) -> (QuotaState, Option<Session>) {
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut current = session.clone();
+    let mut updated: Option<Session> = None;
+    let expired = current.expires_at.is_some_and(|at| at <= now + 30_000)
+        || current.access_token.as_deref().map_or(true, |t| t.trim().is_empty());
+    if expired {
+        if let Some(next) = try_refresh_clerk_session(&current) {
+            current = next.clone();
+            updated = Some(next);
+        }
+    }
+    let Some(jwt) = current.access_token.as_deref() else {
+        return (
+            QuotaState::Unauthorized {
+                reason: "Croli 账户会话已过期，请重新浏览器授权或导入登录态".into(),
+            },
+            updated,
+        );
     };
-    query_credits_with_jwt(jwt, session.account.clone(), CREDITS_BALANCE_URL)
+    let state = query_credits_with_jwt(jwt, current.account.clone(), CREDITS_BALANCE_URL);
+    if matches!(state, QuotaState::Unauthorized { .. }) && updated.is_none() {
+        if let Some(next) = try_refresh_clerk_session(&current) {
+            let retried = query_credits_with_jwt(
+                next.access_token.as_deref().unwrap_or_default(),
+                next.account.clone(),
+                CREDITS_BALANCE_URL,
+            );
+            return (retried, Some(next));
+        }
+    }
+    (state, updated)
+}
+
+/// 供已加密保存的 Croli 订阅账号查询积分与今日免费额度（JWT 过期时自动用 Clerk 续期一次）。
+pub(crate) fn authorized_quota(session: &Session) -> QuotaState {
+    authorized_quota_with_refresh(session).0
 }
 
 /// 本机 Croli 登录态兜底额度查询（未走加密保存路径时）。

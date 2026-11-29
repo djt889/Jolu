@@ -36,6 +36,8 @@ pub(crate) fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + S
         capabilities::library_subagent_remove,
         mcp::mcp_overview, mcp::mcp_preview_diff, mcp::mcp_save, mcp::mcp_set_enabled,
         mcp::mcp_delete, mcp::mcp_resolve_target, mcp::mcp_import_scan, mcp::mcp_import_apply,
+        mcp::mcp_hub_preview, mcp::mcp_hub_set, mcp::mcp_probe_tools, mcp::mcp_restart_process,
+        mcp::mcp_save_projects,
         agents::gateway_wiring_applied, agents::gateway_wiring_preflight,
         agents::gateway_wiring_preview, agents::gateway_long_context_set, gateway_access::gateway_client_key_limits_set,
         gateway_access::gateway_models_dev_refresh, gateway_access::gateway_models_dev_status, gateway_access::gateway_allow_ips_set,

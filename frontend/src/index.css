@@ -1310,16 +1310,19 @@ html.reduce-motion .ctx-bar[data-wave] > .ctx-seg { animation: none; }
   position: relative;
   width: 400px;
   overflow: hidden;
-  border-radius: 18px;
-  background: var(--surface);
-  box-shadow: 0 4px 5px var(--jolu-cc-shadow);
+  border-radius: 22px;
+  background: #121715;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 4px 12px rgba(0, 0, 0, 0.44),
+    0 14px 32px rgba(0, 0, 0, 0.34);
 }
 .island-morph::after {
   content: "";
   pointer-events: none;
   position: absolute;
   inset: 0;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   border-radius: inherit;
 }
 .island-morph .island-shell { box-shadow: none; border-color: transparent; background: transparent; }
@@ -1448,6 +1451,19 @@ html:not(.island-window), html:not(.island-window) * {
   html:not(.island-window) *::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
   html:not(.island-window)::-webkit-scrollbar-corner,
   html:not(.island-window) *::-webkit-scrollbar-corner { background: transparent; }
+}
+
+/* 灵动岛独立窗口全部隐藏原生滚动条（保留滚轮流畅滚动），避免深色卡片侧边出现亮白系统滚动槽。 */
+html.island-window,
+html.island-window * {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+html.island-window::-webkit-scrollbar,
+html.island-window *::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 

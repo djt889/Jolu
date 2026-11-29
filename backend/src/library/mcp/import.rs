@@ -6,12 +6,12 @@ use serde_json::Value;
 
 use super::format::{
     entry_hash_from_value, is_secret_key, looks_like_plaintext_secret, normalize_opencode_refs,
-    suggested_var_name, validate_server_name,
+    normalize_project_dir, project_config_path, suggested_var_name, validate_server_name,
 };
 use super::store;
 use super::types::{
     McpImportCandidate, McpImportChoice, McpImportOutcome, McpImportPreview, McpImportSource,
-    McpServerRecord, McpTransport, MCP_AGENTS,
+    McpServerRecord, McpTransport, MCP_AGENTS, MCP_HUB_ENTRY_NAME,
 };
 use crate::gateway::wiring_diff::display_path;
 use crate::library::{agent_key, agents};
@@ -20,6 +20,8 @@ use crate::library::{agent_key, agents};
 struct ParsedExternal {
     agent: String,
     path: String,
+    scope: String,
+    project_dir: Option<String>,
     name: String,
     ownership: String,
     transport: McpTransport,
@@ -34,8 +36,16 @@ struct ParsedExternal {
 }
 
 impl ParsedExternal {
-    fn fingerprint(&self) -> (McpTransport, &str, &[String], &str, &str) {
-        (self.transport, &self.command, &self.args, &self.cwd, &self.url)
+    fn fingerprint(&self) -> (McpTransport, &str, &[String], &str, &str, &str, Option<&str>) {
+        (
+            self.transport,
+            &self.command,
+            &self.args,
+            &self.cwd,
+            &self.url,
+            &self.scope,
+            self.project_dir.as_deref(),
+        )
     }
 }
 
@@ -43,31 +53,54 @@ pub fn import_scan_at(
     path_of: &impl Fn(&str) -> Option<PathBuf>,
     conn: &Connection,
 ) -> McpImportPreview {
+    import_scan_with_projects(path_of, conn, &[])
+}
+
+pub fn import_scan_with_projects(
+    path_of: &impl Fn(&str) -> Option<PathBuf>,
+    conn: &Connection,
+    project_dirs: &[String],
+) -> McpImportPreview {
     let mut parsed_list = Vec::new();
     let mut failures = Vec::new();
     let mut scanned_agents = 0usize;
 
     for agent in MCP_AGENTS {
-        let (Some(key), Some(path)) = (agent_key(agent), path_of(agent)) else {
-            continue;
-        };
-        scanned_agents += 1;
-        let entries = match agents::read_entries(&path, agent, key) {
-            Ok(list) => list,
-            Err(reason) => {
-                failures.push(((*agent).to_string(), reason));
+        let Some(key) = agent_key(agent) else { continue };
+        if let Some(path) = path_of(agent) {
+            scanned_agents += 1;
+            scan_single_file(
+                conn,
+                agent,
+                key,
+                &path,
+                "global",
+                None,
+                &mut parsed_list,
+                &mut failures,
+            );
+        }
+        for proj in project_dirs {
+            let norm = normalize_project_dir(proj);
+            if norm.is_empty() {
                 continue;
             }
-        };
-        let shown = display_path(&path);
-        for (name, raw) in entries {
-            let ownership = classify_ownership(conn, agent, &path, &name, &raw);
-            if ownership == "jolu" {
+            let Some(path) = project_config_path(agent, &norm) else {
+                continue;
+            };
+            if !crate::steady::exists(&path) {
                 continue;
             }
-            if let Some(parsed) = parse_external_entry(agent, &shown, &name, ownership, &raw) {
-                parsed_list.push(parsed);
-            }
+            scan_single_file(
+                conn,
+                agent,
+                key,
+                &path,
+                "project",
+                Some(norm),
+                &mut parsed_list,
+                &mut failures,
+            );
         }
     }
 
@@ -111,6 +144,8 @@ pub fn import_scan_at(
                     agent: item.agent.clone(),
                     path: item.path.clone(),
                     ownership: item.ownership.clone(),
+                    scope: item.scope.clone(),
+                    project_dir: item.project_dir.clone(),
                 });
             }
 
@@ -169,6 +204,8 @@ pub fn import_scan_at(
                 status,
                 conflict_reason,
                 already_in_library: in_lib.is_some(),
+                scope: first.scope.clone(),
+                project_dir: first.project_dir.clone(),
             });
         }
     }
@@ -177,6 +214,47 @@ pub fn import_scan_at(
         candidates,
         failures,
         scanned_agents,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_single_file(
+    conn: &Connection,
+    agent: &str,
+    key: &str,
+    path: &std::path::Path,
+    scope: &str,
+    project_dir: Option<String>,
+    parsed_list: &mut Vec<ParsedExternal>,
+    failures: &mut Vec<(String, String)>,
+) {
+    let entries = match agents::read_entries(path, agent, key) {
+        Ok(list) => list,
+        Err(reason) => {
+            failures.push((agent.to_string(), reason));
+            return;
+        }
+    };
+    let shown = display_path(path);
+    for (name, raw) in entries {
+        if name == MCP_HUB_ENTRY_NAME {
+            continue;
+        }
+        let ownership = classify_ownership(conn, agent, path, &name, &raw);
+        if ownership == "jolu" {
+            continue;
+        }
+        if let Some(parsed) = parse_external_entry(
+            agent,
+            &shown,
+            scope,
+            project_dir.clone(),
+            &name,
+            ownership,
+            &raw,
+        ) {
+            parsed_list.push(parsed);
+        }
     }
 }
 
@@ -211,6 +289,8 @@ fn cluster_by_content(items: Vec<ParsedExternal>) -> Vec<Vec<ParsedExternal>> {
 fn parse_external_entry(
     agent: &str,
     shown_path: &str,
+    scope: &str,
+    project_dir: Option<String>,
     name: &str,
     ownership: String,
     raw: &Value,
@@ -316,6 +396,8 @@ fn parse_external_entry(
     Some(ParsedExternal {
         agent: agent.to_string(),
         path: shown_path.to_string(),
+        scope: scope.to_string(),
+        project_dir,
         name: name.to_string(),
         ownership,
         transport,
@@ -335,7 +417,16 @@ pub fn import_apply_at(
     conn: &Connection,
     choices: &[McpImportChoice],
 ) -> Result<McpImportOutcome, String> {
-    let preview = import_scan_at(path_of, conn);
+    import_apply_with_projects(path_of, conn, &[], choices)
+}
+
+pub fn import_apply_with_projects(
+    path_of: &impl Fn(&str) -> Option<PathBuf>,
+    conn: &Connection,
+    project_dirs: &[String],
+    choices: &[McpImportChoice],
+) -> Result<McpImportOutcome, String> {
+    let preview = import_scan_with_projects(path_of, conn, project_dirs);
     let mut imported = Vec::new();
     let mut skipped = Vec::new();
     let now = chrono::Utc::now().timestamp_millis();
@@ -387,6 +478,10 @@ pub fn import_apply_at(
         }
 
         let source_agents: Vec<&str> = cand.sources.iter().map(|s| s.agent.as_str()).collect();
+        let scope_note = match cand.project_dir.as_deref() {
+            Some(dir) => format!("从 {}（项目 {dir}）导入", source_agents.join(" / ")),
+            None => format!("从 {} 导入", source_agents.join(" / ")),
+        };
         let record = McpServerRecord {
             name: target_name.clone(),
             transport: cand.transport,
@@ -397,11 +492,14 @@ pub fn import_apply_at(
             url: cand.url.clone(),
             headers,
             enabled: true,
-            note: format!("从 {} 导入", source_agents.join(" / ")),
+            note: scope_note,
             source: format!("imported:{}", source_agents.join(",")),
             updated_ms: now,
+            disabled_tools: Vec::new(),
+            hub_mode: if cand.cwd.is_empty() { "auto".into() } else { "direct".into() },
+            cached_tools: Vec::new(),
+            tools_probed_ms: None,
         };
-        // 导入只写 Jolu 数据库，不改写 Agent 配置文件、不登记 mcp_targets/mcp_applied（用户勾选分发后才接管）
         store::upsert_server(conn, &record)?;
         imported.push(target_name);
     }

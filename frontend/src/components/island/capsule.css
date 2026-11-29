@@ -385,15 +385,6 @@
   display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; cursor: pointer; align-self: flex-start;
 }
 .cap-pill:hover { background: var(--pn-capsule-fill-2); }
-/* 展开卡片里的连接切换器与复用块始终适配硬件深色表面 */
-.cap-hd button {
-  background: var(--pn-capsule-fill) !important;
-  color: var(--pn-capsule-text) !important;
-  border-color: var(--pn-capsule-stroke) !important;
-}
-.cap-hd button:hover:not(:disabled) {
-  background: var(--pn-capsule-fill-2) !important;
-}
 .cap-ex .text-text-primary { color: var(--pn-capsule-text); }
 .cap-ex .text-text-secondary { color: var(--pn-capsule-text-2); }
 .cap-ex .text-text-tertiary { color: var(--pn-capsule-text-3); }
@@ -494,8 +485,21 @@
 
 @keyframes cap-flow { from { background-position: -60% 0; } to { background-position: 160% 0; } }
 
-/* 卡片超过舞台可用高度：内部纵向滚动 */
-.cap-content-box.cap-scroll { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; }
+/* 卡片超过舞台可用高度：内部纵向滚动（隐藏系统滚动条，保留滚轮滚动） */
+.cap-content-box.cap-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.cap-content-box.cap-scroll::-webkit-scrollbar,
+.cap-recap-ach-list::-webkit-scrollbar,
+.cap-drawer-list::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
 .cap-content-box.cap-scroll .cap-ex { position: relative; }
 .cap-content-box.cap-scroll .cap-cl { display: none; }
 .cap-toggle:focus-visible { outline: 2px solid var(--pn-capsule-blue); outline-offset: -2px; border-radius: inherit; }
@@ -870,7 +874,7 @@ html.reduce-motion .cap-dock-glide { transition-duration: 0.01ms; }
   padding: 2px 0;
 }
 .cap-recap-ach-toggle:hover { color: var(--pn-capsule-text); }
-.cap-recap-ach-list { display: flex; flex-direction: column; gap: 6px; max-height: 156px; overflow-y: auto; scrollbar-width: thin; }
+.cap-recap-ach-list { display: flex; flex-direction: column; gap: 6px; max-height: 156px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; -ms-overflow-style: none; }
 .cap-recap-ach-row {
   display: flex;
   align-items: flex-start;
@@ -905,3 +909,421 @@ html.reduce-motion .cap-dock-glide { transition-duration: 0.01ms; }
 .cap-recap-btn-soft:hover { background: var(--pn-capsule-fill-2); }
 .cap-recap-btn-primary { background: #16a862; color: #ffffff; }
 .cap-recap-btn-primary:hover { background: #1ec072; }
+
+/* ---------- I-08 展开态重塑：顶栏控件、内嵌连接抽屉、内置窗口控制面与紧凑微卡 ---------- */
+.cap-hd-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.cap-trigger-pill {
+  height: 28px;
+  max-width: 146px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: var(--pn-capsule-fill);
+  color: var(--pn-capsule-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.cap-trigger-pill:hover:not(:disabled) {
+  background: var(--pn-capsule-fill-2);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+.cap-trigger-pill:disabled { opacity: 0.45; cursor: not-allowed; }
+.cap-trigger-pill-on {
+  background: rgba(61, 214, 140, 0.14);
+  border-color: rgba(61, 214, 140, 0.48);
+  color: #7be3ad;
+}
+.cap-gear-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: var(--pn-capsule-fill);
+  color: var(--pn-capsule-text-2);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.cap-gear-btn:hover {
+  background: var(--pn-capsule-fill-2);
+  color: var(--pn-capsule-text);
+}
+.cap-gear-btn-on {
+  background: rgba(61, 214, 140, 0.15);
+  border-color: rgba(61, 214, 140, 0.48);
+  color: var(--pn-capsule-green);
+}
+
+/* 内嵌深色连接抽屉 */
+.cap-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border-radius: 16px;
+  background: #141a17;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  animation: cap-sheet-in 180ms var(--cap-spring) both;
+}
+.cap-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1px 4px 2px;
+}
+.cap-drawer-auto {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: var(--pn-capsule-fill);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.cap-drawer-auto:hover:not(:disabled) { background: var(--pn-capsule-fill-2); }
+.cap-drawer-auto-on {
+  background: rgba(61, 214, 140, 0.14);
+  border-color: rgba(61, 214, 140, 0.4);
+}
+.cap-drawer-sep { height: 1px; background: rgba(255, 255, 255, 0.08); margin: 2px 4px; }
+.cap-drawer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.cap-drawer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  flex-shrink: 0;
+  padding: 0 9px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: var(--pn-capsule-text);
+  cursor: pointer;
+  transition: background-color 130ms ease;
+}
+.cap-drawer-row:hover:not(:disabled) { background: rgba(255, 255, 255, 0.07); }
+.cap-drawer-row-on { background: rgba(61, 214, 140, 0.12); }
+.cap-drawer-row:disabled { cursor: not-allowed; }
+.cap-drawer-kind {
+  font-family: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--pn-capsule-text-2);
+  flex-shrink: 0;
+}
+.cap-drawer-manage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: #7be3ad;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 130ms ease;
+}
+.cap-drawer-manage:hover { background: rgba(61, 214, 140, 0.1); }
+
+/* 内置窗口控制面 */
+.cap-ctrl-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: cap-sheet-in 190ms var(--cap-spring) both;
+}
+.cap-ctrl-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cap-ctrl-back {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--pn-capsule-fill);
+  color: var(--pn-capsule-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.cap-ctrl-back:hover { background: var(--pn-capsule-fill-2); }
+.cap-ctrl-tile {
+  height: 48px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--pn-capsule-fill);
+  color: var(--pn-capsule-text-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+.cap-ctrl-tile:hover:not(:disabled) { background: var(--pn-capsule-fill-2); color: var(--pn-capsule-text); }
+.cap-ctrl-tile:active:not(:disabled) { transform: scale(0.96); }
+.cap-ctrl-tile:disabled { opacity: 0.38; cursor: not-allowed; }
+.cap-ctrl-tile-on {
+  background: rgba(61, 214, 140, 0.14);
+  border-color: rgba(61, 214, 140, 0.45);
+  color: #7be3ad;
+}
+.cap-ctrl-pos {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 13px;
+  background: var(--pn-capsule-fill);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.cap-ctrl-pos-btn {
+  height: 28px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: var(--pn-capsule-text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.cap-ctrl-pos-btn:hover:not(:disabled) { color: var(--pn-capsule-text); background: rgba(255, 255, 255, 0.06); }
+.cap-ctrl-pos-btn-on {
+  background: var(--pn-capsule-green);
+  color: #03150b;
+  font-weight: 700;
+}
+.cap-ctrl-pos-btn-on:hover:not(:disabled) { background: var(--pn-capsule-green); color: #03150b; }
+.cap-ctrl-shrink {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 2px;
+}
+.cap-ctrl-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--pn-capsule-fill);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.cap-ctrl-seg-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--pn-capsule-text-2);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.cap-ctrl-seg-btn:hover:not(:disabled) { color: var(--pn-capsule-text); }
+.cap-ctrl-seg-btn-on {
+  background: var(--pn-capsule-green);
+  color: #03150b;
+  font-weight: 700;
+}
+.cap-ctrl-action {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--pn-capsule-fill);
+  color: var(--pn-capsule-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.cap-ctrl-action:hover:not(:disabled) { background: var(--pn-capsule-fill-2); }
+.cap-ctrl-action:disabled { opacity: 0.38; cursor: not-allowed; }
+.cap-ctrl-danger {
+  border-color: rgba(255, 107, 111, 0.3);
+  background: rgba(255, 107, 111, 0.12);
+  color: var(--pn-capsule-red);
+}
+.cap-ctrl-danger:hover:not(:disabled) { background: rgba(255, 107, 111, 0.22); }
+
+/* 胶囊展开态紧凑 Bento 微卡（消除图 1 空旷感） */
+.cap-hero-compact {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.cap-bento-stack {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cap-bento-card {
+  width: 100%;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--pn-capsule-fill);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+button.cap-bento-card { cursor: pointer; }
+button.cap-bento-card:hover,
+button.cap-bento-card.on {
+  background: var(--pn-capsule-fill-2);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+button.cap-bento-card.pin {
+  border-color: rgba(76, 163, 255, 0.45);
+}
+.cap-bento-bar-track {
+  height: 5px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--pn-capsule-track);
+}
+.cap-bento-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 320ms var(--cap-spring);
+}
+.cap-bento-today {
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--pn-capsule-fill);
+  padding: 8px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cap-foot-compact {
+  border-top: 1px solid var(--pn-capsule-fill-2);
+  padding-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cap-foot-note {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--pn-capsule-text-3);
+}
+
+/* 图二风经典灵动岛深色硬件卡片（UsageIsland） */
+.cls-shell {
+  background: #121715;
+  color: var(--pn-capsule-text);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 22px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 4px 12px rgba(0, 0, 0, 0.44),
+    0 14px 32px rgba(0, 0, 0, 0.34);
+}
+.cls-shell .text-text-primary { color: var(--pn-capsule-text); }
+.cls-shell .text-text-secondary { color: var(--pn-capsule-text-2); }
+.cls-shell .text-text-tertiary { color: var(--pn-capsule-text-3); }
+.cls-shell .bg-track { background: var(--pn-capsule-track); }
+.cls-shell .border-t { border-color: rgba(255, 255, 255, 0.08); }
+.cls-bars-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: #1a211e;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.cls-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.cls-stat-cell {
+  border-radius: 12px;
+  background: #1a211e;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+@keyframes cap-sheet-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+html.reduce-motion .cap-drawer,
+html.reduce-motion .cap-ctrl-panel { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .cap-drawer,
+  .cap-ctrl-panel { animation: none; }
+}
+

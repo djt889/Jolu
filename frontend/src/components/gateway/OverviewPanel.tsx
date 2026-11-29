@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { isTauri, type StatsOverviewDto } from "@/lib/api"
 import type { ContextSessionRowDto, DayOverviewDto, GatewayStatusDto, RouteLogDto } from "@/lib/gatewayApi"
 import type { SessionView } from "@/lib/gatewaySessions"
-import { relativeTime } from "@/lib/gatewaySessions"
+import { modelPart, relativeTime } from "@/lib/gatewaySessions"
 import { agentLabel } from "@/lib/gatewayPage"
 import { sanitizePortInput } from "@/lib/gatewayPort"
 import {
@@ -44,6 +44,10 @@ const TREND_HOURS = 12
 const OVERVIEW_SESSION_GRID =
   "grid-cols-[minmax(144px,1.25fr)_minmax(104px,1fr)_minmax(114px,1fr)_minmax(72px,0.72fr)_96px_18px] @max-[680px]:grid-cols-[minmax(0,1fr)_minmax(108px,0.9fr)_96px_18px]"
 
+/** R1-01 卡片内「路由流水 / 失败请求」子视图 6 列网格 */
+const OVERVIEW_LOG_GRID =
+  "grid-cols-[minmax(124px,1.05fr)_minmax(110px,1fr)_minmax(110px,1fr)_64px_92px_18px] @max-[680px]:grid-cols-[minmax(0,1fr)_minmax(104px,0.9fr)_92px_18px]"
+
 /**
  * 模型路由 · 概览 —— 设计稿 R1-01（浅色）/ R1-02（深色，同构，颜色全走令牌）。
  *
@@ -68,6 +72,7 @@ export function OverviewPanel(props: {
   inFlightCount?: number
   contexts: ContextSessionRowDto[] | null
   logRows: RouteLogDto[]
+  logTotal?: number | null
   nowMs: number
   updatedAt: number | null
   sources: number
@@ -86,10 +91,10 @@ export function OverviewPanel(props: {
   onOpenMiddleware: () => void
   onOpenGroups: (slug?: string) => void
   onRefresh: () => void
-  onOpenLog: () => void
+  onOpenLog: (resultFilter?: string) => void
   onOpenContext: (platform: string, sessionId: string) => void
 }) {
-  const { day, todayStats, activeMiddlewares, connections, defaultConnection, range, onRange, sessions, contexts, logRows, nowMs, updatedAt, attention, busy, status } = props
+  const { day, todayStats, activeMiddlewares, connections, defaultConnection, range, onRange, sessions, contexts, logRows, logTotal, nowMs, updatedAt, attention, busy, status } = props
   const privacyActive = isPrivacyActive(effectivePrivacyConfig(useSettings().settings))
   const [search, setSearch] = useState("")
   const [filter, setFilter] = useState<StatusFilter>("all")
@@ -234,7 +239,8 @@ export function OverviewPanel(props: {
       {/* 第四行：活跃会话（弹性） / 路由分组（300） */}
       <div className="grid grid-cols-1 gap-3.5 @[880px]:grid-cols-[minmax(0,1fr)_300px]">
         <SessionsCard
-          rows={rows} shown={shown} running={runningSessions.length} total={day?.today ?? logRows.length} failed={day?.errors ?? 0}
+          rows={rows} shown={shown} running={runningSessions.length}
+          logRows={logRows} logTotal={logTotal ?? logRows.length} connections={connections}
           search={search} onSearch={setSearch} filter={filter} onFilter={setFilter}
           contextsFailed={contexts === null} nowMs={nowMs} onOpenLog={props.onOpenLog} onOpenContext={props.onOpenContext}
         />
@@ -760,66 +766,244 @@ function LatencyCard({ p50, p95, samples }: { p50: number | null; p95: number | 
   )
 }
 
-/** 活跃会话（R1-01 第 4 行左）：胶囊页签 + 搜索 + 奇数行浅底斑马纹表格。 */
-function SessionsCard({ rows, shown, running, total, failed, search, onSearch, filter, onFilter, contextsFailed, nowMs, onOpenLog, onOpenContext }: {
+type ActivitySubTab = "sessions" | "logs" | "failed"
+
+/** 活跃会话 / 路由流水 / 失败请求（R1-01 第 4 行左）：三页签切换 + 搜索 + 奇数行浅底斑马纹表格。 */
+function SessionsCard({ rows, shown, running, logRows, logTotal, connections, search, onSearch, filter, onFilter, contextsFailed, nowMs, onOpenLog, onOpenContext }: {
   rows: ActiveSessionRow[]
   shown: ActiveSessionRow[]
   running: number
-  total: number
-  failed: number
+  logRows: RouteLogDto[]
+  logTotal: number
+  connections: Connection[]
   search: string
   onSearch: (value: string) => void
   filter: StatusFilter
   onFilter: (value: StatusFilter) => void
   contextsFailed: boolean
   nowMs: number
-  onOpenLog: () => void
+  onOpenLog: (resultFilter?: string) => void
   onOpenContext: (platform: string, sessionId: string) => void
 }) {
+  const [subTab, setSubTab] = useState<ActivitySubTab>("sessions")
+  const byId = useMemo(() => new Map(connections.map((c) => [c.id, c])), [connections])
+  const bySlug = useMemo(() => new Map(connections.filter((c) => c.slug).map((c) => [c.slug as string, c])), [connections])
+  const failedLogs = useMemo(() => logRows.filter((row) => row.result !== "ok"), [logRows])
+  const shownLogs = useMemo(() => {
+    const base = subTab === "failed" ? failedLogs : logRows
+    const needle = search.trim().toLowerCase()
+    if (!needle) return base
+    return base.filter((row) => {
+      const conn = (row.connection_id && byId.get(row.connection_id)) || (row.source ? bySlug.get(row.source) : undefined)
+      const hay = [
+        row.agent ? agentLabel(row.agent) : "",
+        row.agent ?? "",
+        row.requested_model,
+        row.upstream_model ?? "",
+        row.source ?? "",
+        conn?.baseName ?? "",
+      ].join("\n").toLowerCase()
+      return hay.includes(needle)
+    })
+  }, [subTab, failedLogs, logRows, search, byId, bySlug])
+
+  const pillClass = (active: boolean) => cn(
+    "jn-interactive flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[13px]",
+    active
+      ? "bg-jn-primary font-semibold text-jn-on-primary"
+      : "bg-jn-well font-medium text-jn-text-2 hover:bg-jn-track hover:text-jn-text",
+  )
+
   return (
     <section className="@container flex min-w-0 flex-col gap-2.5 rounded-jn-card border border-jn-line bg-jn-surface px-3.5 pt-3.5 pb-2.5 shadow-jn-surface">
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="flex h-8 items-center gap-1.5 rounded-full bg-jn-primary px-3.5 text-[13px] font-semibold text-jn-on-primary">
-          <span className="tabular-nums font-bold">{running}</span> 活跃会话
-        </span>
-        <TactileButton variant="button" type="button" onClick={onOpenLog} className="jn-interactive flex h-8 items-center gap-1.5 rounded-full bg-jn-well px-3.5 text-[13px] font-medium text-jn-text-2 hover:bg-jn-track hover:text-jn-text">
-          <span className="tabular-nums font-bold text-jn-text">{total}</span> 路由流水
-        </TactileButton>
-        <TactileButton variant="button" type="button" onClick={onOpenLog} className="jn-interactive flex h-8 items-center gap-1.5 rounded-full bg-jn-well px-3.5 text-[13px] font-medium text-jn-text-2 hover:bg-jn-track hover:text-jn-text">
-          <span className="tabular-nums font-bold text-jn-text">{failed}</span> 失败请求
-        </TactileButton>
-        <span className="min-w-0 flex-1" />
-        <Input size="md" icon="search" value={search} onChange={(event) => onSearch(event.target.value)} placeholder="搜索会话或项目" aria-label="搜索会话" className="h-8 w-[176px] shrink-0" />
-        <div className="w-[106px] shrink-0">
-          <Select variant="filter" width="full" label="按状态筛选" value={filter}
-            onChange={(value) => onFilter(value as StatusFilter)}
-            options={STATUS_FILTERS.map((option) => ({ value: option.id, label: option.label }))} />
+        <div role="tablist" aria-label="路由活动视图" className="flex flex-wrap items-center gap-1.5">
+          <TactileButton
+            variant="button"
+            type="button"
+            role="tab"
+            aria-selected={subTab === "sessions"}
+            title={running > 0 ? `${running} 个会话正在生成` : "经过模型路由的全部 Agent 会话"}
+            onClick={() => setSubTab("sessions")}
+            className={pillClass(subTab === "sessions")}
+          >
+            <span className={cn("tabular-nums font-bold", subTab !== "sessions" && "text-jn-text")}>{rows.length}</span> 活跃会话
+          </TactileButton>
+          <TactileButton
+            variant="button"
+            type="button"
+            role="tab"
+            aria-selected={subTab === "logs"}
+            onClick={() => setSubTab("logs")}
+            className={pillClass(subTab === "logs")}
+          >
+            <span className={cn("tabular-nums font-bold", subTab !== "logs" && "text-jn-text")}>{logTotal}</span> 路由流水
+          </TactileButton>
+          <TactileButton
+            variant="button"
+            type="button"
+            role="tab"
+            aria-selected={subTab === "failed"}
+            onClick={() => setSubTab("failed")}
+            className={pillClass(subTab === "failed")}
+          >
+            <span className={cn("tabular-nums font-bold", subTab !== "failed" && (failedLogs.length > 0 ? "text-jn-danger" : "text-jn-text"))}>{failedLogs.length}</span> 失败请求
+          </TactileButton>
         </div>
+        <span className="min-w-0 flex-1" />
+        <Input
+          size="md"
+          icon="search"
+          value={search}
+          onChange={(event) => onSearch(event.target.value)}
+          placeholder={subTab === "sessions" ? "搜索会话、Agent 或项目" : "搜索模型、来源或 Agent"}
+          aria-label={subTab === "sessions" ? "搜索会话" : "搜索路由流水"}
+          className="h-8 w-[176px] shrink-0"
+        />
+        {subTab === "sessions" ? (
+          <div className="w-[106px] shrink-0">
+            <Select variant="filter" width="full" label="按状态筛选" value={filter}
+              onChange={(value) => onFilter(value as StatusFilter)}
+              options={STATUS_FILTERS.map((option) => ({ value: option.id, label: option.label }))} />
+          </div>
+        ) : (
+          <TactileButton
+            variant="button"
+            type="button"
+            onClick={() => onOpenLog(subTab === "failed" ? "failed" : "all")}
+            className="jn-interactive flex h-8 shrink-0 items-center gap-1 rounded-full bg-jn-well px-3 text-[12px] font-medium text-jn-text-2 hover:bg-jn-track hover:text-jn-text"
+          >
+            完整流水
+            <Icon name="next" size="xs" />
+          </TactileButton>
+        )}
       </div>
 
-      <div className={cn("grid h-[30px] items-center gap-3 px-2.5 text-[12px] font-medium text-jn-text-3", OVERVIEW_SESSION_GRID)}>
-        <span>Agent / 会话</span>
-        <span className="@max-[680px]:hidden">实际模型</span>
-        <span>上下文</span>
-        <span className="@max-[680px]:hidden">缓存读取</span>
-        <span>状态</span>
-        <span />
-      </div>
+      {subTab === "sessions" ? (
+        <>
+          <div className={cn("grid h-[30px] items-center gap-3 px-2.5 text-[12px] font-medium text-jn-text-3", OVERVIEW_SESSION_GRID)}>
+            <span>Agent / 会话</span>
+            <span className="@max-[680px]:hidden">实际模型</span>
+            <span>上下文</span>
+            <span className="@max-[680px]:hidden">缓存读取</span>
+            <span>状态</span>
+            <span />
+          </div>
 
-      {shown.length === 0 && (
-        <p className="rounded-[14px] bg-jn-well px-2.5 py-7 text-center text-[12px] text-jn-text-3">
-          {rows.length === 0 ? "还没有经过模型路由的会话。" : "没有符合条件的会话。"}
-        </p>
+          {shown.length === 0 && (
+            <p className="rounded-[14px] bg-jn-well px-2.5 py-7 text-center text-[12px] text-jn-text-3">
+              {rows.length === 0 ? "还没有经过模型路由的会话。" : "没有符合条件的会话。"}
+            </p>
+          )}
+          <div className="flex flex-col gap-1">
+            {shown.slice(0, 8).map((row) => (
+              <SessionLine key={row.key} row={row} nowMs={nowMs} contextsFailed={contextsFailed} onOpen={() => onOpenContext(row.platform, row.sessionId)} />
+            ))}
+          </div>
+          <p className="px-2.5 pt-0.5 text-[11px] text-jn-text-3">
+            缓存读取已包含在输入中；未采集与 0 分开显示。{shown.length > 8 ? `　共 ${shown.length} 个会话，显示最近 8 个。` : ""}
+          </p>
+        </>
+      ) : (
+        <>
+          <div className={cn("grid h-[30px] items-center gap-3 px-2.5 text-[12px] font-medium text-jn-text-3", OVERVIEW_LOG_GRID)}>
+            <span>Agent / 时间</span>
+            <span className="@max-[680px]:hidden">请求模型</span>
+            <span>路由到</span>
+            <span className="@max-[680px]:hidden">耗时</span>
+            <span>结果</span>
+            <span />
+          </div>
+
+          {shownLogs.length === 0 && (
+            <p className="rounded-[14px] bg-jn-well px-2.5 py-7 text-center text-[12px] text-jn-text-3">
+              {search.trim()
+                ? "没有符合条件的路由流水。"
+                : subTab === "failed"
+                  ? "当前保留范围内没有失败请求。"
+                  : "还没有经过模型路由的请求记录。"}
+            </p>
+          )}
+          <div className="flex flex-col gap-1">
+            {shownLogs.slice(0, 8).map((row, index) => (
+              <OverviewLogLine
+                key={row.id ?? `${row.ts}-${index}`}
+                row={row}
+                nowMs={nowMs}
+                connection={(row.connection_id && byId.get(row.connection_id)) || (row.source ? bySlug.get(row.source) : undefined)}
+                onOpen={() => onOpenLog(subTab === "failed" ? "failed" : "all")}
+              />
+            ))}
+          </div>
+          <p className="flex items-center justify-between gap-2 px-2.5 pt-0.5 text-[11px] text-jn-text-3">
+            <span>
+              {subTab === "failed"
+                ? `最近流水中共 ${failedLogs.length} 条非成功记录${shownLogs.length > 8 ? "，显示最近 8 条" : ""}。`
+                : `保留范围内共 ${logTotal} 条流水${shownLogs.length > 8 ? "，显示最近 8 条" : ""}。`}
+            </span>
+            <button type="button" onClick={() => onOpenLog(subTab === "failed" ? "failed" : "all")} className="shrink-0 font-medium text-jn-primary-ink hover:underline">
+              查看全部 →
+            </button>
+          </p>
+        </>
       )}
-      <div className="flex flex-col gap-1">
-        {shown.slice(0, 8).map((row) => (
-          <SessionLine key={row.key} row={row} nowMs={nowMs} contextsFailed={contextsFailed} onOpen={() => onOpenContext(row.platform, row.sessionId)} />
-        ))}
-      </div>
-      <p className="px-2.5 pt-0.5 text-[11px] text-jn-text-3">
-        缓存读取已包含在输入中；未采集与 0 分开显示。{shown.length > 8 ? `　共 ${shown.length} 个会话，显示最近 8 个。` : ""}
-      </p>
     </section>
+  )
+}
+
+function OverviewLogLine({ row, nowMs, connection, onOpen }: {
+  row: RouteLogDto
+  nowMs: number
+  connection: Connection | undefined
+  onOpen: () => void
+}) {
+  const agentName = row.agent ? agentLabel(row.agent) : "未识别客户端"
+  const model = row.upstream_model ?? (row.source ? modelPart(row.requested_model, row.source) : null)
+  const targetName = connection?.baseName ?? row.source ?? "—"
+  const tone: StatusTone = row.result === "ok" ? "success" : row.result === "rejected" ? "neutral" : "danger"
+  const resultText = row.result === "ok" ? "成功" : row.result === "rejected" ? "拒绝" : row.result === "cancelled" ? "已取消" : "失败"
+  const statusSub = [row.status_code != null ? `HTTP ${row.status_code}` : null, relativeTime(row.ts, nowMs)].filter(Boolean).join(" · ")
+  return (
+    <TactileButton
+      variant="row"
+      type="button"
+      onClick={onOpen}
+      className={cn(
+        "jn-interactive grid h-[52px] w-full min-w-0 items-center gap-3 overflow-hidden rounded-[14px] px-2.5 text-left odd:bg-jn-well hover:bg-jn-primary-wash/50",
+        OVERVIEW_LOG_GRID,
+      )}
+    >
+      <span className="flex min-w-0 items-center gap-2.5">
+        <span className="flex size-[30px] shrink-0 items-center justify-center rounded-[10px] bg-jn-surface">
+          {row.agent ? <AgentBadge agent={row.agent} name={agentName} size={24} /> : <Icon name="navGateway" size="sm" className="text-jn-text-3" />}
+        </span>
+        <span className="flex min-w-0 flex-col gap-px">
+          <span className="truncate text-[13px] font-semibold text-jn-text" title={agentName}>{agentName}</span>
+          <span className="truncate text-[11px] tabular-nums text-jn-text-3">{new Date(row.ts).toLocaleTimeString("zh-CN", { hour12: false })}</span>
+        </span>
+      </span>
+
+      <span className="min-w-0 flex-col gap-px @max-[680px]:hidden">
+        <span className="block truncate font-mono text-[11.5px] font-medium text-jn-text" title={row.requested_model}>{row.requested_model}</span>
+        <span className="block truncate text-[11px] text-jn-text-3">{row.decision ?? (row.resolved_from === "bare" ? "裸名解析" : "直连路由")}</span>
+      </span>
+
+      <span className="min-w-0 flex-col gap-px">
+        <span className="block truncate font-mono text-[11.5px] font-medium text-jn-text" title={model ?? undefined}>{model ?? "—"}</span>
+        <span className="block truncate text-[11px] text-jn-text-3" title={targetName}>{targetName}</span>
+      </span>
+
+      <span className="truncate text-[12px] font-medium tabular-nums text-jn-text-2 @max-[680px]:hidden">
+        {formatLatency(row.duration_ms)}
+      </span>
+
+      <span className="flex min-w-0 flex-col items-start overflow-hidden" title={statusSub}>
+        <StatusPill tone={tone} className="max-w-full">{resultText}</StatusPill>
+        <span className="mt-0.5 w-full truncate text-[10.5px] tabular-nums text-jn-text-3">{statusSub}</span>
+      </span>
+
+      <span className="justify-self-end text-jn-text-3"><Icon name="next" size="sm" /></span>
+    </TactileButton>
   )
 }
 

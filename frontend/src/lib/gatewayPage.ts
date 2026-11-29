@@ -7,13 +7,27 @@ import type { GatewayMode, GatewayStatusDto, WiringStatusDto } from "./gatewayAp
  * 与 AGENTS.md「未知值、真实的零、能力不支持、查询失败、数据过期要分别表达」一致。
  */
 
-/** 接入工具的展示名（与 providerCatalog 的平台文案对齐）。 */
+/** 接入工具的展示名（与 providerCatalog / AgentBadge 的全量 Agent 列表对齐）。 */
 export const AGENT_LABELS: Readonly<Record<string, string>> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   zcode: "ZCode",
   gemini: "Gemini CLI",
   opencode: "OpenCode",
+  kimi: "Kimi Code",
+  dsh: "DeepSeek Harness",
+  pi: "Pi",
+  pencil: "Pencil",
+  qoder: "Qoder",
+  "qoder-cn": "Qoder CN",
+  qwen: "Qwen Code",
+  antigravity: "Antigravity",
+  workbuddy: "WorkBuddy",
+  vscode: "VS Code",
+  continue: "Continue",
+  cline: "Cline",
+  copilot: "GitHub Copilot",
+  gateway: "模型路由",
 }
 
 export function agentLabel(agent: string): string {

@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 use rusqlite::Connection;
+use serde_json::{json, Value};
 
 use super::*;
 
@@ -43,6 +46,27 @@ fn builtin_stub() -> Option<(String, Vec<String>)> {
     Some((r"C:\jolu\jolu.exe".into(), vec!["--mcp-search".into()]))
 }
 
+fn base_input(name: &str, transport: McpTransport) -> McpServerInput {
+    McpServerInput {
+        name: name.into(),
+        transport,
+        command: String::new(),
+        args: Vec::new(),
+        cwd: String::new(),
+        env: BTreeMap::new(),
+        url: String::new(),
+        headers: BTreeMap::new(),
+        enabled: true,
+        note: String::new(),
+        targets: Vec::new(),
+        force_agents: Vec::new(),
+        scope: "global".into(),
+        project_dirs: Vec::new(),
+        hub_mode: "auto".into(),
+        disabled_tools: Vec::new(),
+    }
+}
+
 #[test]
 fn all_eight_verified_agents_round_trip_stdio() {
     let dir = temp_dir("eight-agents");
@@ -50,26 +74,16 @@ fn all_eight_verified_agents_round_trip_stdio() {
     let paths = agent_paths(&dir);
     let backup = dir.join("backups");
 
-    let input = McpServerInput {
-        name: "playwright".into(),
-        transport: McpTransport::Stdio,
-        command: "npx".into(),
-        args: vec!["-y".into(), "@playwright/mcp@latest".into()],
-        cwd: String::new(),
-        env: BTreeMap::new(),
-        url: String::new(),
-        headers: BTreeMap::new(),
-        enabled: true,
-        note: "浏览器自动化".into(),
-        targets: MCP_AGENTS.iter().map(|s| s.to_string()).collect(),
-        force_agents: Vec::new(),
-    };
+    let mut input = base_input("playwright", McpTransport::Stdio);
+    input.command = "npx".into();
+    input.args = vec!["-y".into(), "@playwright/mcp@latest".into()];
+    input.note = "浏览器自动化".into();
+    input.targets = MCP_AGENTS.iter().map(|s| s.to_string()).collect();
 
     let outcome = save_server_at(&conn, &paths, Some(&backup), &input, builtin_stub()).unwrap();
     assert_eq!(outcome.server.synced_count, 8, "8 家已验证 Agent 应全部同步成功：{:?}", outcome.outcomes);
     assert_eq!(outcome.server.attention_count, 0);
 
-    // 停用应撤掉所有文件条目但保留 targets 勾选
     let paused = set_enabled_at(&conn, &paths, Some(&backup), "playwright", false, builtin_stub()).unwrap();
     assert!(!paused.server.server.enabled);
     assert_eq!(paused.server.synced_count, 0);
@@ -80,10 +94,8 @@ fn all_eight_verified_agents_round_trip_stdio() {
         assert!(!text.contains("playwright"), "{agent} 停用后应移除条目：{text}");
     }
 
-    // 写前备份应已生成
-    assert!(backup.exists() && std::fs::read_dir(&backup).unwrap().next().is_some(), "修改已有文件前必须生成备份");
+    assert!(backup.exists() && std::fs::read_dir(&backup).unwrap().next().is_some());
 
-    // 重新启用自动恢复 8 家
     let resumed = set_enabled_at(&conn, &paths, Some(&backup), "playwright", true, builtin_stub()).unwrap();
     assert_eq!(resumed.server.synced_count, 8);
     let _ = std::fs::remove_dir_all(dir);
@@ -96,49 +108,24 @@ fn remote_http_env_refs_map_correctly_and_block_zcode_and_plaintext() {
     let paths = agent_paths(&dir);
     let backup = dir.join("backups");
 
-    // 1. 明文密钥必须被拒绝保存
-    let mut bad_headers = BTreeMap::new();
-    bad_headers.insert("Authorization".into(), "Bearer sk-real-plaintext-secret-123456".into());
-    let bad = McpServerInput {
-        name: "context7".into(),
-        transport: McpTransport::Http,
-        command: String::new(),
-        args: Vec::new(),
-        cwd: String::new(),
-        env: BTreeMap::new(),
-        url: "https://mcp.context7.com/mcp".into(),
-        headers: bad_headers,
-        enabled: true,
-        note: String::new(),
-        targets: vec!["claude-code".into()],
-        force_agents: Vec::new(),
-    };
+    let mut bad = base_input("context7", McpTransport::Http);
+    bad.url = "https://mcp.context7.com/mcp".into();
+    bad.headers.insert("Authorization".into(), "Bearer sk-real-plaintext-secret-123456".into());
+    bad.targets = vec!["claude-code".into()];
     let err = save_server_at(&conn, &paths, Some(&backup), &bad, builtin_stub()).unwrap_err();
     assert!(err.contains("明文"), "{err}");
 
-    // 2. 使用 ${ENV_VAR} 引用：Claude Code 保留 ${VAR}、OpenCode 转 {env:VAR}、Codex 映射 bearer_token_env_var、Gemini 用 httpUrl、ZCode 拒绝下发
-    let mut good_headers = BTreeMap::new();
-    good_headers.insert("Authorization".into(), "Bearer ${CONTEXT7_API_KEY}".into());
-    let good = McpServerInput {
-        name: "context7".into(),
-        transport: McpTransport::Http,
-        command: String::new(),
-        args: Vec::new(),
-        cwd: String::new(),
-        env: BTreeMap::new(),
-        url: "https://mcp.context7.com/mcp".into(),
-        headers: good_headers,
-        enabled: true,
-        note: "最新文档".into(),
-        targets: vec![
-            "claude-code".into(),
-            "codex".into(),
-            "opencode".into(),
-            "gemini".into(),
-            "zcode".into(),
-        ],
-        force_agents: Vec::new(),
-    };
+    let mut good = base_input("context7", McpTransport::Http);
+    good.url = "https://mcp.context7.com/mcp".into();
+    good.headers.insert("Authorization".into(), "Bearer ${CONTEXT7_API_KEY}".into());
+    good.note = "最新文档".into();
+    good.targets = vec![
+        "claude-code".into(),
+        "codex".into(),
+        "opencode".into(),
+        "gemini".into(),
+        "zcode".into(),
+    ];
 
     let plan = preview_save_at(&conn, &paths, &good, builtin_stub()).unwrap();
     assert_eq!(plan.write_count, 4);
@@ -149,7 +136,7 @@ fn remote_http_env_refs_map_correctly_and_block_zcode_and_plaintext() {
     let zcode_target = res.server.targets.iter().find(|t| t.agent == "zcode").unwrap();
     assert!(zcode_target.env_ref_blocked);
     assert_eq!(zcode_target.status, "incompatible");
-    assert!(!paths("zcode").unwrap().exists(), "ZCode 含变量引用时不得创建或写入文件");
+    assert!(!paths("zcode").unwrap().exists());
 
     let codex_text = std::fs::read_to_string(paths("codex").unwrap()).unwrap();
     assert!(codex_text.contains(r#"bearer_token_env_var = "CONTEXT7_API_KEY""#), "{codex_text}");
@@ -168,23 +155,12 @@ fn user_modified_entry_is_protected_until_explicit_resolve() {
     let paths = agent_paths(&dir);
     let backup = dir.join("backups");
 
-    let input = McpServerInput {
-        name: "pg-ro".into(),
-        transport: McpTransport::Stdio,
-        command: "npx".into(),
-        args: vec!["-y".into(), "pg-mcp".into()],
-        cwd: String::new(),
-        env: BTreeMap::new(),
-        url: String::new(),
-        headers: BTreeMap::new(),
-        enabled: true,
-        note: String::new(),
-        targets: vec!["codex".into(), "claude-code".into()],
-        force_agents: Vec::new(),
-    };
+    let mut input = base_input("pg-ro", McpTransport::Stdio);
+    input.command = "npx".into();
+    input.args = vec!["-y".into(), "pg-mcp".into()];
+    input.targets = vec!["codex".into(), "claude-code".into()];
     save_server_at(&conn, &paths, Some(&backup), &input, builtin_stub()).unwrap();
 
-    // 模拟用户在 Codex 手动加了一个参数
     let codex_path = paths("codex").unwrap();
     let edited = std::fs::read_to_string(&codex_path)
         .unwrap()
@@ -199,13 +175,11 @@ fn user_modified_entry_is_protected_until_explicit_resolve() {
         "user_modified"
     );
 
-    // 再次普通保存不得覆盖用户改动
     let mut updated = input.clone();
     updated.args = vec!["-y".into(), "pg-mcp@2".into()];
     save_server_at(&conn, &paths, Some(&backup), &updated, builtin_stub()).unwrap();
     assert!(std::fs::read_to_string(&codex_path).unwrap().contains("pg-mcp-custom"));
 
-    // 显式选择「覆盖同步」才写入最新配置
     let forced = resolve_target_at(&conn, &paths, Some(&backup), "pg-ro", "codex", "overwrite", builtin_stub()).unwrap();
     assert_eq!(forced.server.attention_count, 0);
     assert!(std::fs::read_to_string(&codex_path).unwrap().contains("pg-mcp@2"));
@@ -246,7 +220,7 @@ fn import_merges_identical_flags_conflicts_and_hides_plaintext_secrets() {
 
     let preview = import::import_scan_at(&paths, &conn);
     let serialized = serde_json::to_string(&preview).unwrap();
-    assert!(!serialized.contains("ghp_supersecretvalue123456"), "导入预览绝不可带出明文密钥");
+    assert!(!serialized.contains("ghp_supersecretvalue123456"));
 
     let c7 = preview.candidates.iter().find(|c| c.name == "context7").unwrap();
     assert_eq!(c7.status, "merged");
@@ -256,7 +230,6 @@ fn import_merges_identical_flags_conflicts_and_hides_plaintext_secrets() {
     assert_eq!(gh_list.len(), 2);
     assert!(gh_list.iter().all(|c| c.status == "conflict"));
 
-    // 导入 context7 到库：不写 mcp_targets / mcp_applied，不改 Agent 文件
     let out = import::import_apply_at(
         &paths,
         &conn,
@@ -268,9 +241,8 @@ fn import_merges_identical_flags_conflicts_and_hides_plaintext_secrets() {
     )
     .unwrap();
     assert_eq!(out.imported, vec!["context7"]);
-    assert!(store::list_targets(&conn, "context7").is_empty(), "导入后默认仍归用户，勾选分发后才接管");
+    assert!(store::list_targets(&conn, "context7").is_empty());
 
-    // 含明文密钥且不转换时必须拒绝导入
     let gh_with_pt = gh_list.iter().find(|c| !c.plaintext_env_keys.is_empty()).unwrap();
     let refused = import::import_apply_at(
         &paths,
@@ -285,7 +257,6 @@ fn import_merges_identical_flags_conflicts_and_hides_plaintext_secrets() {
     assert!(refused.imported.is_empty());
     assert_eq!(refused.skipped.len(), 1);
 
-    // 勾选「转为环境变量引用」并改名后可安全导入
     let converted = import::import_apply_at(
         &paths,
         &conn,
@@ -310,7 +281,6 @@ fn legacy_library_applied_migrates_without_deleting_old_table() {
     let paths = agent_paths(&dir);
     let backup = dir.join("backups");
 
-    // 模拟旧版已通过 library_install 装好的 jolu-search
     let claude = paths("claude-code").unwrap();
     let item = crate::library::search_item_with(std::path::Path::new(r"C:\jolu\jolu.exe"));
     crate::library::install_at(&claude, &conn, "claude-code", &item).unwrap();
@@ -323,8 +293,396 @@ fn legacy_library_applied_migrates_without_deleting_old_table() {
         js.targets.iter().find(|t| t.agent == "claude-code").unwrap().status,
         "synced"
     );
-    // 旧表 library_applied 保留只读不删
     assert_eq!(crate::library::applied_names(&conn, "claude-code"), vec!["jolu-search"]);
 
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn project_scope_and_native_tool_disable_and_project_import() {
+    let dir = temp_dir("project-scope");
+    let conn = open_db(&dir);
+    let paths = agent_paths(&dir);
+    let backup = dir.join("backups");
+    let proj_a = dir.join("proj-a");
+    let proj_b = dir.join("proj-b");
+    std::fs::create_dir_all(&proj_a).unwrap();
+    std::fs::create_dir_all(&proj_b).unwrap();
+
+    let mut input = base_input("pg-ro", McpTransport::Stdio);
+    input.command = "npx".into();
+    input.args = vec!["-y".into(), "@mcp/postgres".into()];
+    input.scope = "project".into();
+    input.project_dirs = vec![
+        proj_a.to_string_lossy().to_string(),
+        proj_b.to_string_lossy().to_string(),
+    ];
+    input.disabled_tools = vec!["drop_table".into(), "execute_write".into()];
+    input.targets = vec!["claude-code".into(), "codex".into(), "gemini".into(), "opencode".into()];
+
+    let res = save_server_at(&conn, &paths, Some(&backup), &input, builtin_stub()).unwrap();
+    assert_eq!(res.server.scope, "project");
+    assert_eq!(res.server.project_dirs.len(), 2);
+    assert_eq!(res.server.synced_count, 4);
+
+    // 验证各家项目级路径与原生单工具停用字段
+    assert!(proj_a.join(".mcp.json").exists());
+    assert!(proj_b.join(".mcp.json").exists());
+    assert!(!paths("claude-code").unwrap().exists(), "项目级配置不应污染全局 .claude.json");
+
+    let codex_toml = std::fs::read_to_string(proj_a.join(".codex").join("config.toml")).unwrap();
+    assert!(codex_toml.contains("disabled_tools"), "{codex_toml}");
+    assert!(codex_toml.contains("drop_table"), "{codex_toml}");
+
+    let gemini_json = std::fs::read_to_string(proj_a.join(".gemini").join("settings.json")).unwrap();
+    assert!(gemini_json.contains("excludeTools"), "{gemini_json}");
+
+    let opencode_json: Value =
+        serde_json::from_str(&std::fs::read_to_string(proj_a.join("opencode.json")).unwrap()).unwrap();
+    assert_eq!(opencode_json["tools"]["pg-ro_drop_table"], Value::Bool(false));
+    assert_eq!(opencode_json["tools"]["pg-ro_execute_write"], Value::Bool(false));
+
+    // 项目级导入扫描应能发现外部项目级 MCP 条目并标注 scope = project
+    let ext_proj = dir.join("proj-ext");
+    std::fs::create_dir_all(&ext_proj).unwrap();
+    std::fs::write(
+        ext_proj.join(".mcp.json"),
+        r#"{"mcpServers":{"local-docs":{"command":"npx","args":["-y","docs-mcp"]}}}"#,
+    )
+    .unwrap();
+    let preview = import::import_scan_with_projects(
+        &paths,
+        &conn,
+        &[ext_proj.to_string_lossy().to_string()],
+    );
+    let cand = preview.candidates.iter().find(|c| c.name == "local-docs").unwrap();
+    assert_eq!(cand.scope, "project");
+    assert!(cand.project_dir.as_deref().unwrap().ends_with("proj-ext"));
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn hub_reconcile_on_direct_override_and_off_restore_all_eight_agents() {
+    let dir = temp_dir("hub-reconcile");
+    let conn = open_db(&dir);
+    let paths = agent_paths(&dir);
+    let backup = dir.join("backups");
+
+    // 先在直连模式放 2 个条目：context7（跟随汇聚）+ fs-docs（保持直连例外）
+    let mut c7 = base_input("context7", McpTransport::Http);
+    c7.url = "https://mcp.context7.com/mcp".into();
+    c7.headers.insert("Authorization".into(), "Bearer ${CONTEXT7_API_KEY}".into());
+    c7.targets = vec!["claude-code".into(), "codex".into(), "zcode".into()];
+    save_server_at(&conn, &paths, Some(&backup), &c7, builtin_stub()).unwrap();
+
+    let mut fs_docs = base_input("fs-docs", McpTransport::Stdio);
+    fs_docs.command = "npx".into();
+    fs_docs.args = vec!["-y".into(), "fs-mcp".into()];
+    fs_docs.hub_mode = "direct".into();
+    fs_docs.targets = vec!["claude-code".into()];
+    save_server_at(&conn, &paths, Some(&backup), &fs_docs, builtin_stub()).unwrap();
+
+    // 开启网关汇聚（全部 8 家，包括 ZCode！）
+    let hub_on = McpHubConfig {
+        enabled: true,
+        gateway_running: true,
+        gateway_port: 12731,
+        lan_shared: false,
+        hub_agents: MCP_AGENTS.iter().map(|s| s.to_string()).collect(),
+    };
+    hub_sync::apply_hub_reconcile(&conn, &paths, Some(&backup), &hub_on).unwrap();
+
+    let ov = overview_at_full(&conn, &paths, &backup, builtin_stub(), &hub_on, &[], None).unwrap();
+    assert_eq!(ov.hub.connected_agents, 8, "全部 8 家（含 ZCode）均应接入汇聚：{:?}", ov.hub.agents);
+
+    // Claude Code 里：jolu-hub 已写入，context7 旧直连已清理，fs-docs 保持直连共存
+    let claude_text = std::fs::read_to_string(paths("claude-code").unwrap()).unwrap();
+    assert!(claude_text.contains(MCP_HUB_ENTRY_NAME), "{claude_text}");
+    assert!(!claude_text.contains("context7"), "跟随汇聚的条目不应再残留直连项：{claude_text}");
+    assert!(claude_text.contains("fs-docs"), "直连例外条目必须保留：{claude_text}");
+
+    // ZCode 里：jolu-hub 指向本地回环 HTTP，且在汇聚模式下 context7 的 ZCode 目标变为 synced
+    let zcode_text = std::fs::read_to_string(paths("zcode").unwrap()).unwrap();
+    assert!(zcode_text.contains("http://127.0.0.1:12731/mcp/jolu/hub/zcode"), "{zcode_text}");
+    let c7_view = ov.servers.iter().find(|s| s.server.name == "context7").unwrap();
+    let z_target = c7_view.targets.iter().find(|t| t.agent == "zcode").unwrap();
+    assert!(z_target.via_hub && z_target.status == "synced", "{z_target:?}");
+
+    // 关闭汇聚：移除所有 jolu-hub 并自动恢复直连条目
+    let hub_off = McpHubConfig { enabled: false, ..hub_on };
+    hub_sync::apply_hub_reconcile(&conn, &paths, Some(&backup), &hub_off).unwrap();
+    let claude_after = std::fs::read_to_string(paths("claude-code").unwrap()).unwrap();
+    assert!(!claude_after.contains(MCP_HUB_ENTRY_NAME), "关闭汇聚应移除 jolu-hub：{claude_after}");
+    assert!(claude_after.contains("context7"), "关闭汇聚应自动恢复 context7 直连：{claude_after}");
+    assert!(claude_after.contains("fs-docs"), "{claude_after}");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn hub_router_e2e_http_mock_disabled_tools_64char_and_lan_isolation() {
+    use axum::routing::post;
+    use axum::Router;
+
+    let long_tool = "very_long_tool_name_exceeding_sixty_four_characters_for_router_truncation_test";
+    let long_tool_copy = long_tool.to_string();
+
+    let app = Router::new().route(
+        "/mcp",
+        post(move |body: axum::body::Bytes| {
+            let long_name = long_tool_copy.clone();
+            async move {
+                let req: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+                let method = req["method"].as_str().unwrap_or("");
+                let id = req.get("id").cloned();
+                if id.is_none() || method.starts_with("notifications/") {
+                    return (axum::http::StatusCode::ACCEPTED, "").into_response();
+                }
+                let id = id.unwrap();
+                let res = match method {
+                    "initialize" => json!({"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"mock-http","version":"1.0"}}),
+                    "tools/list" => json!({"tools":[
+                        {"name":"query","description":"只读查询","inputSchema":{"type":"object"}},
+                        {"name":"drop_table","description":"危险删表","inputSchema":{"type":"object"}},
+                        {"name":long_name,"description":"超长工具名","inputSchema":{"type":"object"}}
+                    ]}),
+                    "tools/call" => {
+                        let name = req["params"]["name"].as_str().unwrap_or("");
+                        json!({"content":[{"type":"text","text":format!("mock-ok:{name}")}],"isError":false})
+                    }
+                    _ => json!({}),
+                };
+                use axum::response::IntoResponse;
+                (
+                    axum::http::StatusCode::OK,
+                    [(axum::http::header::CONTENT_TYPE, "application/json")],
+                    json!({"jsonrpc":"2.0","id":id,"result":res}).to_string(),
+                )
+                    .into_response()
+            }
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv_handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let deps = crate::proxy::test_support::bare_deps();
+    {
+        let conn = deps.db.lock().unwrap();
+        let now = chrono::Utc::now().timestamp_millis();
+        // 1. 远程 HTTP MCP（屏蔽 drop_table）
+        store::upsert_server(
+            &conn,
+            &McpServerRecord {
+                name: "remote-db".into(),
+                transport: McpTransport::Http,
+                command: String::new(),
+                args: Vec::new(),
+                cwd: String::new(),
+                env: BTreeMap::new(),
+                url: format!("http://{addr}/mcp"),
+                headers: BTreeMap::new(),
+                enabled: true,
+                note: String::new(),
+                source: "jolu".into(),
+                updated_ms: now,
+                disabled_tools: vec!["drop_table".into()],
+                hub_mode: "auto".into(),
+                cached_tools: Vec::new(),
+                tools_probed_ms: None,
+            },
+        )
+        .unwrap();
+        store::add_target(&conn, "remote-db", "claude-code").unwrap();
+
+        // 2. 本机 stdio MCP（仅允许本机回环调用，局域网远端必须隐藏并拦截）
+        store::upsert_server(
+            &conn,
+            &McpServerRecord {
+                name: "local-shell".into(),
+                transport: McpTransport::Stdio,
+                command: "echo".into(),
+                args: Vec::new(),
+                cwd: String::new(),
+                env: BTreeMap::new(),
+                url: String::new(),
+                headers: BTreeMap::new(),
+                enabled: true,
+                note: String::new(),
+                source: "jolu".into(),
+                updated_ms: now,
+                disabled_tools: Vec::new(),
+                hub_mode: "auto".into(),
+                cached_tools: vec![McpToolInfo {
+                    name: "run".into(),
+                    description: "local".into(),
+                    input_schema: None,
+                }],
+                tools_probed_ms: Some(now),
+            },
+        )
+        .unwrap();
+        store::add_target(&conn, "local-shell", "claude-code").unwrap();
+    }
+
+    let rt = Arc::new(runtime::McpRuntime::new(Duration::from_secs(60)));
+
+    // 1. tools/list：过滤掉 drop_table、超长工具名 <= 64 字符
+    let list_resp = crate::gateway::mcp_hub::handle_post_with_runtime(
+        deps.clone(),
+        rt.clone(),
+        "claude-code",
+        false,
+        axum::body::Bytes::from(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#),
+    )
+    .await;
+    let list_body = axum::body::to_bytes(list_resp.into_body(), 1024 * 1024).await.unwrap();
+    let list_json: Value = serde_json::from_slice(&list_body).unwrap();
+    let tools = list_json["result"]["tools"].as_array().unwrap();
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert!(names.contains(&"remote-db__query"), "{names:?}");
+    assert!(!names.iter().any(|n| n.contains("drop_table")), "屏蔽工具不得出现在 tools/list：{names:?}");
+    let truncated = format::hub_tool_name("remote-db", long_tool);
+    assert!(truncated.len() <= 64, "截断后长度必须 <= 64：{truncated}");
+    assert!(names.contains(&truncated.as_str()), "{names:?}");
+
+    // 2. tools/call 正常调用放行工具与截断工具名
+    let call_resp = crate::gateway::mcp_hub::handle_post_with_runtime(
+        deps.clone(),
+        rt.clone(),
+        "claude-code",
+        false,
+        axum::body::Bytes::from(
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":truncated,"arguments":{}}})
+                .to_string(),
+        ),
+    )
+    .await;
+    let call_body = axum::body::to_bytes(call_resp.into_body(), 1024 * 1024).await.unwrap();
+    let call_json: Value = serde_json::from_slice(&call_body).unwrap();
+    assert_eq!(call_json["result"]["isError"], Value::Bool(false));
+    assert!(
+        call_json["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(long_tool),
+        "{call_json}"
+    );
+
+    // 3. 尝试直接调用被屏蔽的 drop_table 必须被拦截
+    let blocked_resp = crate::gateway::mcp_hub::handle_post_with_runtime(
+        deps.clone(),
+        rt.clone(),
+        "claude-code",
+        false,
+        axum::body::Bytes::from(
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"remote-db__drop_table","arguments":{}}}"#,
+        ),
+    )
+    .await;
+    let blocked_body = axum::body::to_bytes(blocked_resp.into_body(), 1024 * 1024).await.unwrap();
+    let blocked_json: Value = serde_json::from_slice(&blocked_body).unwrap();
+    assert_eq!(blocked_json["result"]["isError"], Value::Bool(true));
+
+    // 4. 局域网远端调用（remote_caller = true）：禁止调 local-shell stdio，但允许 remote-db HTTP
+    let lan_block = crate::gateway::mcp_hub::handle_post_with_runtime(
+        deps.clone(),
+        rt.clone(),
+        "claude-code",
+        true,
+        axum::body::Bytes::from(
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"local-shell__run","arguments":{}}}"#,
+        ),
+    )
+    .await;
+    let lan_body = axum::body::to_bytes(lan_block.into_body(), 1024 * 1024).await.unwrap();
+    let lan_json: Value = serde_json::from_slice(&lan_body).unwrap();
+    assert_eq!(lan_json["result"]["isError"], Value::Bool(true));
+    assert!(
+        lan_json["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("局域网"),
+        "{lan_json}"
+    );
+
+    srv_handle.abort();
+}
+
+#[tokio::test]
+async fn stdio_shared_process_reuses_pid_and_restarts_cleanly() {
+    let has_node = std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !has_node {
+        return;
+    }
+
+    let script = r#"
+const rl = require('readline').createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.id === undefined) return;
+  let result = {};
+  if (req.method === 'initialize') {
+    result = { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fake-stdio', version: '1.0' } };
+  } else if (req.method === 'tools/list') {
+    result = { tools: [{ name: 'whoami', description: 'return pid', inputSchema: { type: 'object' } }] };
+  } else if (req.method === 'tools/call') {
+    result = { content: [{ type: 'text', text: String(process.pid) }], isError: false };
+  }
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result }) + '\n');
+});
+"#;
+
+    let server = McpServerRecord {
+        name: "fake-stdio".into(),
+        transport: McpTransport::Stdio,
+        command: "node".into(),
+        args: vec!["-e".into(), script.into()],
+        cwd: String::new(),
+        env: BTreeMap::new(),
+        url: String::new(),
+        headers: BTreeMap::new(),
+        enabled: true,
+        note: String::new(),
+        source: "jolu".into(),
+        updated_ms: 0,
+        disabled_tools: Vec::new(),
+        hub_mode: "auto".into(),
+        cached_tools: Vec::new(),
+        tools_probed_ms: None,
+    };
+
+    let rt = Arc::new(runtime::McpRuntime::new(Duration::from_secs(60)));
+    let tools = rt.probe_server(&server).await.unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].name, "whoami");
+
+    let r1 = rt
+        .hub_call_tool(&[server.clone()], false, "fake-stdio__whoami", json!({}))
+        .await
+        .unwrap();
+    let r2 = rt
+        .hub_call_tool(&[server.clone()], false, "fake-stdio__whoami", json!({}))
+        .await
+        .unwrap();
+    let pid1 = r1["content"][0]["text"].as_str().unwrap();
+    let pid2 = r2["content"][0]["text"].as_str().unwrap();
+    assert_eq!(pid1, pid2, "两次调用必须复用同一个共享后台进程 PID");
+
+    rt.restart_server("fake-stdio").await;
+    let r3 = rt
+        .hub_call_tool(&[server.clone()], false, "fake-stdio__whoami", json!({}))
+        .await
+        .unwrap();
+    let pid3 = r3["content"][0]["text"].as_str().unwrap();
+    assert_ne!(pid1, pid3, "重启后应拉起新进程");
+    rt.stop_all().await;
 }

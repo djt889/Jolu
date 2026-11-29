@@ -2,26 +2,40 @@ import type {
   McpAgentMetaDto,
   McpAgentOutcomeDto,
   McpDiffPlanDto,
+  McpHubAgentStatusDto,
+  McpHubOutcomeDto,
+  McpHubStateDto,
   McpImportChoiceDto,
   McpImportOutcomeDto,
   McpImportPreviewDto,
   McpOverviewDto,
+  McpProbeOutcomeDto,
+  McpProjectEntryDto,
   McpServerInputDto,
   McpServerViewDto,
   McpSyncOutcomeDto,
   McpTargetViewDto,
+  McpToolInfoDto,
 } from "@/lib/mcpApi"
-import { hasEnvRef, looksLikePlaintextSecret, mcpAgentLabel, suggestEnvVarName } from "@/lib/mcpManager"
+import { hasEnvRef, looksLikePlaintextSecret, mcpAgentLabel, projectShortName, suggestEnvVarName } from "@/lib/mcpManager"
 
 const DEMO_AGENTS: McpAgentMetaDto[] = [
-  { id: "claude-code", label: "Claude Code", config_path: "~/.claude.json", config_present: true, supports_env_refs: true, supports_sse: true, note: null },
-  { id: "codex", label: "Codex", config_path: "~/.codex/config.toml", config_present: true, supports_env_refs: true, supports_sse: false, note: null },
-  { id: "gemini", label: "Gemini CLI", config_path: "~/.gemini/settings.json", config_present: true, supports_env_refs: true, supports_sse: true, note: null },
-  { id: "opencode", label: "OpenCode", config_path: "~/.config/opencode/opencode.json", config_present: true, supports_env_refs: true, supports_sse: true, note: null },
-  { id: "zcode", label: "ZCode", config_path: "~/.zcode/cli/config.json", config_present: true, supports_env_refs: false, supports_sse: true, note: null },
-  { id: "qoder", label: "Qoder", config_path: "~/.qoder/settings.json", config_present: true, supports_env_refs: true, supports_sse: true, note: "写入的是 Qoder CLI 的配置（qodercli / qoderclicn）" },
-  { id: "qoder-cn", label: "Qoder CN", config_path: "~/.qoder-cn/settings.json", config_present: false, supports_env_refs: true, supports_sse: true, note: "写入的是 Qoder CLI 的配置（qodercli / qoderclicn）" },
-  { id: "workbuddy", label: "WorkBuddy", config_path: "~/.workbuddy/mcp.json", config_present: true, supports_env_refs: true, supports_sse: true, note: "WorkBuddy 只连接批准过的 server：装好后在 WorkBuddy 的 MCP 设置里打开一次" },
+  { id: "claude-code", label: "Claude Code", config_path: "~/.claude.json", config_present: true, supports_env_refs: true, supports_sse: true, supports_direct_tool_disable: false, note: null, project_approval_note: "Claude Code 首次加载项目级 .mcp.json 时需在终端确认批准" },
+  { id: "codex", label: "Codex", config_path: "~/.codex/config.toml", config_present: true, supports_env_refs: true, supports_sse: false, supports_direct_tool_disable: true, note: null, project_approval_note: null },
+  { id: "gemini", label: "Gemini CLI", config_path: "~/.gemini/settings.json", config_present: true, supports_env_refs: true, supports_sse: true, supports_direct_tool_disable: true, note: null, project_approval_note: null },
+  { id: "opencode", label: "OpenCode", config_path: "~/.config/opencode/opencode.json", config_present: true, supports_env_refs: true, supports_sse: true, supports_direct_tool_disable: true, note: null, project_approval_note: null },
+  { id: "zcode", label: "ZCode", config_path: "~/.zcode/cli/config.json", config_present: true, supports_env_refs: false, supports_sse: true, supports_direct_tool_disable: false, note: null, project_approval_note: null },
+  { id: "qoder", label: "Qoder", config_path: "~/.qoder/settings.json", config_present: true, supports_env_refs: true, supports_sse: true, supports_direct_tool_disable: false, note: "写入的是 Qoder CLI 的配置（qodercli / qoderclicn）", project_approval_note: "Qoder 首次加载项目级 MCP 配置时需手动确认信任" },
+  { id: "qoder-cn", label: "Qoder CN", config_path: "~/.qoder-cn/settings.json", config_present: false, supports_env_refs: true, supports_sse: true, supports_direct_tool_disable: false, note: "写入的是 Qoder CLI 的配置（qodercli / qoderclicn）", project_approval_note: "Qoder 首次加载项目级 MCP 配置时需手动确认信任" },
+  { id: "workbuddy", label: "WorkBuddy", config_path: "~/.workbuddy/mcp.json", config_present: true, supports_env_refs: true, supports_sse: true, supports_direct_tool_disable: false, note: "WorkBuddy 只连接批准过的 server：装好后在 WorkBuddy 的 MCP 设置里打开一次", project_approval_note: "WorkBuddy 需在 MCP 设置中手动批准后才连接" },
+]
+
+let hubEnabledState = false
+let gatewayRunningState = true
+let hubAgentsState: string[] = DEMO_AGENTS.map((a) => a.id)
+let projectsState: McpProjectEntryDto[] = [
+  { path: "D:/develop/Jolu", name: "Jolu", source: "session", exists: true },
+  { path: "D:/develop/api-srv", name: "api-srv", source: "manual", exists: true },
 ]
 
 function buildTargets(
@@ -29,38 +43,63 @@ function buildTargets(
   enabled: boolean,
   usesEnvRefs: boolean,
   transport: "stdio" | "http" | "sse",
+  hubMode: "auto" | "direct",
+  scope: "global" | "project",
+  projectDirs: string[],
   overrides: Record<string, { status: McpTargetViewDto["status"]; detail: string }> = {},
 ): McpTargetViewDto[] {
   const set = new Set(selected)
+  const hubSet = new Set(hubAgentsState)
   return DEMO_AGENTS.map((a) => {
     const isSel = set.has(a.id)
-    const envBlocked = usesEnvRefs && !a.supports_env_refs
-    const sseBlocked = transport === "sse" && !a.supports_sse
+    const viaHub = hubEnabledState && hubMode === "auto" && hubSet.has(a.id)
+    const envBlocked = !viaHub && usesEnvRefs && !a.supports_env_refs
+    const sseBlocked = !viaHub && transport === "sse" && !a.supports_sse
+    const shownPath = scope === "project" && projectDirs[0] ? `${projectDirs[0]}/.mcp.json` : a.config_path
     const ov = overrides[a.id]
-    if (ov) {
-      return { agent: a.id, selected: isSel, status: ov.status, detail: ov.detail, path: a.config_path, env_ref_blocked: envBlocked, transport_blocked: sseBlocked }
+    if (ov && !viaHub) {
+      return { agent: a.id, selected: isSel, status: ov.status, detail: ov.detail, path: shownPath, env_ref_blocked: envBlocked, transport_blocked: sseBlocked, via_hub: false }
     }
     if (!isSel) {
-      return { agent: a.id, selected: false, status: "unselected", detail: null, path: a.config_path, env_ref_blocked: envBlocked, transport_blocked: sseBlocked }
+      return { agent: a.id, selected: false, status: "unselected", detail: null, path: shownPath, env_ref_blocked: envBlocked, transport_blocked: sseBlocked, via_hub: viaHub }
+    }
+    if (viaHub) {
+      if (!enabled) {
+        return { agent: a.id, selected: true, status: "disabled_preserved", detail: "已停用，重新启用后立即生效", path: shownPath, env_ref_blocked: false, transport_blocked: false, via_hub: true }
+      }
+      if (!gatewayRunningState) {
+        return { agent: a.id, selected: true, status: "hub_offline", detail: "模型路由网关未运行，汇聚工具暂不可用", path: shownPath, env_ref_blocked: false, transport_blocked: false, via_hub: true }
+      }
+      return { agent: a.id, selected: true, status: "synced", detail: null, path: shownPath, env_ref_blocked: false, transport_blocked: false, via_hub: true }
     }
     if (envBlocked) {
-      return { agent: a.id, selected: true, status: "incompatible", detail: "ZCode 配置文件不支持环境变量引用，为防写入明文已禁止下发", path: a.config_path, env_ref_blocked: true, transport_blocked: sseBlocked }
+      return { agent: a.id, selected: true, status: "incompatible", detail: "ZCode 配置文件不支持环境变量引用，为防写入明文已禁止下发", path: shownPath, env_ref_blocked: true, transport_blocked: sseBlocked, via_hub: false }
     }
     if (sseBlocked) {
-      return { agent: a.id, selected: true, status: "incompatible", detail: "Codex 不支持 SSE 传输方式", path: a.config_path, env_ref_blocked: envBlocked, transport_blocked: true }
+      return { agent: a.id, selected: true, status: "incompatible", detail: "Codex 不支持 SSE 传输方式", path: shownPath, env_ref_blocked: envBlocked, transport_blocked: true, via_hub: false }
     }
     if (!enabled) {
-      return { agent: a.id, selected: true, status: "disabled_preserved", detail: "已停用，重新启用后自动恢复同步", path: a.config_path, env_ref_blocked: false, transport_blocked: false }
+      return { agent: a.id, selected: true, status: "disabled_preserved", detail: "已停用，重新启用后自动恢复同步", path: shownPath, env_ref_blocked: false, transport_blocked: false, via_hub: false }
     }
-    return { agent: a.id, selected: true, status: "synced", detail: null, path: a.config_path, env_ref_blocked: false, transport_blocked: false }
+    return { agent: a.id, selected: true, status: "synced", detail: null, path: shownPath, env_ref_blocked: false, transport_blocked: false, via_hub: false }
   })
 }
 
-function hydrate(server: Omit<McpServerViewDto, "synced_count" | "attention_count">): McpServerViewDto {
+function hydrate(server: Omit<McpServerViewDto, "synced_count" | "attention_count" | "effective_mode">): McpServerViewDto {
   const synced_count = server.targets.filter((t) => t.status === "synced").length
-  const attention_count = server.targets.filter((t) => t.status === "user_modified" || t.status === "foreign_conflict" || t.status === "error").length
-  return { ...server, synced_count, attention_count }
+  const attention_count = server.targets.filter((t) => t.status === "user_modified" || t.status === "foreign_conflict" || t.status === "error" || t.status === "hub_offline").length
+  const effective_mode: "hub" | "direct" = hubEnabledState && server.hub_mode === "auto" ? "hub" : "direct"
+  return { ...server, synced_count, attention_count, effective_mode }
 }
+
+const PG_TOOLS: McpToolInfoDto[] = [
+  { name: "query", description: "执行只读 SQL 查询并返回结果集" },
+  { name: "list_tables", description: "列出当前数据库所有表与视图" },
+  { name: "describe_table", description: "查看表字段类型、索引与外键结构" },
+  { name: "explain_query", description: "查看 SQL 执行计划（只读）" },
+  { name: "execute_write", description: "执行 INSERT / UPDATE 写入语句" },
+  { name: "drop_table", description: "删除数据表（高风险操作）" },
+]
 
 function initialServers(): McpServerViewDto[] {
   return [
@@ -77,9 +116,21 @@ function initialServers(): McpServerViewDto[] {
       note: "Jolu 内置免费联网搜索，开箱即用",
       source: "builtin",
       updated_ms: Date.now() - 86_400_000,
+      disabled_tools: [],
+      hub_mode: "auto",
+      cached_tools: [
+        { name: "web_search", description: "联网搜索并返回网页结果列表" },
+        { name: "web_fetch", description: "读取公网网页正文并转为纯文本" },
+      ],
+      tools_probed_ms: Date.now() - 3_600_000,
       builtin: true,
       uses_env_refs: false,
-      targets: buildTargets(["claude-code", "codex", "opencode", "gemini"], true, false, "stdio"),
+      scope: "global",
+      project_dirs: [],
+      targets: buildTargets(["claude-code", "codex", "opencode", "gemini"], true, false, "stdio", "auto", "global", []),
+      runtime_running: true,
+      runtime_calls_today: 12,
+      runtime_error: null,
     }),
     hydrate({
       name: "context7",
@@ -94,9 +145,21 @@ function initialServers(): McpServerViewDto[] {
       note: "实时拉取第三方库最新官方文档",
       source: "jolu",
       updated_ms: Date.now() - 3_600_000,
+      disabled_tools: [],
+      hub_mode: "auto",
+      cached_tools: [
+        { name: "resolve-library-id", description: "按名称解析第三方库 ID" },
+        { name: "get-library-docs", description: "拉取指定版本库文档" },
+      ],
+      tools_probed_ms: Date.now() - 1_800_000,
       builtin: false,
       uses_env_refs: true,
-      targets: buildTargets(["claude-code", "codex", "gemini", "opencode", "workbuddy"], true, true, "http"),
+      scope: "global",
+      project_dirs: [],
+      targets: buildTargets(["claude-code", "codex", "gemini", "opencode", "workbuddy"], true, true, "http", "auto", "global", []),
+      runtime_running: true,
+      runtime_calls_today: 7,
+      runtime_error: null,
     }),
     hydrate({
       name: "postgres-readonly",
@@ -111,11 +174,20 @@ function initialServers(): McpServerViewDto[] {
       note: "本地开发库只读查询与结构检查",
       source: "jolu",
       updated_ms: Date.now() - 7_200_000,
+      disabled_tools: ["execute_write", "drop_table"],
+      hub_mode: "auto",
+      cached_tools: PG_TOOLS,
+      tools_probed_ms: Date.now() - 900_000,
       builtin: false,
       uses_env_refs: true,
-      targets: buildTargets(["claude-code", "codex", "opencode"], true, true, "stdio", {
+      scope: "project",
+      project_dirs: ["D:/develop/Jolu"],
+      targets: buildTargets(["claude-code", "codex", "opencode"], true, true, "stdio", "auto", "project", ["D:/develop/Jolu"], {
         codex: { status: "user_modified", detail: "本机配置中的该条目已被手动修改，自动同步会跳过以防覆盖" },
       }),
+      runtime_running: false,
+      runtime_calls_today: 0,
+      runtime_error: null,
     }),
     hydrate({
       name: "filesystem-docs",
@@ -126,18 +198,90 @@ function initialServers(): McpServerViewDto[] {
       env: {},
       url: "",
       headers: {},
-      enabled: false,
-      note: "只读挂载工作区 docs 文档目录",
+      enabled: true,
+      note: "依赖当前工作目录 · 保持直连挂载 docs/",
       source: "jolu",
       updated_ms: Date.now() - 172_800_000,
+      disabled_tools: [],
+      hub_mode: "direct",
+      cached_tools: [],
+      tools_probed_ms: null,
       builtin: false,
       uses_env_refs: false,
-      targets: buildTargets(["claude-code", "gemini"], false, false, "stdio"),
+      scope: "project",
+      project_dirs: ["D:/develop/Jolu"],
+      targets: buildTargets(["claude-code", "gemini"], true, false, "stdio", "direct", "project", ["D:/develop/Jolu"]),
+      runtime_running: false,
+      runtime_calls_today: 0,
+      runtime_error: null,
     }),
   ]
 }
 
 let serversState: McpServerViewDto[] = initialServers()
+
+function rebuildServersState() {
+  serversState = serversState.map((s) => {
+    const selected = s.targets.filter((t) => t.selected).map((t) => t.agent)
+    const preserved: Record<string, { status: McpTargetViewDto["status"]; detail: string }> = {}
+    for (const t of s.targets) {
+      if (t.status === "user_modified") preserved[t.agent] = { status: "user_modified", detail: t.detail ?? "已手动修改" }
+    }
+    return hydrate({
+      ...s,
+      targets: buildTargets(selected, s.enabled, s.uses_env_refs, s.transport, s.hub_mode, s.scope, s.project_dirs, preserved),
+    })
+  })
+}
+
+function buildHubState(): McpHubStateDto {
+  const hubSet = new Set(hubAgentsState)
+  const agents: McpHubAgentStatusDto[] = DEMO_AGENTS.map((a) => {
+    const enabled = hubSet.has(a.id)
+    let state: McpHubAgentStatusDto["state"] = "disabled"
+    let detail: string | null = "直连模式"
+    if (hubEnabledState) {
+      if (!enabled) {
+        state = "direct_only"
+        detail = "已设为保持直连"
+      } else if (!gatewayRunningState) {
+        state = "gateway_offline"
+        detail = "网关未运行，暂不可用"
+      } else if (a.id === "workbuddy") {
+        state = "needs_approval"
+        detail = a.note
+      } else {
+        state = "connected"
+        detail = null
+      }
+    }
+    return { agent: a.id, label: a.label, enabled, state, detail, path: a.config_path }
+  })
+  const connected_agents = agents.filter((a) => a.state === "connected" || a.state === "needs_approval" || a.state === "gateway_offline").length
+  const processes = serversState
+    .filter((s) => s.enabled && s.hub_mode === "auto")
+    .map((s) => ({
+      server: s.name,
+      transport: s.transport,
+      running: hubEnabledState && gatewayRunningState && s.runtime_running,
+      pid: hubEnabledState && gatewayRunningState && s.runtime_running && s.transport === "stdio" ? 18420 : null,
+      tool_count: s.cached_tools.length,
+      calls_today: s.runtime_calls_today,
+      last_used_ms: s.updated_ms,
+      last_error: s.runtime_error,
+    }))
+  return {
+    enabled: hubEnabledState,
+    gateway_running: gatewayRunningState,
+    gateway_port: 12731,
+    lan_shared: false,
+    hub_url_template: "http://127.0.0.1:12731/mcp/jolu/hub/<agent>",
+    connected_agents,
+    running_processes: processes.filter((p) => p.running).length,
+    agents,
+    processes,
+  }
+}
 
 function usesEnv(input: Pick<McpServerInputDto, "env" | "headers" | "args" | "url">): boolean {
   return (
@@ -149,9 +293,12 @@ function usesEnv(input: Pick<McpServerInputDto, "env" | "headers" | "args" | "ur
 }
 
 export function demoMcpOverview(): McpOverviewDto {
+  rebuildServersState()
   return {
     servers: serversState.map((s) => ({ ...s, targets: s.targets.map((t) => ({ ...t })) })),
     agents: DEMO_AGENTS,
+    projects: [...projectsState],
+    hub: buildHubState(),
     backup_dir: "~/AppData/Roaming/com.jolu.app/gateway-backups",
   }
 }
@@ -162,9 +309,15 @@ export function demoMcpPreviewDiff(input: McpServerInputDto): McpDiffPlanDto {
   const changes: McpDiffPlanDto["changes"] = []
   const skipped: McpDiffPlanDto["skipped"] = []
   const selected = new Set(input.targets)
+  const hubSet = new Set(hubAgentsState)
 
   for (const agent of DEMO_AGENTS) {
     if (!selected.has(agent.id)) continue
+    const viaHub = hubEnabledState && input.hub_mode === "auto" && hubSet.has(agent.id)
+    if (viaHub) {
+      skipped.push({ agent: agent.id, action: "unchanged", reason: "已由网关汇聚热更新生效，无需重写配置", diff: null })
+      continue
+    }
     if (envUsed && !agent.supports_env_refs) {
       skipped.push({ agent: agent.id, action: "incompatible", reason: "ZCode 配置文件不支持环境变量引用，为防写入明文已禁止下发", diff: null })
       continue
@@ -173,53 +326,23 @@ export function demoMcpPreviewDiff(input: McpServerInputDto): McpDiffPlanDto {
       skipped.push({ agent: agent.id, action: "incompatible", reason: "Codex 不支持 SSE 传输方式", diff: null })
       continue
     }
-    if (!input.enabled) {
-      changes.push({
-        agent: agent.id,
-        action: "remove",
-        reason: null,
-        diff: {
-          path: agent.config_path,
-          existed: true,
-          keys: 1,
-          lines: [{ op: "-", text: `  "${name}": { ... }` }],
-        },
-      })
-      continue
-    }
+    const targetPath = input.scope === "project" && input.project_dirs[0] ? `${input.project_dirs[0]}/.mcp.json` : agent.config_path
     const lines = agent.id === "codex"
       ? [
           { op: "+" as const, text: `[mcp_servers.${name}]` },
           ...(input.transport === "stdio"
-            ? [
-                { op: "+" as const, text: `command = ${JSON.stringify(input.command || "npx")}` },
-                { op: "+" as const, text: `args = ${JSON.stringify(input.args)}` },
-              ]
-            : [
-                { op: "+" as const, text: `url = ${JSON.stringify(input.url)}` },
-                ...(Object.entries(input.headers).map(([k, v]) => ({
-                  op: "+" as const,
-                  text: k.toLowerCase() === "authorization" && /\$\{([A-Za-z0-9_]+)\}/.test(v)
-                    ? `bearer_token_env_var = "${v.match(/\$\{([A-Za-z0-9_]+)\}/)?.[1] ?? "MCP_API_KEY"}"`
-                    : `${k} = ${JSON.stringify(v)}`,
-                }))),
-              ]),
+            ? [{ op: "+" as const, text: `command = ${JSON.stringify(input.command || "npx")}` }]
+            : [{ op: "+" as const, text: `url = ${JSON.stringify(input.url)}` }]),
+          ...(input.disabled_tools.length > 0 ? [{ op: "+" as const, text: `disabled_tools = ${JSON.stringify(input.disabled_tools)}` }] : []),
         ]
       : [
-          { op: " " as const, text: `  "${agent.id === "opencode" ? "mcp" : agent.id === "zcode" ? "mcp.servers" : "mcpServers"}": {` },
-          { op: "+" as const, text: `    "${name}": {` },
-          { op: "+" as const, text: `      "type": "${agent.id === "opencode" ? (input.transport === "stdio" ? "local" : "remote") : input.transport}",` },
-          ...(input.transport === "stdio"
-            ? [{ op: "+" as const, text: `      "command": ${JSON.stringify(input.command)}, "args": ${JSON.stringify(input.args)}` }]
-            : [{ op: "+" as const, text: `      "url": ${JSON.stringify(input.url)}` }]),
-          { op: "+" as const, text: "    }" },
-          { op: " " as const, text: "  }" },
+          { op: "+" as const, text: `  "${name}": { "type": "${input.transport}", ${input.transport === "stdio" ? `"command": ${JSON.stringify(input.command)}` : `"url": ${JSON.stringify(input.url)}`} }` },
         ]
     changes.push({
       agent: agent.id,
       action: "update",
       reason: null,
-      diff: { path: agent.config_path, existed: agent.config_present, keys: lines.filter((l) => l.op === "+").length, lines },
+      diff: { path: targetPath, existed: agent.config_present, keys: lines.length, lines },
     })
   }
   return { server_name: name, changes, skipped, write_count: changes.length }
@@ -255,9 +378,27 @@ export function demoMcpSave(input: McpServerInputDto): McpSyncOutcomeDto {
     note: input.note.trim() || existing?.note || "",
     source: existing?.source ?? "jolu",
     updated_ms: Date.now(),
+    disabled_tools: [...input.disabled_tools],
+    hub_mode: input.hub_mode,
+    cached_tools: existing?.cached_tools ?? [],
+    tools_probed_ms: existing?.tools_probed_ms ?? null,
     builtin: existing?.builtin ?? false,
     uses_env_refs: existing?.builtin ? false : envUsed,
-    targets: buildTargets(input.targets, input.enabled, existing?.builtin ? false : envUsed, existing?.builtin ? "stdio" : input.transport, preservedOverrides),
+    scope: input.scope,
+    project_dirs: [...input.project_dirs],
+    targets: buildTargets(
+      input.targets,
+      input.enabled,
+      existing?.builtin ? false : envUsed,
+      existing?.builtin ? "stdio" : input.transport,
+      input.hub_mode,
+      input.scope,
+      input.project_dirs,
+      preservedOverrides,
+    ),
+    runtime_running: existing?.runtime_running ?? false,
+    runtime_calls_today: existing?.runtime_calls_today ?? 0,
+    runtime_error: existing?.runtime_error ?? null,
   })
   serversState = existing
     ? serversState.map((s) => (s.name === next.name ? next : s))
@@ -277,7 +418,7 @@ export function demoMcpSetEnabled(name: string, enabled: boolean): McpSyncOutcom
     ...existing,
     enabled,
     updated_ms: Date.now(),
-    targets: buildTargets(selected, enabled, existing.uses_env_refs, existing.transport, preserved),
+    targets: buildTargets(selected, enabled, existing.uses_env_refs, existing.transport, existing.hub_mode, existing.scope, existing.project_dirs, preserved),
   })
   serversState = serversState.map((s) => (s.name === name ? next : s))
   return { server: next, outcomes: selected.map((a) => ({ agent: a, status: enabled ? "update" : "removed", message: null })) }
@@ -303,6 +444,66 @@ export function demoMcpResolveTarget(name: string, agent: string, action: "overw
   return { server: next, outcomes: [{ agent, status: action === "overwrite" ? "update" : "released", message: null }] }
 }
 
+export function demoMcpHubPreview(enabled: boolean, agents?: string[]): McpDiffPlanDto {
+  const list = agents ?? hubAgentsState
+  return {
+    server_name: "jolu-hub",
+    changes: list.slice(0, 3).map((agent) => ({
+      agent,
+      action: enabled ? "add" : "remove",
+      reason: null,
+      diff: {
+        path: DEMO_AGENTS.find((a) => a.id === agent)?.config_path ?? "~/.claude.json",
+        existed: true,
+        keys: 1,
+        lines: [{ op: enabled ? "+" : "-", text: `  "jolu-hub": { "type": "http", "url": "http://127.0.0.1:12731/mcp/jolu/hub/${agent}" }` }],
+      },
+    })),
+    skipped: [],
+    write_count: list.length,
+  }
+}
+
+export function demoMcpHubSet(enabled: boolean, agents?: string[]): McpHubOutcomeDto {
+  hubEnabledState = enabled
+  if (agents) hubAgentsState = [...agents]
+  rebuildServersState()
+  return {
+    hub: buildHubState(),
+    outcomes: hubAgentsState.map((agent) => ({ agent, status: enabled ? "add" : "removed", message: null })),
+  }
+}
+
+export function demoMcpProbeTools(name: string): McpProbeOutcomeDto {
+  const existing = serversState.find((s) => s.name === name)
+  const tools: McpToolInfoDto[] = existing?.cached_tools.length
+    ? existing.cached_tools
+    : [
+        { name: "read_file", description: "读取指定路径的文件内容" },
+        { name: "list_directory", description: "列出目录下的文件与子目录" },
+        { name: "search_files", description: "按关键字搜索目录内文档" },
+      ]
+  const now = Date.now()
+  serversState = serversState.map((s) =>
+    s.name === name ? { ...s, cached_tools: tools, tools_probed_ms: now, runtime_running: true, runtime_error: null } : s,
+  )
+  return { server: name, tools, probed_ms: now }
+}
+
+export function demoMcpRestartProcess(name: string): void {
+  serversState = serversState.map((s) => (s.name === name ? { ...s, runtime_running: true, runtime_error: null } : s))
+}
+
+export function demoMcpSaveProjects(projects: string[]): McpProjectEntryDto[] {
+  projectsState = projects.map((p) => ({ path: p, name: projectShortName(p), source: "manual", exists: true }))
+  return [...projectsState]
+}
+
+export function demoMcpStartGateway(): void {
+  gatewayRunningState = true
+  rebuildServersState()
+}
+
 export function demoMcpImportScan(): McpImportPreviewDto {
   const names = new Set(serversState.map((s) => s.name))
   return {
@@ -321,10 +522,12 @@ export function demoMcpImportScan(): McpImportPreviewDto {
         header_refs: {},
         plaintext_env_keys: [],
         plaintext_header_keys: [],
-        sources: [{ agent: "claude-code", path: "~/.claude.json", ownership: "external" }],
+        sources: [{ agent: "claude-code", path: "~/.claude.json", ownership: "external", scope: "global", project_dir: null }],
         status: names.has("playwright") ? "exists_same" : "new",
         conflict_reason: null,
         already_in_library: names.has("playwright"),
+        scope: "global",
+        project_dir: null,
       },
       {
         id: "memory-graph",
@@ -339,12 +542,13 @@ export function demoMcpImportScan(): McpImportPreviewDto {
         plaintext_env_keys: [],
         plaintext_header_keys: [],
         sources: [
-          { agent: "claude-code", path: "~/.claude.json", ownership: "external" },
-          { agent: "gemini", path: "~/.gemini/settings.json", ownership: "external" },
+          { agent: "claude-code", path: "D:/develop/Jolu/.mcp.json", ownership: "external", scope: "project", project_dir: "D:/develop/Jolu" },
         ],
-        status: names.has("memory-graph") ? "exists_same" : "merged",
+        status: names.has("memory-graph") ? "exists_same" : "new",
         conflict_reason: null,
         already_in_library: names.has("memory-graph"),
+        scope: "project",
+        project_dir: "D:/develop/Jolu",
       },
       {
         id: "github#1",
@@ -358,10 +562,12 @@ export function demoMcpImportScan(): McpImportPreviewDto {
         header_refs: {},
         plaintext_env_keys: ["GITHUB_PERSONAL_ACCESS_TOKEN"],
         plaintext_header_keys: [],
-        sources: [{ agent: "claude-code", path: "~/.claude.json", ownership: "external" }],
+        sources: [{ agent: "claude-code", path: "~/.claude.json", ownership: "external", scope: "global", project_dir: null }],
         status: "plaintext",
         conflict_reason: "检测到明文密钥，需转为 ${ENV_VAR} 环境变量引用后再导入",
         already_in_library: names.has("github"),
+        scope: "global",
+        project_dir: null,
       },
     ],
   }
@@ -407,9 +613,18 @@ export function demoMcpImportApply(choices: McpImportChoiceDto[]): McpImportOutc
         note: `从 ${cand.sources.map((s) => mcpAgentLabel(s.agent)).join(" / ")} 导入`,
         source: `imported:${cand.sources.map((s) => s.agent).join(",")}`,
         updated_ms: Date.now(),
+        disabled_tools: [],
+        hub_mode: "auto",
+        cached_tools: [],
+        tools_probed_ms: null,
         builtin: false,
         uses_env_refs: envUsed,
-        targets: buildTargets([], true, envUsed, cand.transport),
+        scope: cand.scope,
+        project_dirs: cand.project_dir ? [cand.project_dir] : [],
+        targets: buildTargets([], true, envUsed, cand.transport, "auto", cand.scope, cand.project_dir ? [cand.project_dir] : []),
+        runtime_running: false,
+        runtime_calls_today: 0,
+        runtime_error: null,
       }),
     ]
     imported.push(targetName)

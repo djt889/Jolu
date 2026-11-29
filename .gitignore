@@ -71,9 +71,10 @@ Thumbs.db
 playwright-report/
 test-results/
 
-# 本地助手记忆（不忽略项目文档或共享配置）
+# 本地助手记忆与工作流产物（不忽略项目文档或共享配置）
 /.workbuddy/memory/
 /.claude/settings.local.json
+/.zcode/
 
 # 编辑器本地配置
 .idea/

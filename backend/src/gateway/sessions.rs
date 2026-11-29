@@ -182,7 +182,8 @@ pub fn overview(conn: &Connection) -> rusqlite::Result<SessionsOverview> {
             let agent = live
                 .and_then(|(_, a)| a.clone())
                 .or_else(|| links.first().and_then(|l| l.agent.clone()))
-                .or_else(|| agent_of_platform(&key.0).map(str::to_string));
+                .or_else(|| agent_of_platform(&key.0).map(str::to_string))
+                .or_else(|| (!matches!(key.0.as_str(), "" | "gateway")).then(|| key.0.clone()));
             let gateway_last_ts = [links.iter().map(|l| l.last_ts).max(), snap_ts]
                 .into_iter()
                 .flatten()

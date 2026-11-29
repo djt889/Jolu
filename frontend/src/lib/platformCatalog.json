@@ -139,7 +139,7 @@
       "subscription_quota",
       "credits"
     ],
-    "limitation": "支持从本机 Croli 登录态一次性换取独立网关 Key（csk_…），或直接填写 Croli 网关 API Key 直连 https://ds.croli.net/v1；积分与今日免费额度仅在导入登录态时读取。"
+    "limitation": "支持独立浏览器 OAuth 登录多个 Croli 账号，或从本机 Croli 登录态一次性导入、或填写 csk_ 网关 API Key 直连 https://ds.croli.net/v1；积分与今日免费额度在订阅授权时读取。"
   },
   {
     "id": "custom",

@@ -88,13 +88,68 @@ await import('/src/snapshot/entry.tsx');</script></body></html>`,
   await importDlg.getByRole("button", { name: "导入 2 项" }).click()
   await page.getByText("playwright", { exact: true }).first().waitFor()
 
-  // 6. 测试处理冲突（postgres-readonly → 覆盖同步），待留意清零
+  // 6. 测试处理冲突（postgres-readonly → 覆盖同步），待留意清零并切回「可用子工具」汇总卡
   await page.getByText("postgres-readonly", { exact: true }).first().click()
   const conflictDlg = page.getByRole("dialog", { name: "配置 postgres-readonly" })
   await conflictDlg.getByRole("button", { name: "覆盖同步" }).click()
   await conflictDlg.getByRole("button", { name: "关闭抽屉" }).click()
   await page.waitForTimeout(260)
-  assert.ok(await page.getByText("全部目标配置均保持一致").isVisible(), "覆盖同步后待留意应清零")
+  assert.ok(await page.getByText("可用子工具").isVisible(), "覆盖同步清零待留意后应显示可用子工具汇总卡")
+
+  // 6.2 测试开启网关汇聚（M-05）、抽屉「范围与子工具」（M-06）与汇聚接入弹窗（M-07）
+  const hubBar = page.locator("[data-mcp-hub-bar]")
+  await hubBar.getByRole("switch", { name: "开启网关汇聚" }).click()
+  await hubBar.getByText(/运行中 · \d+ 个共享进程/).waitFor()
+  await page.getByText("网关汇聚", { exact: true }).first().waitFor()
+  await page.getByText("保持直连", { exact: true }).first().waitFor()
+  await shot("06-mcp-hub-on-m05.png")
+
+  // 打开 postgres-readonly → 范围与子工具（M-06）：验证项目芯片、子工具筛选与屏蔽切换
+  await page.getByText("postgres-readonly", { exact: true }).first().click()
+  const pgDlg = page.getByRole("dialog", { name: "配置 postgres-readonly" })
+  await pgDlg.waitFor()
+  await pgDlg.getByRole("button", { name: /范围与子工具/ }).click()
+  await pgDlg.locator("[data-mcp-tool-list]").waitFor()
+  assert.ok(await pgDlg.getByText("D:/develop/Jolu").isVisible(), "应显示已绑定的项目目录芯片")
+  assert.ok(await pgDlg.getByText("drop_table").isVisible(), "应显示子工具 drop_table")
+  await pgDlg.getByRole("switch", { name: "启用子工具 execute_write" }).click()
+  await shot("07-mcp-scope-tools-m06.png")
+  await pgDlg.getByRole("button", { name: "关闭抽屉" }).click()
+  await page.waitForTimeout(240)
+
+  // 打开网关汇聚接入与进程状态弹窗（M-07）：核对 8 家接入与共享进程，并测关闭切回直连
+  await hubBar.getByRole("button", { name: /接入状态/ }).click()
+  const hubDlg = page.getByRole("dialog")
+  await hubDlg.getByText("Agent 汇聚接入（8 / 8）").waitFor()
+  await hubDlg.getByText("ZCode").waitFor()
+  await hubDlg.getByText("后台共享进程与工具探测").waitFor()
+  await shot("08-mcp-hub-modal-m07.png")
+  await hubDlg.getByRole("button", { name: "关闭并切回直连" }).click()
+  await hubBar.getByText("未开启 · 默认直连").waitFor()
+
+  // 6.5 测试「添加 MCP」粘贴官方 JSON 自动识别拆分与一键转环境变量引用
+  await headerActions.getByRole("button", { name: "添加 MCP" }).click()
+  const addDlg = page.getByRole("dialog", { name: "添加 MCP 工具" })
+  await addDlg.waitFor()
+  await addDlg.getByRole("button", { name: "粘贴框" }).click()
+  const pasteBox = addDlg.getByLabel("粘贴 MCP JSON 配置")
+  await pasteBox.fill(JSON.stringify({
+    mcpServers: {
+      "brave-search": {
+        command: "npx",
+        args: ["-y", "@modelcontextprotocol/server-brave-search"],
+        env: { BRAVE_API_KEY: "BSA-demo-plaintext" },
+      },
+    },
+  }, null, 2))
+  await addDlg.getByRole("button", { name: "识别并填入" }).click()
+  assert.equal(await addDlg.locator("#mcp-name-input").inputValue(), "brave-search", "应自动填入名称")
+  assert.equal(await addDlg.locator("#mcp-cmd-input").inputValue(), "npx", "应自动填入命令")
+  assert.equal(await addDlg.locator("#mcp-args-input").inputValue(), "-y @modelcontextprotocol/server-brave-search", "应自动填入参数")
+  await addDlg.getByRole("button", { name: /一键转为/ }).click()
+  await shot("05-mcp-add-smart-paste.png")
+  await addDlg.getByRole("button", { name: "关闭抽屉" }).click()
+  await page.waitForTimeout(240)
 
   // 7. 切到灵动岛页回归：页头不能残留扩展与工具页签或 MCP 按钮
   await nav.getByRole("button", { name: "灵动岛", exact: true }).click()
@@ -105,7 +160,7 @@ await import('/src/snapshot/entry.tsx');</script></body></html>`,
   const unknown = await page.evaluate(() => window.__SNAPSHOT_UNKNOWN__ ?? [])
   assert.deepEqual(unknown, [], `存在未注册的快照命令：${unknown.join(", ")}`)
   assert.deepEqual(errors, [], `浏览器控制台或运行时出现错误：\n${errors.join("\n")}`)
-  console.log(`通过：M-01~M-04 扩展与工具全部 4 张交互截图与断言通过，见 ${output}`)
+  console.log(`通过：M-01~M-07 扩展与工具（1期 + 1.5期 + 2期）全部 8 张交互截图与断言通过，见 ${output}`)
 } finally {
   await browser.close()
 }

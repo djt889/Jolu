@@ -2,11 +2,16 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { EVENTS } from "@/lib/events"
 import { PlatformLogo } from "@/components/brand/PlatformLogo"
 import { ZcodeBucketQuota } from "@/components/providers/ZcodeBucketQuota"
+import { Icon } from "@/icons"
 import { Bot, type BotRing } from "./Bot"
 import { AnimatedTokens } from "./TokenDelta"
 import { SessionList } from "./SessionList"
-import { SourceFooter, type IslandData } from "./UsageIsland"
-import { LazyConnectionSwitcher } from "./LazyConnectionSwitcher"
+import type { IslandData } from "./UsageIsland"
+import {
+  IslandConnectionDrawer,
+  IslandConnectionTrigger,
+  type IslandConnectionControl,
+} from "./IslandConnectionDrawer"
 import { AgentStack, GatewaySection, RelayRoute, wiredAgents } from "./CapsuleGateway"
 import { IslandContour, type IslandBubbleSpec } from "./IslandContour"
 import { useBotShots } from "@/hooks/useBotShots"
@@ -165,6 +170,11 @@ export function CapsuleIsland({
   previewExpr = null,
   previewProp = "none",
   previewBubble = false,
+  connectionControl,
+  panelMode = "overview",
+  onPanelModeChange,
+  onConnectionMenuOpenChange,
+  controlPanel,
 }: {
   data: IslandData
   gateway?: GatewayActivity | null
@@ -182,6 +192,11 @@ export function CapsuleIsland({
   onOpenChange: (open: boolean) => void
   connectionSwitcher?: ReactNode
   connectionMenuOpen?: boolean
+  connectionControl?: IslandConnectionControl
+  panelMode?: "overview" | "controls"
+  onPanelModeChange?: (mode: "overview" | "controls") => void
+  onConnectionMenuOpenChange?: (open: boolean) => void
+  controlPanel?: ReactNode
   dragging?: boolean
   refreshing?: boolean
   dockEdge?: "top" | "bottom" | "left" | "right" | null
@@ -362,13 +377,21 @@ export function CapsuleIsland({
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || connectionMenuOpen) return
+      if (event.key !== "Escape") return
+      if (connectionMenuOpen) {
+        onConnectionMenuOpenChange?.(false)
+        return
+      }
+      if (panelMode === "controls") {
+        onPanelModeChange?.("overview")
+        return
+      }
       if (pinRing !== null) setPinRing(null)
       else collapse()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [open, pinRing, collapse, connectionMenuOpen])
+  }, [open, pinRing, collapse, connectionMenuOpen, onConnectionMenuOpenChange, panelMode, onPanelModeChange])
 
   useEffect(() => {
     if (!open || connectionMenuOpen) return
@@ -618,6 +641,9 @@ export function CapsuleIsland({
   const statusText = data.unavailable ? data.unavailable.title : showQuotas && data.queryFailed ? "额度查询失败 · 请刷新重试"
     : refreshing ? "正在刷新…" : data.status?.label ?? "—"
 
+  const sessionTotal = data.sessions?.length ?? 0
+  const liftTodayIntoHero = showQuotas && ringWindows.length <= 1 && (Boolean(data.todayTokenText) || sessionTotal > 0)
+
   const legend = unregisteredLocal ? (
     <div className="flex flex-col gap-2">
       <p className="cap-note">
@@ -691,44 +717,97 @@ export function CapsuleIsland({
   ) : data.unavailable ? (
     <p className="cap-note">{data.unavailable.hint}</p>
   ) : showQuotas ? (
-    ringWindows.map((ring, index) => {
-      const q = ring.window
-      const on = focused === index
-      const reset = resetText(q)
-      return (
-        <button
-          key={q.key}
-          type="button"
-          className={cn("cap-lg", on && "on", pinRing === index && "pin")}
-          aria-pressed={pinRing === index}
-          data-cap-ring={q.key}
-          onPointerEnter={() => onRingHover(index)}
-          onPointerLeave={() => onRingHover(null)}
-          onFocus={() => onRingHover(index)}
-          onBlur={() => onRingHover(null)}
-          onClick={() => togglePin(index)}
-          onDoubleClick={(event) => event.stopPropagation()}
-        >
-          <span className="cap-sw" style={{ background: ringColor(q, data.platform, warnAt) }} />
-          <span className="cap-t">
-            <span className="cap-w">{windowLabel(q)} · {index === 0 ? "外圈" : "内圈"}</span>
-            <span className="cap-p cap-num">{q.usedPercent === null ? "—" : Math.round(q.usedPercent)}<small>{q.usedPercent === null ? "" : "%"}</small></span>
-            <span className="cap-r2">{reset ? `${reset} 后重置` : "未提供重置时间"}</span>
-          </span>
-        </button>
-      )
-    })
+    <>
+      {ringWindows.map((ring, index) => {
+        const q = ring.window
+        const on = focused === index
+        const reset = resetText(q)
+        const color = ringColor(q, data.platform, warnAt)
+        const pct = q.usedPercent === null ? null : Math.max(0, Math.min(100, Math.round(q.usedPercent)))
+        return (
+          <button
+            key={q.key}
+            type="button"
+            className={cn("cap-bento-card", on && "on", pinRing === index && "pin")}
+            aria-pressed={pinRing === index}
+            data-cap-ring={q.key}
+            onPointerEnter={() => onRingHover(index)}
+            onPointerLeave={() => onRingHover(null)}
+            onFocus={() => onRingHover(index)}
+            onBlur={() => onRingHover(null)}
+            onClick={() => togglePin(index)}
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+            <span className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="size-2 shrink-0 rounded-full" style={{ background: color }} />
+                <span className="truncate text-[11px] font-semibold text-[var(--pn-capsule-text-2)]">
+                  {windowLabel(q)}
+                  {pinRing === index ? " · 已固定" : ""}
+                </span>
+              </span>
+              <span className="cap-num cap-mono shrink-0 text-sm font-bold" style={{ color }}>
+                {pct === null ? "—" : `${pct}%`}
+              </span>
+            </span>
+            <span className="cap-bento-bar-track">
+              {pct !== null && (
+                <span
+                  className="cap-bento-bar-fill block"
+                  style={{ width: `${Math.max(pct, pct > 0 ? 4 : 0)}%`, background: color }}
+                />
+              )}
+            </span>
+            <span className="text-[10px] text-[var(--pn-capsule-text-3)]">
+              {reset ? `${reset} 后重置` : "未提供重置时间"}
+            </span>
+          </button>
+        )
+      })}
+      {liftTodayIntoHero && (
+        <div className="cap-bento-today">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-[10px] text-[var(--pn-capsule-text-3)]">本地今日 Token</span>
+            <span className="cap-num cap-mono text-sm font-bold text-[var(--pn-capsule-text)]" title={data.todayTokenNote ?? undefined}>
+              {data.todayTokenText ?? "—"}
+            </span>
+          </div>
+          <div className="flex shrink-0 flex-col items-end gap-0.5">
+            <span className="text-[10px] text-[var(--pn-capsule-text-3)]">活跃会话</span>
+            <span className="cap-num cap-mono text-xs font-semibold text-[var(--pn-capsule-text-2)]">
+              {sessionTotal > 0 ? `${sessionTotal} 条` : "空闲"}
+            </span>
+          </div>
+        </div>
+      )}
+    </>
   ) : bucketView ? (
     <ZcodeBucketQuota view={bucketView} plan={null} size="island" columns={1} />
   ) : data.localMetrics ? (
     <>
-      <div className="cap-met"><span>本机今日 Token</span><b className="cap-num">{data.localMetrics.token ?? "—"}</b></div>
-      <div className="cap-met"><span>今日上报积分</span><b className="cap-num">{data.localMetrics.credits ?? "—"}</b></div>
+      <div className="cap-bento-card">
+        <span className="text-[10.5px] text-[var(--pn-capsule-text-3)]">本机今日 Token</span>
+        <b className="cap-num cap-mono text-base font-bold">{data.localMetrics.token ?? "—"}</b>
+      </div>
+      <div className="cap-bento-card">
+        <span className="text-[10.5px] text-[var(--pn-capsule-text-3)]">今日上报积分</span>
+        <b className="cap-num cap-mono text-base font-bold">{data.localMetrics.credits ?? "—"}</b>
+      </div>
     </>
   ) : (
     <>
-      <div className="cap-met"><span>{data.apiToday?.tokenLabel ?? "今日 Token"}</span><b className="cap-num">{data.apiToday?.token ?? "—"}</b></div>
-      <div className="cap-met"><span>{data.apiToday?.costEstimated ? "本机费用（估算）" : "今日费用"}</span><b className={cn("cap-num", data.apiToday?.costEstimated && "cap-o")}>{data.apiToday?.cost ?? "—"}</b></div>
+      <div className="cap-bento-card">
+        <span className="text-[10.5px] text-[var(--pn-capsule-text-3)]">{data.apiToday?.tokenLabel ?? "今日 Token"}</span>
+        <b className="cap-num cap-mono text-base font-bold">{data.apiToday?.token ?? "—"}</b>
+      </div>
+      <div className="cap-bento-card">
+        <span className="text-[10.5px] text-[var(--pn-capsule-text-3)]">
+          {data.apiToday?.costEstimated ? "本机费用（估算）" : "今日费用"}
+        </span>
+        <b className={cn("cap-num cap-mono text-base font-bold", data.apiToday?.costEstimated && "cap-o")}>
+          {data.apiToday?.cost ?? "—"}
+        </b>
+      </div>
     </>
   )
 
@@ -741,8 +820,10 @@ export function CapsuleIsland({
     data.balanceText && `网关余额 ${data.balanceText}${data.balanceTimeText ? `（${data.balanceTimeText}）` : ""}`,
     data.todayTokenNote,
   ].filter(Boolean) as string[]
+  const footnoteItems = [...notes, data.sourceText].filter(Boolean) as string[]
+  const footnoteCompact = footnoteItems.join(" · ")
+  const footnoteFull = footnoteItems.join("\n")
 
-  const sessionTotal = data.sessions?.length ?? 0
   const breakdown = sourceBreakdownView(data.sourceBreakdown ?? null, compactTokens)
   const sectionTitle = sessionTotal > 0 ? (data.sessionSectionTitle ?? `运行中的会话 · ${sessionTotal}`) : "本轮 Token"
   const pokeable = !dragging && linkage.poke_reaction
@@ -826,50 +907,94 @@ export function CapsuleIsland({
         {relay?.phase === "in" && <span className="cap-flow" />}
       </div>
 
-      <div ref={exRef} className="cap-layer cap-ex" inert={!open} style={connectionMenuOpen ? { minHeight: 240 } : undefined}>
-        <div className="cap-sec cap-hd">
-          <div className="cap-id">
-            <div className="cap-nm">
-              <PlatformLogo platform={data.platform} size={15} />
-              {data.platformName}
-              <span className={cn("cap-chip", data.localMetrics ? "" : data.kind === "auth" ? "cap-g" : "cap-b")}>
-                {data.localMetrics ? "本机" : data.kind === "auth" ? "Auth" : "API"}
-              </span>
+      <div ref={exRef} className="cap-layer cap-ex" inert={!open}>
+        {panelMode === "controls" && controlPanel ? (
+          <div className="cap-sec">{controlPanel}</div>
+        ) : (
+          <>
+            <div className="cap-sec cap-hd">
+              <div className="cap-id">
+                <div className="cap-nm">
+                  <PlatformLogo platform={data.platform} size={15} />
+                  {data.platformName}
+                  <span className={cn("cap-chip", data.localMetrics ? "" : data.kind === "auth" ? "cap-g" : "cap-b")}>
+                    {data.localMetrics ? "本机" : data.kind === "auth" ? "Auth" : "API"}
+                  </span>
+                </div>
+                <div className="cap-st"><i style={{ background: statusColor }} /><span className="truncate">{statusText}</span></div>
+              </div>
+              {open && (
+                <div className="cap-hd-actions">
+                  {connectionControl ? (
+                    <IslandConnectionTrigger
+                      open={Boolean(connectionMenuOpen)}
+                      followActive={connectionControl.followActive}
+                      canFollowActive={Boolean(connectionControl.onSelectFollowActive)}
+                      loading={connectionControl.loading}
+                      onToggle={() => onConnectionMenuOpenChange?.(!connectionMenuOpen)}
+                    />
+                  ) : (
+                    connectionSwitcher
+                  )}
+                  {controlPanel && (
+                    <button
+                      type="button"
+                      aria-label="窗口控制"
+                      title="窗口控制（也可右键胶囊直达）"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onConnectionMenuOpenChange?.(false)
+                        onPanelModeChange?.("controls")
+                      }}
+                      className="cap-gear-btn"
+                    >
+                      <Icon name="sliders" size="xs" />
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
-            <div className="cap-st"><i style={{ background: statusColor }} /><span className="truncate">{statusText}</span></div>
-          </div>
-          {open && (connectionSwitcher ?? <LazyConnectionSwitcher />)}
-        </div>
 
-        <div className="cap-sec cap-hero">
-          <div className="cap-orb-l">
-            <Bot
-              certainty={data.writingLevel}
-              size={140}
-              ringWidth={9}
-              ringGap={5}
-              inset={28}
-              rings={ringsFor(true)}
-              expr={expr}
-              prop={activeProp}
-              shot={shot}
-              reduced={isReduced}
-              pokeable={pokeable}
-              lookAtPhysical={lookAtPhysical}
-              onFacePointerDown={onBotFacePointerDown}
-              suppressPokeClickRef={suppressPokeClickRef}
-              dockEdge={dockEdge}
-              ticker={open ? ticker : null}
-              focus={focused}
-              display={display}
-              interactive={showQuotas}
-              onRingHover={onRingHover}
-              onRingClick={togglePin}
-              pinnedRing={pinRing}
-            />
-          </div>
-          <div className="cap-legend">{legend}</div>
-        </div>
+            {open && connectionMenuOpen && connectionControl && (
+              <div className="cap-sec">
+                <IslandConnectionDrawer
+                  {...connectionControl}
+                  onClose={() => onConnectionMenuOpenChange?.(false)}
+                />
+              </div>
+            )}
+
+            <div className="cap-sec cap-hero-compact">
+              <div className="cap-orb-l">
+                <Bot
+                  certainty={data.writingLevel}
+                  size={104}
+                  ringWidth={7}
+                  ringGap={4}
+                  inset={20}
+                  rings={ringsFor(true)}
+                  expr={expr}
+                  prop={activeProp}
+                  shot={shot}
+                  reduced={isReduced}
+                  pokeable={pokeable}
+                  lookAtPhysical={lookAtPhysical}
+                  onFacePointerDown={onBotFacePointerDown}
+                  suppressPokeClickRef={suppressPokeClickRef}
+                  dockEdge={dockEdge}
+                  ticker={open ? ticker : null}
+                  focus={focused}
+                  display={display}
+                  interactive={showQuotas}
+                  onRingHover={onRingHover}
+                  onRingClick={togglePin}
+                  pinnedRing={pinRing}
+                />
+              </div>
+              <div className="cap-bento-stack">{legend}</div>
+            </div>
 
         {approvalAlert && (approvalAlert.kind === "waiting_approval" || approvalAlert.kind === "waiting_input" || approvalAlert.kind === "turn_complete") && (
           <div className="cap-sec cap-hook-banner">
@@ -974,29 +1099,32 @@ export function CapsuleIsland({
 
         {relayOn && <GatewaySection status={gateway!.status!} activity={gateway!.activity} agents={agents} now={now} />}
 
-        <div className="cap-sec cap-foot">
-          {data.todayTokenText && showQuotas && (
+        {data.todayTokenText && showQuotas && !liftTodayIntoHero && (
+          <div className="cap-sec cap-foot">
             <div className="cap-row">
               <span className="cap-l">本地今日 Token</span>
               <span className="cap-v cap-num" title={data.todayTokenNote ?? undefined}>{data.todayTokenText}</span>
             </div>
-          )}
-          {notes.map((text) => <p key={text} className="cap-note">{text}</p>)}
-          {data.sourceText && <SourceFooter text={data.sourceText} />}
-          <div className="cap-lnk">
-            <span>今日用量明细</span>
-            <span className="flex items-center gap-3">
-              {canViewRecap && onOpenRecap && (
-                <button type="button" onClick={onOpenRecap}>今日回顾</button>
-              )}
-              {isTauri && (
-                <button type="button" onClick={() => void api.openMainUsage(data.platform, data.usageConnectionId ?? null).catch(() => {})}>
-                  在主窗口查看
-                </button>
-              )}
-            </span>
           </div>
+        )}
+
+        <div className="cap-sec cap-foot-compact">
+          <span className="cap-foot-note" title={footnoteFull || undefined}>
+            {footnoteCompact || "今日用量明细"}
+          </span>
+          <span className="cap-lnk shrink-0 gap-3">
+            {canViewRecap && onOpenRecap && (
+              <button type="button" onClick={onOpenRecap}>今日回顾</button>
+            )}
+            {isTauri && (
+              <button type="button" onClick={() => void api.openMainUsage(data.platform, data.usageConnectionId ?? null).catch(() => {})}>
+                用量明细 →
+              </button>
+            )}
+          </span>
         </div>
+          </>
+        )}
       </div>
     </IslandContour>
   )

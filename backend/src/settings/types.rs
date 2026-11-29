@@ -296,6 +296,10 @@ pub struct Settings {
     pub global_budget_warn_percent: u8,
     #[serde(default)]
     pub auto_checkin_enabled: bool,
+    #[serde(default)]
+    pub mcp_hub_enabled: bool,
+    #[serde(default)]
+    pub mcp_hub_agents: Vec<String>,
 }
 
 fn default_kind() -> String { "api".into() }
@@ -475,6 +479,8 @@ impl Default for Settings {
             global_budget_monthly_usd: None,
             global_budget_warn_percent: default_global_budget_warn_percent(),
             auto_checkin_enabled: false,
+            mcp_hub_enabled: false,
+            mcp_hub_agents: Vec::new(),
         }
     }
 }

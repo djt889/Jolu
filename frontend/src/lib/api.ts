@@ -724,8 +724,8 @@ export const api = {
   setIslandVisibility: (visible: boolean) => invoke<AppSettings>("set_island_visibility", { visible }),
   /** 显示位置：edge 为 null 表示自由移动；island 为 null 表示本体 */
   islandPosition: (edge: DockEdgeDto | null, island: string | null) => invoke<void>("island_position", { edge, island }),
-  /** 灵动岛页操作：开启分身时 island 为来源窗口，销毁时为目标窗口 */
-  islandAction: (id: "refresh" | "reset_layout" | "clone_create" | "clone_destroy", island: string | null = null) =>
+  /** 灵动岛页操作：开启分身时 island 为来源窗口，销毁 / 设为主时为目标窗口 */
+  islandAction: (id: "refresh" | "reset_layout" | "clone_create" | "clone_destroy" | "clone_promote", island: string | null = null) =>
     invoke<void>("island_action", { id, island }),
   setTheme: (theme: "light" | "dark" | "system") => invoke<AppSettings>("set_theme", { theme }),
   setBalanceAlert: (threshold: number | null, currency: string) => invoke<AppSettings>("set_balance_alert", { threshold, currency }),

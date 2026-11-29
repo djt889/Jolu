@@ -161,8 +161,20 @@ export function useSettings() {
   const setIslandPlatform = useCallback((platform: string) => save("island_platform", () => api.setIslandPlatform(platform)), [save])
   const setIslandConnection = useCallback((id: string | null, island: string | null = null) => save("island_connection", () => api.setIslandConnection(id, island)), [save])
   const setIslandSource = useCallback((id: string | null) => save("island_source", () => api.setIslandSource(id)), [save])
-  const setDnd = useCallback((on: boolean) => save("dnd", () => api.setDnd(on)), [save])
-  const setDockEnabled = useCallback((on: boolean) => save("dock_enabled", () => api.setDockEnabled(on)), [save])
+  const setDnd = useCallback((on: boolean) => {
+    if (!isTauri) {
+      publish({ settings: { ...shared.settings, dnd: on } })
+      return Promise.resolve(true)
+    }
+    return save("dnd", () => api.setDnd(on))
+  }, [save])
+  const setDockEnabled = useCallback((on: boolean) => {
+    if (!isTauri) {
+      publish({ settings: { ...shared.settings, dock_enabled: on } })
+      return Promise.resolve(true)
+    }
+    return save("dock_enabled", () => api.setDockEnabled(on))
+  }, [save])
   const setIslandHorizontalDockFull = useCallback((on: boolean) => {
     if (!isTauri) {
       publish({ settings: { ...shared.settings, island_horizontal_dock_full: on } })
@@ -170,8 +182,20 @@ export function useSettings() {
     }
     return save("island_horizontal_dock_full", () => api.setIslandHorizontalDockFull(on))
   }, [save])
-  const setTopmost = useCallback((on: boolean) => save("always_on_top", () => api.islandTopmost(on)), [save])
-  const setIslandVisible = useCallback((visible: boolean) => save("island_visible", () => api.setIslandVisibility(visible)), [save])
+  const setTopmost = useCallback((on: boolean) => {
+    if (!isTauri) {
+      publish({ settings: { ...shared.settings, always_on_top: on } })
+      return Promise.resolve(true)
+    }
+    return save("always_on_top", () => api.islandTopmost(on))
+  }, [save])
+  const setIslandVisible = useCallback((visible: boolean) => {
+    if (!isTauri) {
+      publish({ settings: { ...shared.settings, island_visible: visible } })
+      return Promise.resolve(true)
+    }
+    return save("island_visible", () => api.setIslandVisibility(visible))
+  }, [save])
   const setAutoCheckUpdates = useCallback((on: boolean) => save("auto_check_updates", () => api.setAutoCheckUpdates(on)), [save])
   const setUpdateInterval = useCallback((minutes: number) => save("update_interval", () => api.setUpdateInterval(minutes)), [save])
   const setCostCurrency = useCallback((currency: "USD" | "CNY") => {
@@ -188,10 +212,16 @@ export function useSettings() {
   )
   const setTheme = useCallback((theme: "light" | "dark" | "system") => save("theme", () => api.setTheme(theme)), [save])
   const setRetentionDays = useCallback((days: number | null) => save("retention_days", () => api.setRetentionDays(days)), [save])
-  const setDisplayPreferences = useCallback((patch: Partial<Pick<AppSettings, "island_opacity" | "island_scale" | "island_shrink_scale" | "refresh_minutes">>) => save(Object.keys(patch).sort().join(","), async () => {
-    const next = { ...await api.getSettings(), ...patch }
-    return api.setDisplayPreferences(next.island_opacity, next.island_scale, next.island_shrink_scale, next.refresh_minutes)
-  }), [save])
+  const setDisplayPreferences = useCallback((patch: Partial<Pick<AppSettings, "island_opacity" | "island_scale" | "island_shrink_scale" | "refresh_minutes">>) => {
+    if (!isTauri) {
+      publish({ settings: { ...shared.settings, ...patch } })
+      return Promise.resolve(true)
+    }
+    return save(Object.keys(patch).sort().join(","), async () => {
+      const next = { ...await api.getSettings(), ...patch }
+      return api.setDisplayPreferences(next.island_opacity, next.island_scale, next.island_shrink_scale, next.refresh_minutes)
+    })
+  }, [save])
   const setIslandStyle = useCallback((style: IslandStyle) => {
     if (!isTauri) {
       publish({ settings: { ...shared.settings, island_style: style } })

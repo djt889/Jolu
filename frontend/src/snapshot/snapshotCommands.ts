@@ -29,8 +29,9 @@ import {
 } from "./snapshotGateway"
 
 import {
-  demoMcpDelete, demoMcpImportApply, demoMcpImportScan, demoMcpOverview, demoMcpPreviewDiff,
-  demoMcpResolveTarget, demoMcpSave, demoMcpSetEnabled,
+  demoMcpDelete, demoMcpHubPreview, demoMcpHubSet, demoMcpImportApply, demoMcpImportScan, demoMcpOverview,
+  demoMcpPreviewDiff, demoMcpProbeTools, demoMcpResolveTarget, demoMcpRestartProcess, demoMcpSave,
+  demoMcpSaveProjects, demoMcpSetEnabled,
 } from "@/mock/mcp"
 import type { McpImportChoiceDto, McpServerInputDto } from "@/lib/mcpApi"
 
@@ -194,6 +195,11 @@ export function routeCommand(cmd: string, args: Args): unknown {
     case "mcp_resolve_target": return demoMcpResolveTarget(str(args.name), str(args.agent), str(args.action) as "overwrite" | "release")
     case "mcp_import_scan": return demoMcpImportScan()
     case "mcp_import_apply": return demoMcpImportApply((args.choices as McpImportChoiceDto[]) ?? [])
+    case "mcp_hub_preview": return demoMcpHubPreview(Boolean(args.enabled), (args.agents as string[] | null) ?? undefined)
+    case "mcp_hub_set": return demoMcpHubSet(Boolean(args.enabled), (args.agents as string[] | null) ?? undefined)
+    case "mcp_probe_tools": return demoMcpProbeTools(str(args.name))
+    case "mcp_restart_process": return demoMcpRestartProcess(str(args.name))
+    case "mcp_save_projects": return demoMcpSaveProjects((args.projects as string[]) ?? [])
     case "warmup_last_outcome": return DEMO_WARMUP_OUTCOME
     case "otlp_export_usage": return DEMO_OTLP_RESULT
     case "agent_versions": return demoAgentVersions()

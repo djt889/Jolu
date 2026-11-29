@@ -123,6 +123,8 @@ export function GatewayView({
   const [todayStats, setTodayStats] = useState<StatsOverviewDto | null>(null)
   const [activeMiddlewares, setActiveMiddlewares] = useState<number | null>(null)
   const [logRows, setLogRows] = useState<RouteLogDto[]>([])
+  const [logTotal, setLogTotal] = useState<number | null>(null)
+  const [logResultFilter, setLogResultFilter] = useState<string>("all")
   /** 每个会话最近一次上下文快照；读取失败为 null，与「还没有快照」的空数组分开 */
   const [contexts, setContexts] = useState<ContextSessionRowDto[] | null>([])
   /** 概览里正在观察的会话；null = 看运行概览 */
@@ -168,7 +170,10 @@ export function GatewayView({
       setStatus(nextStatus)
       setCatalog(nextCatalog)
       setDay(nextDay)
-      if (nextRows) setLogRows(nextRows.rows)
+      if (nextRows) {
+        setLogRows(nextRows.rows)
+        setLogTotal(nextRows.total)
+      }
       setContexts(nextContexts)
       setUpdatedAt(Date.now())
       setRoutingGroups(nextRouting)
@@ -411,7 +416,10 @@ export function GatewayView({
       <PageTabs wide>
         <Tabs
           value={tab}
-          onChange={setTab}
+          onChange={(next) => {
+            if (next === "log") setLogResultFilter("all")
+            setTab(next)
+          }}
           iconMode="active"
           items={TABS.map(({ id, label, icon }) => ({ key: id, label, icon }))}
         />
@@ -453,6 +461,7 @@ export function GatewayView({
             inFlightCount={sessions.inFlightCount}
             contexts={contexts}
             logRows={logRows}
+            logTotal={logTotal}
             nowMs={Date.now()}
             updatedAt={updatedAt}
             sources={serving.length}
@@ -488,7 +497,10 @@ export function GatewayView({
               else if (routingGroups.length === 0) setFocusGroupSlug("new")
             }}
             onRefresh={() => void refresh()}
-            onOpenLog={() => setTab("log")}
+            onOpenLog={(resultFilter) => {
+              setLogResultFilter(resultFilter ?? "all")
+              setTab("log")
+            }}
             onOpenContext={(platform, sessionId) => setObserving({ platform, sessionId })}
           />
         )}
@@ -503,7 +515,7 @@ export function GatewayView({
             moreItems={moreItems}
           />
         )}
-        {tab === "log" && <RouteLogPanel desktop={isTauri} connections={connections} tick={tick} />}
+        {tab === "log" && <RouteLogPanel desktop={isTauri} connections={connections} tick={tick} initialResult={logResultFilter} />}
         {tab === "pool" && (
           <PoolPanel
             connections={connections}

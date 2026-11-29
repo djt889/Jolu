@@ -75,9 +75,14 @@ test("订阅来源均可选择，调用就绪状态不锁死开关", () => {
   assert.equal(canToggleSource(true, true, { can_serve: true }), false)
 })
 
-test("工具展示名回退到原始 id 而不是空", () => {
+test("工具展示名覆盖全部内置 Agent 并回退原始 id", () => {
   assert.equal(agentLabel("claude-code"), "Claude Code")
   assert.equal(agentLabel("zcode"), "ZCode")
+  assert.equal(agentLabel("workbuddy"), "WorkBuddy")
+  assert.equal(agentLabel("antigravity"), "Antigravity")
+  assert.equal(agentLabel("dsh"), "DeepSeek Harness")
+  assert.equal(agentLabel("qoder-cn"), "Qoder CN")
+  assert.equal(agentLabel("unknown-custom"), "unknown-custom")
   assert.equal(agentLabel("unknown-agent"), "unknown-agent")
 })
 

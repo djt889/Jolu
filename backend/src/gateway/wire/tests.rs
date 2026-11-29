@@ -1172,6 +1172,35 @@
     }
 
     #[test]
+    fn routed_session_identity_adapts_all_agents_and_x_goog_api_key() {
+        let mut goog = HeaderMap::new();
+        goog.insert("x-goog-api-key", "jolu-antigravity.abcd1234".parse().unwrap());
+        assert_eq!(agent_from_headers(&goog).agent.as_deref(), Some("antigravity"));
+
+        let mut custom = HeaderMap::new();
+        custom.insert("authorization", "Bearer jolu-custom-crush.abcd1234".parse().unwrap());
+        assert_eq!(agent_from_headers(&custom).agent.as_deref(), Some("crush"));
+
+        // WorkBuddy / Gemini CLI 等不带会话头时，按首轮用户对话稳定归组到同一个 gw: 会话
+        let turn1 = br#"{"model":"croli/claude-opus-5.5","messages":[{"role":"user","content":"fix login bug"}]}"#;
+        let turn2 = br#"{"model":"croli/claude-opus-5.5","messages":[{"role":"user","content":"fix login bug"},{"role":"assistant","content":"sure"},{"role":"user","content":"next step"}]}"#;
+        let other = br#"{"model":"croli/claude-opus-5.5","messages":[{"role":"user","content":"write docs"}]}"#;
+        let s1 = routed_session_identity(Some("workbuddy"), &HeaderMap::new(), turn1).unwrap();
+        let s2 = routed_session_identity(Some("workbuddy"), &HeaderMap::new(), turn2).unwrap();
+        let s3 = routed_session_identity(Some("workbuddy"), &HeaderMap::new(), other).unwrap();
+        assert_eq!(s1.platform, "workbuddy");
+        assert_eq!(s1.session_id, s2.session_id, "同会话多轮请求应落入同一会话 ID");
+        assert_ne!(s1.session_id, s3.session_id, "不同会话应分开");
+        assert!(s1.session_id.starts_with("gw:"));
+
+        // Gemini 原生格式 contents[] 也能稳定归组
+        let gem = br#"{"contents":[{"role":"user","parts":[{"text":"hello gemini"}]}]}"#;
+        let sg = routed_session_identity(Some("gemini"), &HeaderMap::new(), gem).unwrap();
+        assert_eq!(sg.platform, "gemini");
+        assert!(sg.session_id.starts_with("gw:"));
+    }
+
+    #[test]
     fn session_key_prefers_anthropic_metadata_user_id() {
         let body = br#"{"model":"kimi/kimi-k2","metadata":{"user_id":"user-abc"}}"#;
         let key = session_key(CallerProtocol::Anthropic, &HeaderMap::new(), body, "kimi/kimi-k2");

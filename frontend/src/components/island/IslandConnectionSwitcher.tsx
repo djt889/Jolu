@@ -1,18 +1,13 @@
+import { useMemo, useState } from "react"
 import { SelectField, type SelectOption } from "@/components/ui/SelectField"
-import { useState } from "react"
-import { Repeat2, Zap } from "lucide-react"
+import { buildIslandConnectionOptions } from "@/lib/islandConnections"
+import { Icon } from "@/icons"
 import { PlatformLogo } from "@/components/brand/PlatformLogo"
 import type { Connection } from "@/types"
 
 const FOLLOW_ACTIVE_VALUE = "__follow_active__"
 
-const GROUPS = [
-  { platform: "claude", kind: "auth", label: "Claude · Auth" },
-  { platform: "claude", kind: "api", label: "Claude · API Key" },
-  { platform: "codex", kind: "auth", label: "Codex · Auth" },
-  { platform: "codex", kind: "api", label: "Codex · API Key" },
-] as const
-
+/** 兼容旧调用方的连接选择器：同样改为全平台真实连接列表，不再生成写死的未配置占位行。 */
 export function IslandConnectionSwitcher({
   connections = [],
   selectedId,
@@ -35,48 +30,63 @@ export function IslandConnectionSwitcher({
   const disabled = loading || pending || !onSelect
   const currentValue = followActive && onSelectFollowActive ? FOLLOW_ACTIVE_VALUE : (selectedId ?? "")
 
+  const options = useMemo<SelectOption[]>(() => {
+    const items = buildIslandConnectionOptions(connections)
+    const head: SelectOption[] = onSelectFollowActive
+      ? [
+          {
+            value: FOLLOW_ACTIVE_VALUE,
+            label: "智能跟随活跃 Agent / 账号",
+            description: "自动跟随运行中的工具与本机切换的账号",
+            icon: <Icon name="zap" size="xs" className="text-jn-primary" />,
+          },
+        ]
+      : !selectedId
+        ? [{ value: "", label: "选择连接", disabled: true }]
+        : []
+
+    if (items.length === 0) {
+      return [...head, { value: "__empty__", label: "暂无已配置连接", disabled: true }]
+    }
+
+    return [
+      ...head,
+      ...items.map((item) => ({
+        value: item.id,
+        label: item.statusLabel ? `${item.title}（${item.statusLabel}）` : item.title,
+        description: item.kindLabel,
+        disabled: !item.connected,
+        icon: <PlatformLogo platform={item.platformId} size={14} />,
+      })),
+    ]
+  }, [connections, onSelectFollowActive, selectedId])
+
   return (
-    <div className="flex shrink-0 flex-col items-end gap-1" onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
+    <div
+      className="flex shrink-0 flex-col items-end gap-1"
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+    >
       <SelectField
         label="切换连接"
         value={currentValue}
         disabled={disabled}
         onOpenChange={onOpenChange}
-        className="h-7 bg-surface-3 text-[11px] font-medium"
-        // 灵动岛的窗口很窄，触发器只有 142px；而最长选项「⚡ 智能跟随活跃 Agent」或「Claude · API Key（未配置）」
-        // 在 11px 字号下约 186px，取 228px 留出余量。
-        menuWidth={228}
+        className="h-7 bg-jn-well text-[11px] font-medium"
+        menuWidth={240}
         triggerLabel={
           <span className="inline-flex items-center gap-1">
-            {followActive && onSelectFollowActive ? <Zap aria-hidden className="size-3 text-emerald-400" /> : <Repeat2 aria-hidden className="size-3" />}
+            <Icon
+              name={followActive && onSelectFollowActive ? "zap" : "connect"}
+              size="xs"
+              className={followActive && onSelectFollowActive ? "text-jn-primary" : undefined}
+            />
             {pending ? "切换中…" : loading ? "读取连接…" : followActive && onSelectFollowActive ? "智能跟随中" : "切换连接"}
           </span>
         }
-        options={[
-          ...(onSelectFollowActive
-            ? [
-                {
-                  value: FOLLOW_ACTIVE_VALUE,
-                  label: "智能跟随活跃 Agent / 账号",
-                  description: "自动跟随运行中的工具与本机切换的账号",
-                  icon: <Zap aria-hidden className="size-3.5 text-emerald-400" />,
-                },
-              ]
-            : !selectedId
-              ? [{ value: "", label: "选择连接", disabled: true }]
-              : []),
-          ...GROUPS.flatMap((group): SelectOption[] => {
-            const matches = connections.filter((connection) => connection.platformId === group.platform && connection.kind === group.kind)
-            return matches.length ? matches.map((connection) => ({
-              value: connection.id, label: `${group.label}${connection.status === "connected" ? "" : "（未连接）"}`,
-              disabled: connection.status !== "connected",
-              icon: <PlatformLogo platform={group.platform} size={14} />,
-              description: matches.length > 1 ? connection.name : undefined,
-            })) : [{ value: `missing:${group.label}`, label: `${group.label}（未配置）`, icon: <PlatformLogo platform={group.platform} size={14} />, disabled: true }]
-          }),
-        ]}
+        options={options}
         onValueChange={async (id) => {
-          if (!id || id === currentValue || disabled) return
+          if (!id || id === currentValue || id === "__empty__" || disabled) return
           setPending(true)
           setError(null)
           try {
@@ -85,12 +95,14 @@ export function IslandConnectionSwitcher({
             } else {
               await onSelect?.(id)
             }
+          } catch {
+            setError("切换失败，请重试")
+          } finally {
+            setPending(false)
           }
-          catch { setError("切换失败，请重试") }
-          finally { setPending(false) }
         }}
       />
-      {error && <span role="alert" className="text-[10px] text-danger">{error}</span>}
+      {error && <span role="alert" className="text-[10px] text-jn-danger">{error}</span>}
     </div>
   )
 }

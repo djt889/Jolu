@@ -25,6 +25,7 @@ pub mod pools;
 pub mod context;
 pub mod escape;
 pub mod groups;
+pub mod mcp_hub;
 pub mod routing_groups;
 pub(crate) mod intent;
 pub mod profiles;

@@ -352,16 +352,42 @@ pub(crate) async fn forward(
         axum::http::HeaderValue::from_static("application/json"),
     );
 
-    super::direct::forward(
-        deps,
+    let response = super::direct::forward(
+        deps.clone(),
         &target,
         model.to_string(),
         Method::POST,
         "/chat/completions",
         &headers,
-        body,
+        body.clone(),
     )
-    .await
+    .await;
+    let status = response.status().as_u16();
+    if matches!(status, 401 | 403) {
+        if let Ok(refreshed) = refresh_session(&deps, &entry.connection_id, status == 403).await {
+            target.secret = Some(refreshed.gateway_key);
+            let retried = super::direct::forward(
+                deps.clone(),
+                &target,
+                model.to_string(),
+                Method::POST,
+                "/chat/completions",
+                &headers,
+                body,
+            )
+            .await;
+            if retried.status().is_success() {
+                if let Ok(conn) = deps.db.lock() {
+                    let _ = conn.execute(
+                        "UPDATE connections SET status = 'connected' WHERE id = ?1 AND status = 'invalid'",
+                        [&entry.connection_id],
+                    );
+                }
+            }
+            return retried;
+        }
+    }
+    response
 }
 
 #[cfg(test)]

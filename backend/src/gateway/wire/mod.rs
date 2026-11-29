@@ -19,9 +19,9 @@ use crate::proxy::ProxyDeps;
 
 pub(crate) use codec::original_custom_tools;
 pub(crate) use egress::{begin_route, linked, record_route};
-pub(crate) use ingress::{agent_from_headers, session_identity};
+pub(crate) use ingress::{agent_from_headers, routed_session_identity};
 #[cfg(test)]
-pub(crate) use ingress::session_key;
+pub(crate) use ingress::{session_identity, session_key};
 
 /// 调用方入口协议，由请求路径判定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
