@@ -193,8 +193,12 @@ pub(crate) fn running_deps() -> Option<Arc<ProxyDeps>> {
 
 pub(crate) fn detached_deps(db: Arc<Mutex<rusqlite::Connection>>) -> Arc<ProxyDeps> {
     let (shutdown_tx, _rx) = tokio::sync::watch::channel(false);
+    let client = crate::net::async_builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
     Arc::new(ProxyDeps {
-        client: reqwest::Client::new(),
+        client,
         db,
         upstreams: HashMap::new(),
         pending: Arc::new(Mutex::new(Vec::new())),

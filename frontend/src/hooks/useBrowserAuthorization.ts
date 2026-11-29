@@ -62,7 +62,7 @@ export function useBrowserAuthorization(platform: string, edition: string, enabl
 
   const save = async (name: string, serve = true) => {
     if (!id.current || !detection?.found) throw new Error("浏览器授权尚未验证通过")
-    await api.saveBrowserConnection(id.current, name, serve)
+    return api.saveBrowserConnection(id.current, name, serve)
   }
   return { pending, detection, error, message, supported, start, cancel, save }
 }
