@@ -54,6 +54,18 @@ pub(crate) fn connection_models(
         models_json
             .and_then(|text| serde_json::from_str::<Vec<String>>(text).ok())
             .unwrap_or_default()
+    } else if platform == "codex" {
+        let cached = models_json
+            .and_then(|text| serde_json::from_str::<Vec<String>>(text).ok())
+            .unwrap_or_default();
+        if cached.is_empty() {
+            crate::gateway::server::builtin_subscription_models(platform)
+                .iter()
+                .map(|model| model.to_string())
+                .collect()
+        } else {
+            cached
+        }
     } else {
         crate::gateway::server::builtin_subscription_models(platform)
             .iter()
@@ -237,6 +249,35 @@ mod tests {
         let list = super::list(&conn).unwrap();
         assert!(!list.iter().any(|v| v.id == "trae-source/explicit-model"), "仅有授权和手填 ID 不能替代账号目录路由");
         assert!(!list.iter().any(|v| v.model == "unverified-cache"));
+    }
+
+    #[test]
+    fn codex_catalog_prefers_cached_models_and_falls_back_to_builtin() {
+        let deps = crate::proxy::test_support::bare_deps();
+        let conn = deps.db.lock().unwrap();
+        conn.execute(
+            "INSERT INTO connections(id,platform,kind,name,created_ms,slug,serve_enabled) VALUES('codex-empty','codex','auth','Codex',1,'codex-empty',1)",
+            [],
+        ).unwrap();
+        let fallback_ids: Vec<String> = super::list(&conn)
+            .unwrap()
+            .into_iter()
+            .filter(|v| v.slug == "codex-empty")
+            .map(|v| v.model)
+            .collect();
+        assert_eq!(fallback_ids, vec!["gpt-5.5", "gpt-5-codex"]);
+
+        conn.execute(
+            "UPDATE connections SET models_json='[\"gpt-6.2-sol\",\"gpt-6.2-astra\"]' WHERE id='codex-empty'",
+            [],
+        ).unwrap();
+        let cached_ids: Vec<String> = super::list(&conn)
+            .unwrap()
+            .into_iter()
+            .filter(|v| v.slug == "codex-empty")
+            .map(|v| v.model)
+            .collect();
+        assert_eq!(cached_ids, vec!["gpt-6.2-sol", "gpt-6.2-astra"]);
     }
 }
 

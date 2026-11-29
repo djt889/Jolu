@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { invoke, isTauri, type AppSettings } from "@/lib/api"
 import {
-  gatewayApi, type ClientKeySummaryDto, type VendorPoolChannelDto, type VendorPoolDto, type WiringStatusDto,
+  canLiveFetchModels, gatewayApi, type ClientKeySummaryDto, type VendorPoolChannelDto, type VendorPoolDto, type WiringStatusDto,
 } from "@/lib/gatewayApi"
 import { settingsApi } from "@/lib/settingsApi"
 import { accountQueries, formatMoney } from "@/lib/accountDisplay"
@@ -35,14 +35,8 @@ function resolveProviderForPool(pool: VendorPoolDto, connections: readonly Conne
   return bySlug?.id ?? "custom"
 }
 
-const LIVE_FETCH_AUTH_PLATFORMS = new Set(["zcode", "grok", "gemini", "qoder", "trae", "workbuddy"])
-
-function canLiveFetchChannel(platform: string, kind: string): boolean {
-  return kind === "api" || LIVE_FETCH_AUTH_PLATFORMS.has(platform)
-}
-
 function isChannelFetchable(platform: string, channel: VendorPoolChannelDto): boolean {
-  if (!canLiveFetchChannel(platform, channel.kind)) return false
+  if (!canLiveFetchModels(platform, channel.kind)) return false
   return channel.status === "connected" || channel.status === "ok" || channel.status === "valid"
 }
 
@@ -455,7 +449,7 @@ function VendorPoolCard({
 }) {
   const enabledCount = pool.models.filter((m) => m.enabled).length
   const totalModels = pool.models.length
-  const canFetchUpstream = pool.channels.some((c) => canLiveFetchChannel(pool.platform, c.kind))
+  const canFetchUpstream = pool.channels.some((c) => canLiveFetchModels(pool.platform, c.kind))
   const visibleModels = useMemo(() => {
     return pool.models.filter((m) => {
       if (onlyEnabled && !m.enabled) return false

@@ -1,5 +1,5 @@
 import { api } from "@/lib/api"
-import { gatewayApi } from "@/lib/gatewayApi"
+import { canLiveFetchModels, gatewayApi } from "@/lib/gatewayApi"
 import type { ProviderId } from "@/lib/providerCatalog"
 import { useConnections } from "@/hooks/useConnections"
 import { ConnectDialog } from "./ConnectDialog"
@@ -18,6 +18,10 @@ export function AccountConnectDialog({ platform, onClose, onSaved }: {
     await Promise.all(added.map(c => api.setConnectionPaused(c.id, false)))
     if (serve && added.length) {
       await gatewayApi.setServeMany(added.map(c => c.id), true).catch(() => {})
+      const fetchable = added.filter(c => canLiveFetchModels(c.platform, c.kind))
+      if (fetchable.length) {
+        void Promise.allSettled(fetchable.map(c => gatewayApi.refreshModels(c.id)))
+      }
     }
     if (added.length) await conn.reload()
     return summary

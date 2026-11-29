@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import * as Menu from "@radix-ui/react-dropdown-menu"
 import { Check, ChevronDown, CircleAlert, CircleCheck, Eye, EyeOff, LoaderCircle, Search } from "lucide-react"
 import { api, isTauri, type LoginDetectionDto } from "@/lib/api"
+import { canLiveFetchModels, gatewayApi } from "@/lib/gatewayApi"
 import { cn } from "@/lib/utils"
 import { useGlidePill } from "@/motion"
 import {
@@ -233,7 +234,10 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
     try {
       if (mode === "subscription") {
         if (browser.detection?.found) {
-          await browser.save("", shouldServe)
+          const savedId = await browser.save("", shouldServe)
+          if (shouldServe && savedId && canLiveFetchModels(platform, "auth")) {
+            void gatewayApi.refreshModels(savedId).catch(() => {})
+          }
           onSaved?.()
           toast.success(`已连接 ${entry.name}`, shouldServe ? "已自动加入模型池参与轮替" : "已保存账号，可继续添加同一供应商的其他账号")
           onClose()

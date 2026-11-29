@@ -25,8 +25,155 @@ const OAUTH_TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 /// Codex CLI（codex-rs）公开源码中的固定 client_id；设备流与刷新共用。
 const CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const BACKEND_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
+const BACKEND_MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
+/// 上游按 `client_version` 决定是否下发新模型；未检测到本机更高版本时用此兜底。
+const DEFAULT_CLIENT_VERSION: &str = "0.172.0";
+const MODELS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const MODELS_BODY_LIMIT: usize = 8 * 1024 * 1024;
 /// Codex CLI 每天刷新一次；跟随该节奏（提前量 4 小时，避免长会话中途过期）。
 const REFRESH_AFTER_SECS: i64 = 20 * 3600;
+
+fn parse_version_tuple(raw: &str) -> Option<Vec<u32>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 32 {
+        return None;
+    }
+    let parts: Vec<u32> = trimmed.split('.').map(|p| p.parse::<u32>().ok()).collect::<Option<_>>()?;
+    (parts.len() >= 2).then_some(parts)
+}
+
+/// 仅提取本机 `~/.codex/models_cache.json` 文件头的 `client_version` 字符串（不读模型清单，避免跨账号串号）。
+fn local_client_version() -> Option<String> {
+    if crate::validation::isolated() {
+        return None;
+    }
+    let path = crate::creds::codex_dir()?.join("models_cache.json");
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut buf = [0u8; 1024];
+    let n = std::io::Read::read(&mut file, &mut buf).ok()?;
+    let head = std::str::from_utf8(&buf[..n]).ok()?;
+    let idx = head.find("\"client_version\"")?;
+    let after_colon = head[idx + "\"client_version\"".len()..].split_once(':')?.1.trim_start();
+    let rest = after_colon.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    let version = rest[..end].trim();
+    parse_version_tuple(version).map(|_| version.to_string())
+}
+
+fn resolve_client_version() -> String {
+    let Some(local) = local_client_version() else {
+        return DEFAULT_CLIENT_VERSION.to_string();
+    };
+    let (Some(a), Some(b)) = (parse_version_tuple(&local), parse_version_tuple(DEFAULT_CLIENT_VERSION)) else {
+        return DEFAULT_CLIENT_VERSION.to_string();
+    };
+    if a >= b { local } else { DEFAULT_CLIENT_VERSION.to_string() }
+}
+
+fn models_http_client(test_mode: bool) -> Result<reqwest::Client, String> {
+    let builder = if test_mode {
+        reqwest::Client::builder().no_proxy()
+    } else {
+        crate::net::async_builder()
+    };
+    builder
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(MODELS_TIMEOUT)
+        .timeout(MODELS_TIMEOUT)
+        .build()
+        .map_err(|_| "无法创建 Codex 模型查询客户端".into())
+}
+
+/// 解析 `/backend-api/codex/models` 响应：过滤隐藏与不可用模型，按官方 `priority` 排序并去重。
+pub(crate) fn parse_models_payload(value: &serde_json::Value) -> Result<Vec<String>, String> {
+    let items = value
+        .get("models")
+        .and_then(|v| v.as_array())
+        .or_else(|| value.get("data").and_then(|v| v.as_array()))
+        .ok_or("Codex 模型列表格式不受支持")?;
+    let mut ranked: Vec<(i64, usize, String)> = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        let hidden = item
+            .get("visibility")
+            .and_then(|v| v.as_str())
+            .is_some_and(|v| v.eq_ignore_ascii_case("hide"));
+        if hidden || item.get("supported_in_api").and_then(|v| v.as_bool()) == Some(false) {
+            continue;
+        }
+        let Some(slug) = item
+            .get("slug")
+            .and_then(|v| v.as_str())
+            .or_else(|| item.get("id").and_then(|v| v.as_str()))
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
+        else {
+            continue;
+        };
+        let priority = item.get("priority").and_then(|v| v.as_i64()).unwrap_or(i64::MAX);
+        ranked.push((priority, idx, slug.to_string()));
+    }
+    ranked.sort_by_key(|(priority, idx, _)| (*priority, *idx));
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (_, _, slug) in ranked {
+        if seen.insert(slug.clone()) {
+            out.push(slug);
+        }
+    }
+    Ok(out)
+}
+
+/// 实时拉取所选 Codex 订阅账号的官方模型目录（使用该账号隔离授权，不跨账号复用本机缓存）。
+pub(crate) async fn models(deps: &Arc<ProxyDeps>, id: &str) -> Result<Vec<String>, String> {
+    models_at(deps, id, "codex", BACKEND_MODELS_URL, OAUTH_TOKEN_URL, false).await
+}
+
+async fn models_at(
+    deps: &Arc<ProxyDeps>,
+    id: &str,
+    platform: &str,
+    models_url: &str,
+    oauth_url: &str,
+    test_mode: bool,
+) -> Result<Vec<String>, String> {
+    let auth = load_bound_auth_at(deps, id, platform, oauth_url).await?;
+    let client = models_http_client(test_mode)?;
+    let client_version = resolve_client_version();
+    let mut request = client
+        .get(models_url)
+        .query(&[("client_version", client_version.as_str())])
+        .bearer_auth(&auth.access_token)
+        .header("Accept", "application/json");
+    if let Some(account) = auth.account_id.as_deref().filter(|v| !v.trim().is_empty()) {
+        request = request.header("chatgpt-account-id", account);
+    }
+    let mut response = request
+        .send()
+        .await
+        .map_err(|_| "Codex 模型列表请求失败，请检查网络或代理设置".to_string())?;
+    let status = response.status();
+    if status.is_redirection() {
+        return Err("Codex 模型列表请求发生重定向，已拦截".into());
+    }
+    if matches!(status.as_u16(), 401 | 403) {
+        return Err("Codex 账号授权已失效，请重新登录".into());
+    }
+    if status.as_u16() == 429 {
+        return Err("Codex 模型列表查询触发限流，请稍后再试".into());
+    }
+    if !status.is_success() {
+        return Err(format!("Codex 模型列表获取失败（HTTP {}）", status.as_u16()));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "Codex 模型列表响应读取失败")? {
+        if bytes.len() + chunk.len() > MODELS_BODY_LIMIT {
+            return Err("Codex 模型列表响应过大".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| "Codex 模型列表响应无效")?;
+    parse_models_payload(&value)
+}
 
 async fn load_bound_auth_at(deps: &Arc<ProxyDeps>, id: &str, platform: &str, oauth_url: &str) -> Result<CodexAuth, String> {
     let _guard = crate::gateway::subscription::lock(id).await;
@@ -782,6 +929,86 @@ mod tests {
                 assert_eq!(status, "invalid", "401 要标记 invalid");
             }
             std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn parse_models_payload_filters_hidden_and_sorts_by_priority() {
+        let payload = serde_json::json!({
+            "models": [
+                {"slug": "gpt-5.6-sol", "visibility": "list", "supported_in_api": true, "priority": 9},
+                {"slug": "gpt-reserve", "visibility": "hide", "supported_in_api": true, "priority": 4},
+                {"slug": "gpt-6.2-sol", "visibility": "list", "supported_in_api": true, "priority": 1},
+                {"slug": "gpt-disabled", "visibility": "list", "supported_in_api": false, "priority": 2},
+                {"slug": "gpt-6.2-astra", "visibility": "list", "supported_in_api": true, "priority": 2},
+                {"slug": "gpt-6.2-sol", "visibility": "list", "supported_in_api": true, "priority": 3},
+                {"slug": "codex-auto-review", "visibility": "HIDE", "supported_in_api": true, "priority": 12}
+            ]
+        });
+        let parsed = parse_models_payload(&payload).unwrap();
+        assert_eq!(parsed, vec!["gpt-6.2-sol", "gpt-6.2-astra", "gpt-5.6-sol"]);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn models_at_uses_bound_account_headers_and_filters_hidden() {
+        let deps = crate::proxy::test_support::bare_deps();
+        {
+            let conn = deps.db.lock().unwrap();
+            for id in ["a", "b"] {
+                crate::gateway::subscription::tests::insert(
+                    &conn,
+                    id,
+                    "codex",
+                    id,
+                    &crate::gateway::subscription::tests::codex_bundle(id, &format!("account-{id}")),
+                );
+            }
+        }
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let url = format!("http://{}/backend-api/codex/models", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let request = read_request(&mut socket).await;
+            assert!(request.contains("GET /backend-api/codex/models?client_version="), "{request}");
+            assert!(request.contains("Authorization: Bearer a") || request.contains("authorization: Bearer a"), "{request}");
+            assert!(request.to_lowercase().contains("chatgpt-account-id: account-a"), "{request}");
+            let body = r#"{"models":[{"slug":"gpt-6.1-sol","visibility":"list","supported_in_api":true,"priority":5},{"slug":"gpt-reserve","visibility":"hide","supported_in_api":true,"priority":4},{"slug":"gpt-6.2-sol","visibility":"list","supported_in_api":true,"priority":1}]}"#;
+            write_response(&mut socket, "HTTP/1.1 200 OK", &[("Content-Type", "application/json")], body).await;
+        });
+        let list = models_at(&deps, "a", "codex", &url, OAUTH_TOKEN_URL, true).await.unwrap();
+        server.await.unwrap();
+        assert_eq!(list, vec!["gpt-6.2-sol", "gpt-6.1-sol"]);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn models_at_rejects_redirect_and_unauthorized() {
+        for (status_line, expect_substr) in [
+            ("HTTP/1.1 302 Found", "重定向"),
+            ("HTTP/1.1 401 Unauthorized", "授权已失效"),
+        ] {
+            let deps = crate::proxy::test_support::bare_deps();
+            {
+                let conn = deps.db.lock().unwrap();
+                crate::gateway::subscription::tests::insert(
+                    &conn,
+                    "a",
+                    "codex",
+                    "a",
+                    &crate::gateway::subscription::tests::codex_bundle("a", "account-a"),
+                );
+            }
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let url = format!("http://{}/backend-api/codex/models", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = read_request(&mut socket).await;
+                write_response(&mut socket, status_line, &[("Location", "https://evil.example/steal")], "{}").await;
+            });
+            let err = models_at(&deps, "a", "codex", &url, OAUTH_TOKEN_URL, true).await.unwrap_err();
+            server.await.unwrap();
+            assert!(err.contains(expect_substr), "expected {expect_substr} in {err}");
         }
     }
 }

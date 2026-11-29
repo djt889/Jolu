@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils"
 import { api, isTauri, listenEvent } from "@/lib/api"
 import { EVENTS } from "@/lib/events"
 import { useLatestGate } from "@/hooks/useLatestGate"
-import { gatewayApi, type CatalogModelDto, type GroupMemberDto, type SourceUsageDto, type VendorPoolDto } from "@/lib/gatewayApi"
+import { canLiveFetchModels, gatewayApi, type CatalogModelDto, type GroupMemberDto, type SourceUsageDto, type VendorPoolDto } from "@/lib/gatewayApi"
 import { connectionProviderEntry } from "@/lib/providerCatalog"
 import { useToast } from "@/components/ui/Toast"
 import { isLocalOrLanUrl } from "@/components/settings/privacyMasking"
@@ -11,10 +11,8 @@ import { Icon } from "@/icons"
 import { Button, Switch } from "@/ui"
 import type { Connection } from "@/types"
 
-const LIVE_FETCH_AUTH_PLATFORMS = new Set(["zcode", "grok", "gemini", "qoder", "trae", "workbuddy", "croli"])
-
 function canLiveFetchAccount(account: Connection): boolean {
-  return account.kind === "api" || LIVE_FETCH_AUTH_PLATFORMS.has(account.platformId)
+  return canLiveFetchModels(account.platformId, account.kind)
 }
 
 export interface RoutingIndex {
@@ -92,12 +90,15 @@ function useServeToggle(account: Connection, onChanged: () => void, hasModels: (
       await gatewayApi.setServe(account.id, turningOn)
       toast.success(turningOn ? `已把 ${account.baseName} 加入模型池` : `已把 ${account.baseName} 移出模型池`)
       onChanged()
-      if (turningOn && !hasModels()) {
+      const alreadyHasModels = hasModels()
+      if (turningOn && canLiveFetchAccount(account) && (!alreadyHasModels || account.platformId === "codex")) {
         try {
           await gatewayApi.refreshModels(account.id)
           onChanged()
         } catch (error) {
-          toast.danger("模型清单还没拉到", `${String(error)}。可在模型池中点「刷新模型」重试`)
+          if (!alreadyHasModels) {
+            toast.danger("模型清单还没拉到", `${String(error)}。可在模型池中点「刷新模型」重试`)
+          }
         }
       }
     } catch (error) {

@@ -466,6 +466,13 @@ export interface GatewayPortOutcomeDto {
   stopped: boolean
 }
 
+/** 支持通过 `gateway_refresh_models` 向官方上游实时拉取模型清单的订阅平台。 */
+export const LIVE_FETCH_AUTH_PLATFORMS = new Set(["codex", "zcode", "grok", "gemini", "qoder", "trae", "workbuddy", "croli"])
+
+export function canLiveFetchModels(platform: string, kind: string): boolean {
+  return kind === "api" || LIVE_FETCH_AUTH_PLATFORMS.has(platform)
+}
+
 export const gatewayApi = {
   sourceCapabilities: () => invoke<SourceCapabilityDto[]>("gateway_source_capabilities"),
   accessKey: (refresh: boolean) => invoke<string>("gateway_access_key", { refresh }),

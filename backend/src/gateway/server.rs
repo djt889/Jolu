@@ -341,17 +341,15 @@ async fn models(State(deps): State<Arc<ProxyDeps>>) -> Response {
             } else {
                 Vec::new()
             }
-        } else if matches!(entry.platform.as_str(), "grok" | "gemini" | "zcode" | "croli") && connected(&entry.status) {
-            let fetched = match entry.platform.as_str() {
-                "grok" => crate::gateway::adapter::grok::models(&deps, &entry.connection_id).await,
-                "zcode" => crate::gateway::adapter::zcode::models(&deps, &entry.connection_id).await,
-                "croli" => crate::gateway::adapter::croli::models(&deps, &entry.connection_id).await,
-                _ => crate::gateway::adapter::gemini_subscription::models(&deps, &entry.connection_id).await,
-            };
-            match fetched {
-                Ok(list) => { save_models_json(&deps.db, &entry.connection_id, &list); list }
-                Err(_) => load_models_json(&deps.db, &entry.connection_id).unwrap_or_default(),
-            }
+        } else if matches!(entry.platform.as_str(), "codex" | "grok" | "gemini" | "zcode" | "croli") && connected(&entry.status) {
+            fetch_cached_subscription_models(&deps, entry, now).await
+        } else if entry.platform == "codex" {
+            load_models_json(&deps.db, &entry.connection_id).unwrap_or_else(|| {
+                builtin_subscription_models(&entry.platform)
+                    .iter()
+                    .map(|m| m.to_string())
+                    .collect()
+            })
         } else {
             builtin_subscription_models(&entry.platform)
                 .iter()
@@ -516,6 +514,54 @@ fn status_label(status: &str) -> Option<&'static str> {
 }
 
 /// 上次成功拉到的模型清单落库：来源失效或重启后，菜单 id 仍然在。
+pub(crate) fn update_model_cache(id: &str, models: &[String]) {
+    if let Ok(mut cache) = MODEL_CACHE.lock() {
+        cache.insert(id.to_string(), (now_ms(), models.to_vec()));
+    }
+}
+
+async fn fetch_cached_subscription_models(
+    deps: &Arc<ProxyDeps>,
+    entry: &crate::gateway::route::PoolEntry,
+    now: i64,
+) -> Vec<String> {
+    let cached = MODEL_CACHE.lock().ok().and_then(|cache| {
+        cache
+            .get(&entry.connection_id)
+            .filter(|(at, _)| now - *at < MODEL_CACHE_TTL_MS)
+            .map(|(_, list)| list.clone())
+    });
+    if let Some(list) = cached {
+        return list;
+    }
+    let fetched = match entry.platform.as_str() {
+        "codex" => crate::gateway::adapter::codex::models(deps, &entry.connection_id).await,
+        "grok" => crate::gateway::adapter::grok::models(deps, &entry.connection_id).await,
+        "zcode" => crate::gateway::adapter::zcode::models(deps, &entry.connection_id).await,
+        "croli" => crate::gateway::adapter::croli::models(deps, &entry.connection_id).await,
+        _ => crate::gateway::adapter::gemini_subscription::models(deps, &entry.connection_id).await,
+    };
+    match fetched {
+        Ok(list) if !list.is_empty() => {
+            if let Ok(mut cache) = MODEL_CACHE.lock() {
+                cache.insert(entry.connection_id.clone(), (now, list.clone()));
+            }
+            save_models_json(&deps.db, &entry.connection_id, &list);
+            list
+        }
+        _ => load_models_json(&deps.db, &entry.connection_id).unwrap_or_else(|| {
+            if entry.platform == "codex" {
+                builtin_subscription_models(&entry.platform)
+                    .iter()
+                    .map(|m| m.to_string())
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        }),
+    }
+}
+
 fn load_models_json(db: &std::sync::Arc<std::sync::Mutex<rusqlite::Connection>>, id: &str) -> Option<Vec<String>> {
     let conn = db.try_lock().ok()?;
     let text: Option<String> = conn
@@ -678,7 +724,12 @@ async fn gemini_models(State(deps): State<Arc<ProxyDeps>>) -> Response {
                 .or_else(|| entry.model.clone().map(|model| vec![model]))
                 .unwrap_or_default()
         } else {
-            builtin_subscription_models(&entry.platform).iter().map(|m| m.to_string()).collect()
+            load_models_json(&deps.db, &entry.connection_id).unwrap_or_else(|| {
+                builtin_subscription_models(&entry.platform)
+                    .iter()
+                    .map(|m| m.to_string())
+                    .collect()
+            })
         };
         for model in list {
             models.push(serde_json::json!({
