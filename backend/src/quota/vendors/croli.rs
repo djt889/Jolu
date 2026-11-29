@@ -693,6 +693,33 @@ fn fmt_num(n: f64) -> String {
     }
 }
 
+fn credits_http_outcome(status: u16, body: &Value, account_email: Option<String>) -> QuotaState {
+    match status {
+        200..=299 => parse_credits_quota(body, account_email),
+        401 => QuotaState::Unauthorized {
+            reason: "Croli 账户会话已过期（保存的网关 Key 仍可继续调用模型）".into(),
+        },
+        403 => QuotaState::Forbidden {
+            reason: upstream_error(body, 403),
+        },
+        429 => QuotaState::RateLimited {
+            reason: "Croli 积分查询频率受限，稍后自动重试（不影响模型拉取与对话）".into(),
+        },
+        code => {
+            let msg = upstream_error(body, code);
+            let lower = msg.to_ascii_lowercase();
+            // Croli 积分服务查询其内部 newapi 被限流时会包成 HTTP 503 返回（内含 429 / too many）
+            if lower.contains("429") || lower.contains("too many") || lower.contains("rate limit") {
+                QuotaState::RateLimited {
+                    reason: "Croli 积分服务上游临时限流，稍后自动重试（不影响模型拉取与对话）".into(),
+                }
+            } else {
+                QuotaState::Failed { reason: msg }
+            }
+        }
+    }
+}
+
 fn query_credits_with_jwt(jwt: &str, account_email: Option<String>, url: &str) -> QuotaState {
     let client = match blocking_client(15) {
         Ok(c) => c,
@@ -720,21 +747,7 @@ fn query_credits_with_jwt(jwt: &str, account_email: Option<String>, url: &str) -
         };
     }
     let body: Value = resp.json().unwrap_or(Value::Null);
-    match status.as_u16() {
-        200..=299 => parse_credits_quota(&body, account_email),
-        401 => QuotaState::Unauthorized {
-            reason: "Croli 账户会话已过期（保存的网关 Key 仍可继续调用模型）".into(),
-        },
-        403 => QuotaState::Forbidden {
-            reason: upstream_error(&body, 403),
-        },
-        429 => QuotaState::RateLimited {
-            reason: "Croli 积分查询频率受限，请稍后重试（不影响模型调用）".into(),
-        },
-        code => QuotaState::Failed {
-            reason: upstream_error(&body, code),
-        },
-    }
+    credits_http_outcome(status.as_u16(), &body, account_email)
 }
 
 /// 供已加密保存的 Croli 订阅账号查询积分与今日免费额度（JWT 过期时自动用 Clerk 续期一次）。
@@ -866,6 +879,15 @@ mod tests {
             list,
             vec!["DeepSeek-V4.1-Flash", "claude-opus-5.5", "claude-sonnet-5", "brand-new-model"]
         );
+    }
+
+    #[test]
+    fn wrapped_503_newapi_429_is_classified_as_rate_limited() {
+        let body = json!({"error": "newapi unavailable: GET /api/user/2349 returned 429 Too Many Requests"});
+        match credits_http_outcome(503, &body, None) {
+            QuotaState::RateLimited { reason } => assert!(reason.contains("不影响模型拉取与对话")),
+            other => panic!("503 内含 429 应识别为限流退避，实际：{other:?}"),
+        }
     }
 
     #[test]

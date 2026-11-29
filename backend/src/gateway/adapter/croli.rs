@@ -26,7 +26,7 @@ use crate::{
     proxy::ProxyDeps,
 };
 
-fn bound(conn: &rusqlite::Connection, id: &str) -> Result<(String, Session), String> {
+pub(crate) fn bound(conn: &rusqlite::Connection, id: &str) -> Result<(String, Session), String> {
     let secret = crate::gateway::subscription::ConnectionSecretStore::auth_secret(
         conn,
         id,

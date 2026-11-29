@@ -158,7 +158,7 @@ pub(crate) fn capability(conn: &Connection, id: &str) -> Capability {
         result.reason = "可通过 API 接入".into();
         return result;
     }
-    if matches!(platform.as_str(), "grok" | "gemini" | "workbuddy" | "zcode" | "qoder" | "trae") {
+    if matches!(platform.as_str(), "grok" | "gemini" | "workbuddy" | "zcode" | "qoder" | "trae" | "croli") {
         let bound = match platform.as_str() {
             "grok" => super::adapter::grok::bound(conn,id).map(|_|()),
             "workbuddy" => super::adapter::workbuddy::bound(conn,id).map(|_|()),
@@ -167,6 +167,7 @@ pub(crate) fn capability(conn: &Connection, id: &str) -> Capability {
             "zcode" => super::adapter::zcode::serve_capability(conn,id).map(|_|()),
             "qoder" => super::adapter::qoder::bound(conn,id).map(|_|()),
             "trae" => super::adapter::trae::bound(conn,id).map(|_|()),
+            "croli" => super::adapter::croli::bound(conn,id).map(|_|()),
             _ => super::adapter::gemini_subscription::bound(conn,id).map(|_|()),
         };
         match bound {
@@ -176,6 +177,7 @@ pub(crate) fn capability(conn: &Connection, id: &str) -> Capability {
                 "zcode" => "支持 API 调用 · 个人 Coding Plan / Messages，真实账号待验收",
                 "qoder" => "已接入隔离 CLI · Chat 非流式文本 / auto，真实账号待验收",
                 "trae" => "已接入账号目录 · Chat / Messages 流式与工具转换；真实账号待验收",
+                "croli" => "支持 API 调用 · 独立网关 Key 与 P-256 设备签名直连",
                 _ => "支持 API 调用 · Gemini 非流式 generateContent，真实账号待验收",
             }.into(); }
             Err(reason) => { result.state = "needs_auth"; result.reason = reason; }
