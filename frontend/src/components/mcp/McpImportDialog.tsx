@@ -12,7 +12,7 @@ interface CandidateSelection {
 }
 
 /**
- * 从本机导入 MCP 弹窗（M-03）：只读扫描 8 个已验证 Agent 全局配置，
+ * 从本机导入 MCP 弹窗（M-03）：只读扫描各已验证 Agent 的全局与项目配置，
  * 清晰区分「新增 / 自动合并 / 需手动处理（冲突或含明文）」，导入不修改原文件。
  */
 export function McpImportDialog({
@@ -122,7 +122,7 @@ export function McpImportDialog({
       description={
         preview
           ? `扫描了 ${preview.scanned_agents} 个 Agent，发现 ${candidates.length} 项外部配置 · 仅收录到库，不修改原文件`
-          : "正在扫描 8 个已验证 Agent 的全局配置文件…"
+          : "正在扫描已验证 Agent 的 MCP 配置文件…"
       }
       width="md"
       actions={

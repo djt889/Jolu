@@ -127,12 +127,8 @@ pub(crate) async fn forward_subscription(
         },
     };
     if matches!(platform, "grok" | "workbuddy" | "zcode" | "croli") {
-        let model = Some(if upstream_model.is_empty() {
-            requested_model.to_string()
-        } else {
-            upstream_model.to_string()
-        });
-        crate::gateway::subscription::record_usage_on_end(deps.clone(), entry.clone(), model, started, response)
+        let upstream = (!upstream_model.is_empty()).then(|| upstream_model.to_string());
+        crate::gateway::subscription::record_usage_on_end(deps.clone(), entry.clone(), requested_model.to_string(), upstream, started, response)
     } else {
         response
     }
