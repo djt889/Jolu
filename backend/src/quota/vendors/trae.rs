@@ -156,6 +156,8 @@ fn amount_range(
             total.zip(used).filter(|(t, u)| u <= t).map(|(t, u)| t - u)
         },
         unit: unit.into(),
+        ends_at: None,
+        ends_kind: None,
     }
 }
 
@@ -258,10 +260,14 @@ fn parse_usage(value: &Value) -> QuotaState {
                     number(usage, usage_key)
                 };
                 if total.is_some() || used.is_some() || unlimited {
-                    amount_ranges.push(amount_range(
+                    let mut range = amount_range(
                         format!("trae:{index}:{limit_key}"),
                         format!("{title} · {name}"), used, total, unit, unlimited,
-                    ));
+                    );
+                    // 权益包自身的 end_time 只说明这一包的有效期，不是订阅到期，也不是额度重置。
+                    range.ends_at = crate::quota::epoch_to_rfc3339(&pack["entitlement_base_info"]["end_time"]);
+                    range.ends_kind = range.ends_at.as_ref().map(|_| crate::quota::RangeEnd::Validity);
+                    amount_ranges.push(range);
                 }
                 if has_summary {
                     continue;
@@ -655,6 +661,23 @@ mod tests {
             parse_usage(&json!({"code":1001,"message":"secret"})),
             QuotaState::Unauthorized { .. }
         ));
+    }
+
+    #[test]
+    fn pack_ranges_carry_their_own_validity_but_summary_does_not() {
+        let body = json!({"usage_summary":{"consumed_amount":20,"total_amount":100},"user_entitlement_pack_list":[
+            {"status":1,"display_desc":"签到奖励","entitlement_base_info":{"end_time":1793491199,"quota":{"premium_model_fast_request_limit":10}},
+             "usage":{"premium_model_fast_request_usage":2}},
+            {"status":1,"display_desc":"月度赠送","entitlement_base_info":{"quota":{"premium_model_fast_request_limit":5}},"usage":{}}]});
+        let QuotaState::Ok { account, .. } = parse_usage(&body) else { panic!() };
+        let ranges = account.unwrap().amount_ranges.unwrap();
+        let summary = ranges.iter().find(|r| r.key == "trae:credits").unwrap();
+        assert!(summary.ends_at.is_none() && summary.ends_kind.is_none());
+        let first = ranges.iter().find(|r| r.key.starts_with("trae:0:")).unwrap();
+        assert_eq!(first.ends_at.as_deref(), Some("2026-10-31T23:59:59+00:00"));
+        assert_eq!(first.ends_kind, Some(crate::quota::RangeEnd::Validity));
+        let second = ranges.iter().find(|r| r.key.starts_with("trae:1:")).unwrap();
+        assert!(second.ends_at.is_none());
     }
 
     #[test]

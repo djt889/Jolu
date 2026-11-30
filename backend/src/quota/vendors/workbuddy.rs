@@ -13,7 +13,7 @@
 //! 纪律：只读查询语义的 POST（请求体为空对象）；地址固定为官方域名，不按文件里的域名拼接；
 //! 新版 sym-v1 凭证通过对应官方客户端运行时在内存中解码；不刷新、不写回令牌。
 
-use crate::quota::{self, AccountMetadata, HttpOutcome, QuotaAmountRange, QuotaState, QuotaWindow};
+use crate::quota::{self, AccountMetadata, HttpOutcome, QuotaAmountRange, QuotaState, QuotaWindow, RangeEnd};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -259,6 +259,9 @@ fn parse_summary(body: &Value, now: chrono::DateTime<chrono::Utc>) -> QuotaState
             used,
             calculated_remaining: None,
             unlimited: false,
+            // CycleEndTime 是本周期最后一秒；只说明本周期截止，不当作资源包有效期
+            ends_at: end.map(|end| end.to_rfc3339()),
+            ends_kind: end.map(|_| RangeEnd::Cycle),
         });
         if plan.is_none() { plan = text(item, "SubscriptionPackageName").map(str::to_string); }
         let Some(size) = size.or_else(|| left.zip(used).map(|(l, u)| l + u)) else {
@@ -336,6 +339,7 @@ fn parse_enterprise_usage(body: &Value) -> QuotaState {
         }, QuotaAmountRange {
             key: "workbuddy:enterprise".into(), name: name.into(), total: None, remaining: None,
             unit: "credits".into(), used, calculated_remaining: None, unlimited: true,
+            ends_at: None, ends_kind: None,
         })
     } else {
         let (true, Some(used)) = (limit >= 0.0, used) else { return invalid() };
@@ -350,6 +354,7 @@ fn parse_enterprise_usage(body: &Value) -> QuotaState {
         }, QuotaAmountRange {
             key: "workbuddy:enterprise".into(), name: name.into(), total: Some(limit), remaining: None,
             unit: "credits".into(), used: Some(used), calculated_remaining: Some(remaining), unlimited: false,
+            ends_at: None, ends_kind: None,
         })
     };
     QuotaState::Ok { windows: vec![window], plan: None, account: Some(AccountMetadata {
@@ -846,6 +851,19 @@ mod tests {
         println!("WorkBuddy: state={kind} windows={windows}");
         if let QuotaState::Failed {reason} = &state { println!("WorkBuddy failure: {reason}"); }
         assert_eq!(kind, "ok", "本机授权未通过真实积分查询");
+    }
+
+    #[test]
+    fn package_ranges_carry_cycle_end_only_when_source_gives_it() {
+        let body = json!({"code":0,"data":{"Packages":[
+            {"SubscriptionPackageName":"体验版","CapacityUnit":"credits","CycleTotalCapacity":100,"CycleRemainCapacity":40,"CycleEndTime":"2026-10-31 23:59:59"},
+            {"CapacityUnit":"credits","CycleTotalCapacity":50,"CycleRemainCapacity":50},
+        ]}});
+        let value = serde_json::to_value(parse_summary(&body, now())).unwrap();
+        let ranges = &value["account"]["amount_ranges"];
+        assert_eq!(ranges[0]["ends_at"], json!("2026-10-31T23:59:59+08:00"));
+        assert_eq!(ranges[0]["ends_kind"], json!("cycle"));
+        assert!(ranges[1].get("ends_at").is_none() && ranges[1].get("ends_kind").is_none());
     }
 
     fn now() -> chrono::DateTime<chrono::Utc> {

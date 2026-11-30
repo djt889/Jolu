@@ -659,7 +659,7 @@ pub(crate) fn parse_credits_quota(body: &Value, account_email: Option<String>) -
                     used_percent: Some((pct * 100.0).round() / 100.0),
                     amount_text: Some(format!("{} / {} 积分", fmt_num(used), fmt_num(limit))),
                     remaining_text: Some(format!("剩余 {} 积分", fmt_num(rem))),
-                    resets_at,
+                    resets_at: resets_at.clone(),
                 });
                 ranges.push(QuotaAmountRange {
                     key: "1d".into(),
@@ -670,6 +670,8 @@ pub(crate) fn parse_credits_quota(body: &Value, account_email: Option<String>) -
                     used: Some(used),
                     calculated_remaining: None,
                     unlimited: false,
+                    ends_kind: resets_at.as_ref().map(|_| crate::quota::RangeEnd::Cycle),
+                    ends_at: resets_at,
                 });
             }
         }
@@ -692,6 +694,8 @@ pub(crate) fn parse_credits_quota(body: &Value, account_email: Option<String>) -
         used: None,
         calculated_remaining: None,
         unlimited: false,
+        ends_at: None,
+        ends_kind: None,
     });
 
     QuotaState::Ok {

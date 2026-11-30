@@ -346,7 +346,9 @@ export function normalizeQuota(state: QuotaStateDto | ObservedQuotaDto): QuotaSt
 
 export interface AccountQuotaMetadata {
   /** 官方明确提供的逐范围绝对数；缺失项不可从旧汇总文本反推。 */
-  amount_ranges?: { key: string; name: string; total: number | null; remaining: number | null; unit: string; used?: number | null; calculated_remaining?: number | null; unlimited?: boolean }[] | null
+  amount_ranges?: { key: string; name: string; total: number | null; remaining: number | null; unit: string; used?: number | null; calculated_remaining?: number | null; unlimited?: boolean
+    /** 本项截止时间；cycle = 本计费周期结束，validity = 该权益包自身有效期结束。缺失表示来源没给 */
+    ends_at?: string | null; ends_kind?: "cycle" | "validity" | null }[] | null
   subscription_status: "active" | "expired" | "inactive" | "unknown"
   expires_at: string | null
   subscription_source: "live" | "local_snapshot" | "unavailable"

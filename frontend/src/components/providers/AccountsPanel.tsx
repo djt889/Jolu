@@ -14,7 +14,7 @@ import {
   accountQueries, filterAccounts, formatMoney, formatResetAt, formatSyncedAt, quotaTitle, quotaValue,
   redactAccountMessage, resetCreditsText, subscriptionDisplay,
 } from "@/lib/accountDisplay"
-import { accountCardPolicy } from "@/lib/accountCardPolicy"
+import { accountCardPolicy, quotaBreakdown } from "@/lib/accountCardPolicy"
 import { isPlanWindowKey } from "@/lib/providers/registry"
 import { remainingPercent } from "@/lib/quota"
 import { removeAccountWithReplacement, removeAccounts } from "@/lib/accountActions"
@@ -27,6 +27,7 @@ import { PlatformLogo } from "@/components/brand/PlatformLogo"
 import { JoluButton } from "@/components/ui/JoluButton"
 import { ModelPicker } from "@/components/providers/ConnectDialog"
 import { ZcodeBucketQuota } from "@/components/providers/ZcodeBucketQuota"
+import { QuotaPartDetails, QuotaPartList } from "@/components/providers/QuotaPartList"
 import { AccountBatchToolbar, BatchAccountDeleteDialog, type BatchAccountTarget } from "@/components/providers/AccountBatchControls"
 import { Tip } from "@/components/ui/Tip"
 import { useToast } from "@/components/ui/Toast"
@@ -749,6 +750,7 @@ function AccountFlipCard({
 
   const subscription = subscriptionDisplay(quota.state?.state === "ok" ? quota.state.account : null)
   const hasBuckets = account.platformId === "zcode" && policy.windows.some((w) => !isPlanWindowKey(w.key))
+  const breakdown = quotaBreakdown(policy.windows, quota.state?.state === "ok" ? quota.state.account?.amount_ranges : null)
   const firstWin = policy.windows[0] ?? null
   const secondWin = policy.windows[1] ?? null
   const firstRemaining = firstWin && typeof firstWin.used_percent === "number" && Number.isFinite(firstWin.used_percent)
@@ -1012,12 +1014,17 @@ function AccountFlipCard({
             </div>
           </div>
         ) : (
-          <div className="flex flex-1 flex-col justify-between gap-1.5">
-            {policy.windows.length > 0 ? (
-              <div className="flex flex-col gap-2">
-                {policy.windows.slice(0, 2).map((w) => (
+          <div className="flex min-h-0 flex-1 flex-col justify-between gap-1.5">
+            {breakdown.totals.length > 0 || breakdown.parts.length > 0 ? (
+              // 总额度（来源汇总窗口）排第一行，下面是逐包 / 逐项细分；内容多时在档案盒内滚动
+              <div className="jn-scroll -mr-1.5 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pr-1" data-quota-scroll>
+                {breakdown.totals.length > 0 && breakdown.parts.length > 0 && (
+                  <span className="-mb-1 text-[9.5px] font-semibold text-jn-text-3">总额度</span>
+                )}
+                {breakdown.totals.map((w) => (
                   <QuotaBar key={w.key} window={w} compact showReset />
                 ))}
+                {breakdown.parts.length > 0 && <QuotaPartList parts={breakdown.parts} />}
               </div>
             ) : (
               <p className="line-clamp-3 text-[11px] leading-relaxed text-jn-text-3">
@@ -1121,7 +1128,7 @@ function AccountFlipCard({
           busy={false}
           footer={<JoluButton variant="neutral" onClick={() => setDetailsOpen(false)}>关闭</JoluButton>}
         >
-          <div className="flex max-h-[calc(100dvh-250px)] min-h-0 flex-col gap-4 overflow-y-auto pr-1" data-account-details>
+          <div className="jn-scroll flex max-h-[calc(100dvh-250px)] min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain pr-1" data-account-details>
             {email && <SensitiveValue label="邮箱 / 账号" value={email} />}
             {(!isApi || policy.expiresAt) && <SubscriptionExpiry account={account} quota={quota} />}
             {paused ? (
@@ -1214,11 +1221,20 @@ function SubscriptionMetrics({ account, quota, compact = false, limit = 2 }: { a
   const windows = compact ? policy.windows.slice(0, limit) : policy.windows
   const hasBuckets = account.platformId === "zcode" && policy.windows.some((window) => !isPlanWindowKey(window.key))
   const restWindows = hasBuckets ? policy.windows.filter((window) => isPlanWindowKey(window.key)) : windows
+  const breakdown = quotaBreakdown(policy.windows, state?.state === "ok" ? state.account?.amount_ranges : null)
   return (
     <>
       {policy.plan && !hasBuckets && (compact ? <span className="truncate text-[11px] font-medium leading-4 text-jn-text" title={policy.plan}>{policy.plan}</span> : <Stat label="等级 / 套餐" value={policy.plan} />)}
       {hasBuckets && <ZcodeBucketQuota windows={policy.windows} plan={policy.plan} />}
+      {!compact && !hasBuckets && breakdown.parts.length > 0 && restWindows.length > 0 && (
+        <div className="-mb-1 flex items-center gap-2 text-[12px] font-semibold text-jn-text">
+          <span>额度总览</span>
+          <span className="h-px flex-1 bg-jn-line" />
+        </div>
+      )}
       {restWindows.length > 0 && <div className="grid grid-cols-1 gap-2">{restWindows.map((window) => <QuotaBar key={window.key} window={window} compact={compact} showReset={!compact} />)}</div>}
+      {/* 详情弹窗：总览之后逐包列出剩余 / 已用 / 总量与截止时间 */}
+      {!compact && !hasBuckets && breakdown.parts.length > 0 && <QuotaPartDetails parts={breakdown.parts} />}
       {!hasBuckets && compact && policy.windows.length > windows.length && <span className="text-[11px] text-jn-text-3">共 {policy.windows.length} 项额度，完整内容见详情</span>}
       {state?.state !== "ok" && (
         <div className={cn("rounded-lg bg-jn-surface px-2 py-1.5 text-[12px] text-jn-text-3", compact && "line-clamp-2")}>
@@ -1259,6 +1275,11 @@ function ResetCreditsMetrics({ quota, compact = false, disabled = false }: { quo
   )
 }
 
+/** 窗口的 amount_text 为「已用 / 总量 单位」时补上含义；其他格式（不限量、仅余额等）原样显示 */
+function amountDetail(text: string): string {
+  return /^[\d.,]+\s*\/\s*[\d.,]+/.test(text.trim()) ? `已用 / 总量 ${text.trim()}` : text.trim()
+}
+
 function QuotaBar({ window, compact = false, showReset = true }: { window: QuotaWindowDto; compact?: boolean; showReset?: boolean }) {
   const used = window.used_percent
   const remaining = used == null || !Number.isFinite(used) || used < 0 || used > 100 ? null : remainingPercent(used)
@@ -1276,7 +1297,15 @@ function QuotaBar({ window, compact = false, showReset = true }: { window: Quota
           <div className={cn("motion-quota-bar h-full rounded-full", remaining <= 15 ? "bg-jn-warning" : "bg-jn-primary")} style={{ width: `${remaining}%` }} />
         </div>
       )}
-      {showReset && (reset || !compact) && <span className="text-[9.5px] text-jn-text-3">{reset ?? "重置时间未提供"}</span>}
+      {showReset && (reset || !compact) && (
+        compact ? <span className="text-[9.5px] text-jn-text-3">{reset ?? "重置时间未提供"}</span> : (
+          // 详情里同时给出来源的绝对数（已用 / 总量），比百分比更具体
+          <div className="flex items-center justify-between gap-3 text-[11px] text-jn-text-3">
+            <span>{reset ?? "重置时间未提供"}</span>
+            {window.amount_text && <span className="tnum truncate font-mono" title={window.amount_text}>{amountDetail(window.amount_text)}</span>}
+          </div>
+        )
+      )}
     </div>
   )
 }

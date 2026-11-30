@@ -42,3 +42,82 @@ export function accountCardPolicy(
     used: wallet?.used != null && Number.isFinite(wallet.used) ? wallet.used : null,
   }
 }
+
+type AmountRange = NonNullable<AccountQuotaMetadata["amount_ranges"]>[number]
+
+/** 卡片背面的一条细分额度。数值只取来源明确给出的绝对数，缺失即为 null（界面显示「—」）。 */
+export interface QuotaPart {
+  key: string
+  label: string
+  /** 数值不含单位，单位单独放在 unit，界面只写一次 */
+  remaining: string | null
+  total: string | null
+  /** 来源明确给出的已用量 */
+  used: string | null
+  unit: string
+  /** 截止说明，如「本周期至 11/30 23:59」「有效期至 2026-12-31 23:59」；来源没给为 null */
+  ends: string | null
+  /** 已过截止时间（数据刚好过期、尚未刷新） */
+  ended: boolean
+  /** 剩余占总量的百分比；总量、剩余任一缺失或越界时为 null，不画进度条 */
+  remainingPercent: number | null
+  /** 剩余由「总量 − 已用」算出，界面须标注 */
+  calculated: boolean
+  unlimited: boolean
+}
+
+const finite = (value: number | null | undefined): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0
+
+function amount(value: number | null | undefined): string | null {
+  return finite(value) ? value.toLocaleString("zh-CN", { maximumFractionDigits: 2 }) : null
+}
+
+const two = (n: number) => String(n).padStart(2, "0")
+
+function rangeEnds(range: AmountRange, now: Date): { ends: string | null; ended: boolean } {
+  const at = range.ends_at ? new Date(range.ends_at) : null
+  if (!at || !Number.isFinite(at.getTime()) || !range.ends_kind) return { ends: null, ended: false }
+  const date = at.getFullYear() === now.getFullYear()
+    ? `${two(at.getMonth() + 1)}/${two(at.getDate())}`
+    : `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`
+  const when = `${date} ${two(at.getHours())}:${two(at.getMinutes())}`
+  return { ends: `${range.ends_kind === "cycle" ? "本周期至" : "有效期至"} ${when}`, ended: at.getTime() <= now.getTime() }
+}
+
+function quotaPart(range: AmountRange, now: Date): QuotaPart {
+  const calculated = !range.unlimited && range.remaining == null && finite(range.total) && finite(range.used)
+    && finite(range.calculated_remaining) && range.used <= range.total
+    && Math.abs(range.calculated_remaining - (range.total - range.used)) <= 1e-9 * Math.max(1, range.total)
+  const left = finite(range.remaining) ? range.remaining : calculated ? range.calculated_remaining ?? null : null
+  const percent = !range.unlimited && finite(range.total) && range.total > 0 && finite(left) && left <= range.total
+    ? (left / range.total) * 100 : null
+  return {
+    key: range.key,
+    label: range.name,
+    remaining: amount(left),
+    total: range.unlimited ? "不限量" : amount(range.total),
+    used: amount(range.used ?? null),
+    unit: range.unit.trim(),
+    ...rangeEnds(range, now),
+    remainingPercent: percent,
+    calculated: calculated && !finite(range.remaining),
+    unlimited: Boolean(range.unlimited),
+  }
+}
+
+/**
+ * 背面额度分两层：窗口是来源给的汇总（总额度），排第一行；
+ * 来源另给的逐包 / 逐项范围中，与窗口不重复的那些是细分。
+ * 不把细分相加冒充总额度，也不从百分比反推绝对数。
+ */
+export function quotaBreakdown(
+  windows: readonly QuotaWindowDto[],
+  ranges: AccountQuotaMetadata["amount_ranges"],
+  now = new Date(),
+): { totals: readonly QuotaWindowDto[]; parts: QuotaPart[] } {
+  const covered = new Set(windows.map((window) => window.key))
+  return {
+    totals: windows,
+    parts: (ranges ?? []).filter((range) => !covered.has(range.key)).map((range) => quotaPart(range, now)),
+  }
+}

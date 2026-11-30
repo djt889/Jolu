@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { accountCardPolicy } from "./accountCardPolicy.ts"
+import { accountCardPolicy, quotaBreakdown } from "./accountCardPolicy.ts"
 
 const auth = { kind: "auth", baseUrl: null, status: "connected", label: "浏览器授权" }
 const api = { ...auth, kind: "api", baseUrl: "https://gateway.example.test/v1" }
@@ -71,4 +71,57 @@ test("刷新失败由hook保留成功响应时，卡片继续使用上次真实�
   assert.equal(result.balanceAmount, -2)
   assert.equal(result.used, 2)
   assert.deepEqual(result.windows, [window])
+})
+
+test("背面额度：汇总窗口在前，细分只取与窗口不重复的来源范围", () => {
+  const credits = { key: "credits", window_name: "积分", used_percent: 21.42, amount_text: "2141.88 / 10000.00 credits", remaining_text: "剩余 7858.12 credits", resets_at: null }
+  const ranges = [
+    { key: "workbuddy:package:0", name: "体验版积分", total: 8000, remaining: 5858.12, unit: "credits", unlimited: false },
+    { key: "workbuddy:package:1", name: "每日奖励", total: 2000, remaining: 2000, unit: "credits", unlimited: false },
+  ]
+  const { totals, parts } = quotaBreakdown([credits], ranges)
+  assert.deepEqual(totals.map((w) => w.key), ["credits"])
+  assert.deepEqual(parts.map((p) => p.label), ["体验版积分", "每日奖励"])
+  assert.equal(parts[0].remaining, "5,858.12")
+  assert.equal(parts[0].unit, "credits")
+  assert.equal(parts[0].total, "8,000")
+  assert.equal(Math.round(parts[0].remainingPercent), 73)
+  assert.equal(parts[1].remainingPercent, 100)
+})
+
+test("背面额度：与窗口同键的范围不重复列出，缺失值保持未知", () => {
+  const w1 = { key: "1d", window_name: "今日免费额度", used_percent: 0, amount_text: null, remaining_text: null, resets_at: null }
+  const ranges = [
+    { key: "1d", name: "今日免费额度", total: 100, remaining: 100, unit: "积分", unlimited: false },
+    { key: "pack", name: "只给剩余", total: null, remaining: 40, unit: "积分", unlimited: false },
+    { key: "free", name: "不限量包", total: null, remaining: null, unit: "次", used: 3, unlimited: true },
+    { key: "calc", name: "计算剩余", total: 10, remaining: null, used: 4, calculated_remaining: 6, unit: "次", unlimited: false },
+  ]
+  const { parts } = quotaBreakdown([w1], ranges)
+  assert.deepEqual(parts.map((p) => p.key), ["pack", "free", "calc"])
+  assert.equal(parts[0].total, null)
+  assert.equal(parts[0].remainingPercent, null)
+  assert.equal(parts[1].total, "不限量")
+  assert.equal(parts[1].remainingPercent, null)
+  assert.equal(parts[2].calculated, true)
+  assert.equal(parts[2].remaining, "6")
+  assert.equal(quotaBreakdown([w1], null).parts.length, 0)
+})
+
+test("背面额度：截止时间按含义措辞，来源没给就不显示", () => {
+  const now = new Date(2026, 10, 30, 12, 0)
+  const ranges = [
+    { key: "a", name: "周期包", total: 10, remaining: 5, unit: "credits", unlimited: false, ends_at: new Date(2026, 11, 1, 0, 0).toISOString(), ends_kind: "cycle" },
+    { key: "b", name: "权益包", total: 10, remaining: 5, unit: "次", unlimited: false, ends_at: new Date(2027, 0, 5, 23, 59).toISOString(), ends_kind: "validity" },
+    { key: "c", name: "无时间", total: 10, remaining: 5, unit: "次", unlimited: false, used: 5 },
+    { key: "d", name: "已过期", total: 10, remaining: 5, unit: "次", unlimited: false, ends_at: new Date(2026, 10, 29).toISOString(), ends_kind: "validity" },
+    { key: "e", name: "缺含义", total: 10, remaining: 5, unit: "次", unlimited: false, ends_at: new Date(2026, 11, 1).toISOString() },
+  ]
+  const { parts } = quotaBreakdown([], ranges, now)
+  assert.equal(parts[0].ends, "本周期至 12/01 00:00")
+  assert.equal(parts[1].ends, "有效期至 2027-01-05 23:59")
+  assert.equal(parts[2].ends, null)
+  assert.equal(parts[2].used, "5")
+  assert.equal(parts[3].ended, true)
+  assert.equal(parts[4].ends, null)
 })

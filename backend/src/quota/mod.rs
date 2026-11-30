@@ -72,6 +72,29 @@ pub struct QuotaAmountRange {
     pub calculated_remaining: Option<f64>,
     /// 来源明确表示不限量，不能与缺总量混为一类。
     pub unlimited: bool,
+    /// 本项的截止时间（RFC 3339），只取来源对这一项明确给出的时间字段，缺失不推导。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ends_at: Option<String>,
+    /// `ends_at` 的含义：截止时间不等于订阅到期，界面按含义分别措辞。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ends_kind: Option<RangeEnd>,
+}
+
+/// 额度范围截止时间的含义。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RangeEnd {
+    /// 本计费周期结束（如 WorkBuddy `CycleEndTime`），之后按周期重置或失效
+    Cycle,
+    /// 该权益 / 资源包自身的有效期结束（如 Trae 权益包 `end_time`）
+    Validity,
+}
+
+/// 秒或毫秒时间戳转 RFC 3339（UTC）；非正数或越界返回 None。
+pub(crate) fn epoch_to_rfc3339(value: &serde_json::Value) -> Option<String> {
+    let n = value.as_f64().or_else(|| value.as_str()?.trim().parse().ok()).filter(|n: &f64| n.is_finite() && *n > 0.0)?;
+    let seconds = if n > 10_000_000_000.0 { (n / 1000.0) as i64 } else { n as i64 };
+    chrono::DateTime::from_timestamp(seconds, 0).map(|t| t.to_rfc3339())
 }
 
 /// 账号信息保留来源。令牌快照只能提供历史到期记录，不能证明当前订阅有效。
