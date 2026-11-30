@@ -170,7 +170,7 @@ Download the package for your platform from [GitHub Releases](https://github.com
 
 - Windows is the primary platform where features and acceptance tests are built and verified. macOS and Linux builds compile and install, but have not been systematically tested on real machines and some local-reader features may not work.
 - Each release has its own release page; download older versions from their corresponding pages.
-- The Windows installer installs to `%LOCALAPPDATA%\Jolu`, creates Start menu and optional desktop shortcuts, and preserves app data on uninstall by default.
+- The Windows installer lets you choose the install folder (default `%LOCALAPPDATA%\Jolu`; in-app updates install back into the same folder), creates Start menu and optional desktop shortcuts, and preserves app data on uninstall by default. Tick "Also delete all Jolu local data" on the uninstall confirmation page to remove it (cannot be undone).
 
 ## Getting started
 

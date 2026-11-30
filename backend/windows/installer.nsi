@@ -1,5 +1,6 @@
 ; Jolu installer template, based on tauri-cli v2.11.4 (crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi).
-; Jolu changes (search "Jolu:"): fixed install location, no directory page.
+; Jolu changes (search "Jolu:"): install directory is selectable (writability checked on leave),
+; uninstall restores agent wiring and offers a confirmed "delete all local data" option.
 ; Re-sync with upstream when upgrading @tauri-apps/cli.
 Unicode true
 ManifestDPIAware true
@@ -388,7 +389,11 @@ Function PageLeaveReinstall
 FunctionEnd
 
 ; 5. Choose install directory page
-; Jolu: the install location is fixed in .onInit, so the directory page is removed.
+; Jolu: 恢复上游的选择目录页（默认 %LOCALAPPDATA%\Jolu，已装过则默认上次的位置）；
+; 被动 / 更新模式跳过此页，沿用注册表里记录的安装位置。离开时先试写，避开需要管理员权限的目录。
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE JoluDirectoryLeave
+!insertmacro MUI_PAGE_DIRECTORY
 
 ; 6. Start menu shortcut page
 Var AppStartMenuFolder
@@ -452,7 +457,7 @@ Function un.ConfirmShow ; Add add a `Delete app data` check box
   IntOp $5 $5 / 96
   IntOp $6 $6 / 96
   IntOp $7 $7 / 96
-  System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w "$(deleteAppData)", i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'
+  System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w "$(joluDeleteAllData)", i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'
   Pop $DeleteAppDataCheckbox
   SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $1
   SendMessage $DeleteAppDataCheckbox ${WM_SETFONT} $1 1
@@ -460,6 +465,12 @@ FunctionEnd
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.ConfirmLeave
 Function un.ConfirmLeave
   SendMessage $DeleteAppDataCheckbox ${BM_GETCHECK} 0 0 $DeleteAppDataCheckboxState
+  ; Jolu: 删除全部本地数据不可恢复，勾选后再确认一次；选「否」留在本页
+  ${If} $DeleteAppDataCheckboxState = 1
+    MessageBox MB_ICONEXCLAMATION|MB_YESNO|MB_DEFBUTTON2 "$(joluDeleteAllDataConfirm)" IDYES jolu_delete_confirmed
+    Abort
+    jolu_delete_confirmed:
+  ${EndIf}
 FunctionEnd
 !define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -475,6 +486,20 @@ FunctionEnd
 {{#each language_files}}
   !include "{{this}}"
 {{/each}}
+
+; Jolu: 自定义文案（卸载页的删除数据勾选、二次确认，安装目录不可写提示）
+!ifdef LANG_SIMPCHINESE
+  LangString joluDeleteAllData ${LANG_SIMPCHINESE} "同时删除 Jolu 的全部本地数据（不可恢复）"
+  LangString joluDeleteAllDataConfirm ${LANG_SIMPCHINESE} "将永久删除 Jolu 的全部本地数据：$\r$\n$\r$\n· 已连接的账号与授权、API Key$\r$\n· 设置、模型路由与自动化任务$\r$\n· 用量统计、签到记录与备份$\r$\n$\r$\n删除后无法恢复。Claude Code、Codex 等工具自己的会话与配置不受影响。$\r$\n$\r$\n确定要删除吗？"
+  LangString joluRestoreFailedKeepData ${LANG_SIMPCHINESE} "部分工具的配置未能自动还原。还原所需的记录保存在 Jolu 数据里，删除后将无法再自动还原。$\r$\n$\r$\n仍要删除全部本地数据吗？（选「否」会保留数据，重新安装 Jolu 后可再次还原）"
+  LangString joluDirNotWritable ${LANG_SIMPCHINESE} "无法写入所选目录，可能需要管理员权限。$\r$\n$\r$\n$INSTDIR$\r$\n$\r$\n请换一个目录，例如 D:\Jolu 或默认位置。"
+!endif
+!ifdef LANG_ENGLISH
+  LangString joluDeleteAllData ${LANG_ENGLISH} "Also delete all Jolu local data (cannot be undone)"
+  LangString joluDeleteAllDataConfirm ${LANG_ENGLISH} "This permanently deletes all Jolu local data:$\r$\n$\r$\n- connected accounts, authorizations and API keys$\r$\n- settings, model routing and automation tasks$\r$\n- usage statistics, check-in records and backups$\r$\n$\r$\nThis cannot be undone. Sessions and settings of tools such as Claude Code and Codex are not affected.$\r$\n$\r$\nDelete now?"
+  LangString joluRestoreFailedKeepData ${LANG_ENGLISH} "Some tool configurations could not be restored automatically. The records needed to restore them are stored in Jolu data and will be lost if deleted.$\r$\n$\r$\nDelete all local data anyway? (Choose No to keep the data and restore after reinstalling Jolu.)"
+  LangString joluDirNotWritable ${LANG_ENGLISH} "The selected folder is not writable and may require administrator rights.$\r$\n$\r$\n$INSTDIR$\r$\n$\r$\nPlease choose another folder, e.g. D:\Jolu or the default location."
+!endif
 
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
@@ -498,12 +523,28 @@ Function .onInit
 
   !insertmacro SetContext
 
-  ; Jolu: always install to %LOCALAPPDATA%\Jolu. /D= and previous install
-  ; locations are ignored so fresh installs and updates share one directory.
-  !if "${INSTALLMODE}" != "currentUser"
-    !error "Jolu installer requires bundle.windows.nsis.installMode = currentUser"
-  !endif
-  StrCpy $INSTDIR "$LOCALAPPDATA\${PRODUCTNAME}"
+  ; Jolu: 与上游一致——/D= 优先；否则默认 %LOCALAPPDATA%\Jolu，并恢复上次安装位置，
+  ; 保证应用内更新（被动模式、无目录页）装回原目录。
+  ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
+    ; Set default install location
+    !if "${INSTALLMODE}" == "perMachine"
+      ${If} ${RunningX64}
+        !if "${ARCH}" == "x64"
+          StrCpy $INSTDIR "$PROGRAMFILES64\${PRODUCTNAME}"
+        !else if "${ARCH}" == "arm64"
+          StrCpy $INSTDIR "$PROGRAMFILES64\${PRODUCTNAME}"
+        !else
+          StrCpy $INSTDIR "$PROGRAMFILES\${PRODUCTNAME}"
+        !endif
+      ${Else}
+        StrCpy $INSTDIR "$PROGRAMFILES\${PRODUCTNAME}"
+      ${EndIf}
+    !else if "${INSTALLMODE}" == "currentUser"
+      StrCpy $INSTDIR "$LOCALAPPDATA\${PRODUCTNAME}"
+    !endif
+
+    Call RestorePreviousInstallLocation
+  ${EndIf}
 
 
   !if "${INSTALLMODE}" == "both"
@@ -778,6 +819,13 @@ Section Uninstall
   ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --restore-agents' $R0
   ${If} $R0 != 0
     DetailPrint "部分工具的配置未能自动还原，可在重新安装 Jolu 后再次还原。"
+    ; Jolu: 还原快照就在数据目录里，删了就再也无法自动还原——勾了删除数据时再问一次，默认保留
+    ${If} $DeleteAppDataCheckboxState = 1
+      MessageBox MB_ICONEXCLAMATION|MB_YESNO|MB_DEFBUTTON2 "$(joluRestoreFailedKeepData)" IDYES jolu_delete_anyway
+      StrCpy $DeleteAppDataCheckboxState 0
+      DetailPrint "已保留 Jolu 本地数据，重新安装后可再次还原工具配置。"
+      jolu_delete_anyway:
+    ${EndIf}
   ${EndIf}
 
   ; Delete the app directory and its content from disk
@@ -883,6 +931,11 @@ Section Uninstall
     SetShellVarContext current
     RmDir /r "$APPDATA\${BUNDLEID}"
     RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
+    ; Jolu: 请求头诊断日志（JOLU_HEADER_PROBE）在用户目录下；只删这个文件，目录空了才移除
+    Delete "$PROFILE\.jolu\data\header-probe.ndjson"
+    RMDir "$PROFILE\.jolu\data"
+    RMDir "$PROFILE\.jolu"
+    DetailPrint "已删除 Jolu 本地数据。"
   ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL
@@ -896,15 +949,25 @@ Section Uninstall
   ${EndIf}
 SectionEnd
 
-; Jolu: only referenced by the multi-user mode; keep it out of currentUser
-; builds to avoid an unreferenced function warning.
-!if "${INSTALLMODE}" == "both"
 Function RestorePreviousInstallLocation
   ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
   StrCmp $4 "" +2 0
     StrCpy $INSTDIR $4
 FunctionEnd
-!endif
+
+; Jolu: 离开选择目录页时试写一次。当前用户模式不提权，选到 Program Files 这类目录
+; 会在复制文件时才失败，这里提前拦下并留在本页。
+Function JoluDirectoryLeave
+  ClearErrors
+  CreateDirectory "$INSTDIR"
+  FileOpen $0 "$INSTDIR\.jolu-write-test" w
+  ${If} ${Errors}
+    MessageBox MB_ICONEXCLAMATION|MB_OK "$(joluDirNotWritable)"
+    Abort
+  ${EndIf}
+  FileClose $0
+  Delete "$INSTDIR\.jolu-write-test"
+FunctionEnd
 
 Function Skip
   Abort

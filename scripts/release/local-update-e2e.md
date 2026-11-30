@@ -21,7 +21,7 @@
 
 1. 覆盖配置另设 `productName: "JoluE2E"`、`mainBinaryName: "jolu-e2e"`、`identifier: "dev.ningz.jolu.e2e"`，分别以 `version` 0.1.0 和 0.1.1 构建：设置 `TAURI_SIGNING_PRIVATE_KEY`（测试私钥路径）与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，执行 `pnpm tauri build --debug --bundles nsis --config <覆盖配置>`。debug 构建才认 `JOLU_TEST_DIR` 隔离目录。
 2. 先备份 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `Jolu` 值：卸载钩子按固定名称删除它，应用在非隔离模式启动时也可能改写它。
-3. 运行 0.1.0 安装包，逐页截图，确认没有选择目录页，安装到 `%LOCALAPPDATA%\JoluE2E`。安装窗口出现在桌面上，测试期间不要手动点击。NSIS 按钮在 UI 自动化中显示为 Pane，需要用 Win32 `BM_CLICK` 驱动。
+3. 运行 0.1.0 安装包，逐页截图，确认有选择目录页且默认 `%LOCALAPPDATA%\JoluE2E`（保持默认继续）；更新时被动安装不显示目录页，装回原目录。安装窗口出现在桌面上，测试期间不要手动点击。NSIS 按钮在 UI 自动化中显示为 Pane，需要用 Win32 `BM_CLICK` 驱动。
 4. 用 0.1.1 安装包和签名生成 latest.json，在本机启动静态服务器。把 `JOLU_TEST_DIR` 临时设为用户级环境变量，确保安装器重新拉起的应用也处于隔离模式。启动已安装的 0.1.0，并带上 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<端口>`。
 5. 通过 CDP 等待页头出现「安装 v0.1.1」绿色按钮，截图后点击，记录被动安装窗口。应用应以 0.1.1 自动重启，卸载注册表项中的 `DisplayVersion` 为 0.1.1。
 6. 清理：结束测试进程，执行 `uninstall.exe /P`，恢复 `Run\Jolu`，删除用户级 `JOLU_TEST_DIR` 和 `dev.ningz.jolu.e2e` 数据目录，关闭服务器，逐项核对。

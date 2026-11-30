@@ -93,7 +93,7 @@ scripts/
 - **后端分层与可维护性硬门禁**（由 `scripts/dev/check-backend-architecture.mjs` 检查）：生产代码禁止 `use crate::*;`；`#[tauri::command]` 仅允许出现在 `backend/src/commands/`；`backend/src/service/` 保持零 Tauri 依赖；单向分层 `entry → commands → {app, service} → domain → db_core → foundation` 保持零跨层循环依赖（底层基础文件禁止反向引用业务模块）；单文件生产代码 ≤ 1,000 行、单函数生产代码 ≤ 180 行；`backend/src/` 顶层只保留白名单入口文件与领域目录，禁止重新堆放散装文件。
 - 发布脚本在 `scripts/release/`，发行工作流是 `.github/workflows/release.yml`：**每次推送 main 都会发一个新的公开版本**，不需要发版的提交在信息中加 `[skip ci]`。规则见 `docs/release-versioning.md`。
 - 检查更新默认启用；构建时同时设置 `JOLU_UPDATES_ENABLED=0` / `VITE_JOLU_UPDATES_ENABLED=0` 可停用。Release 必须附正式私钥签名的安装包与 `latest.json`，否则检查会失败。测试公钥和本地端点仅放 output 的覆盖配置，不修改生产配置。
-- 安装器使用自定义模板 `backend/windows/installer.nsi`（基于 tauri-cli 2.11.4，改动处标 `Jolu:`）：固定安装到 `%LOCALAPPDATA%\Jolu`，不显示选择目录页。升级 `@tauri-apps/cli` 时须与上游模板对照。卸载钩子会删除名为 `Jolu` 的开机自启项，本机测试安装包时先备份、测后恢复。
+- 安装器使用自定义模板 `backend/windows/installer.nsi`（基于 tauri-cli 2.11.4，改动处标 `Jolu:`）：安装向导有选择目录页（默认 `%LOCALAPPDATA%\Jolu`，已安装则默认上次位置，离开时试写、不可写的目录会拦下）；应用内更新以被动模式运行、跳过目录页，按注册表记录装回原目录。卸载确认页的「同时删除 Jolu 的全部本地数据」勾选后二次确认，删除 `%APPDATA%` 与 `%LOCALAPPDATA%` 下的 `dev.ningz.jolu`；还原工具配置失败时会再问一次、默认保留数据。升级 `@tauri-apps/cli` 时须与上游模板对照。卸载钩子会删除名为 `Jolu` 的开机自启项，本机测试安装包时先备份、测后恢复。
 
 ## 3. 常用命令（在仓库根目录执行）
 
