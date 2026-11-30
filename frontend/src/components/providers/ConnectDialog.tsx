@@ -29,7 +29,7 @@ import {
 import { PlatformLogo } from "@/components/brand/PlatformLogo"
 import { useToast } from "@/components/ui/Toast"
 import { Icon } from "@/icons"
-import { Button, Checkbox, Dialog as UiDialog, Tabs, Tag } from "@/ui"
+import { Button, Checkbox, ConfirmDialog, Dialog as UiDialog, Tabs, Tag } from "@/ui"
 import type { Connection, PlatformId } from "@/types"
 
 export interface ConnectActions {
@@ -517,13 +517,16 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
           )}
           {(error || browser.error) && <p role="alert" className="text-xs text-jn-danger">{error || browser.error}</p>}
       </fieldset>
-      {confirmDiscard && (
-        <div role="alertdialog" aria-label="放弃未保存的更改？" className="flex items-center gap-3 rounded-[14px] border border-jn-line bg-jn-well px-4 py-3 text-xs text-jn-text">
-          <span className="min-w-0 flex-1"><b className="font-semibold">放弃未保存的更改？</b> 已填写的内容不会保存。</span>
-          <Button size="sm" kind="ghost" disabled={saving} onClick={() => setConfirmDiscard(false)}>继续编辑</Button>
-          <Button size="sm" kind="danger" disabled={saving} onClick={onClose}>放弃更改</Button>
-        </div>
-      )}
+      <ConfirmDialog
+        open={confirmDiscard}
+        onOpenChange={setConfirmDiscard}
+        title="放弃未保存的更改？"
+        description="已填写的内容不会保存。"
+        cancelText="继续编辑"
+        confirmText="放弃更改"
+        loading={saving}
+        onConfirm={onClose}
+      />
     </UiDialog>
   )
 }
@@ -642,13 +645,15 @@ function Info({ label, value }: { label: string; value: string }) {
 /** 「更换平台」：列出全部供应商，待接入的不可选 */
 function PlatformSwitcher({ current, onPick }: { current: ProviderId; onPick: (platform: ProviderId) => void }) {
   const glide = useGlidePill()
+  // 必须是模态菜单：菜单挂在 body 上、在弹窗外，弹窗的滚动锁会吞掉弹窗外的滚轮事件；
+  // 模态菜单自带一层滚动锁，并放行菜单自身的滚动（与 SelectField 相同）。
   return (
-    <Menu.Root modal={false}>
+    <Menu.Root>
       <Menu.Trigger asChild>
         <Button kind="ghost" size="sm">更换平台</Button>
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Content ref={glide} align="end" sideOffset={6} collisionPadding={12} style={{ maxHeight: "var(--radix-dropdown-menu-content-available-height)" }} className="jn-popover z-[160] w-[220px] overflow-y-auto rounded-[16px] border border-jn-line bg-jn-surface p-1.5 shadow-jn-surface">
+        <Menu.Content ref={glide} align="end" sideOffset={6} collisionPadding={12} style={{ maxHeight: "var(--radix-dropdown-menu-content-available-height)" }} className="jn-popover jn-scroll z-[160] w-[220px] overflow-y-auto overscroll-contain rounded-[16px] border border-jn-line bg-jn-surface p-1.5 shadow-jn-surface">
           {PROVIDERS.map((item) => {
             const pending = item.subscription !== "ready" && item.apiKey !== "ready"
             return (

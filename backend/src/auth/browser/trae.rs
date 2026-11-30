@@ -336,8 +336,18 @@ pub(crate) fn verify_session(edition: &str, session: &Session) -> Result<(), Str
 }
 
 fn respond(stream: &mut TcpStream, status: &str, origin: Option<&str>, message: &str) {
+    respond_with(stream, status, origin, "text/plain", "default-src 'none'", message);
+}
+
+/// 回调成功后给浏览器看的品牌页（与启动页同一套书写动画）。
+fn respond_page(stream: &mut TcpStream, origin: Option<&str>, title: &str, detail: &str) {
+    use super::callback_page::{render, Tone, CSP};
+    respond_with(stream, "200 OK", origin, "text/html", CSP, &render(Tone::Success, title, detail));
+}
+
+fn respond_with(stream: &mut TcpStream, status: &str, origin: Option<&str>, kind: &str, csp: &str, body: &str) {
     let cors = origin.map(|o| format!("Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n")).unwrap_or_default();
-    let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\n{cors}Content-Length: {}\r\n\r\n{message}", message.len());
+    let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {csp}\r\nConnection: close\r\n{cors}Content-Length: {}\r\n\r\n{body}", body.len());
 }
 
 fn receive(
@@ -405,11 +415,11 @@ fn receive(
         return Err(ERROR.into());
     }
     let values = callback(target, expected_path, &pending.state)?;
-    respond(
+    respond_page(
         stream,
-        "200 OK",
         origin,
-        "Jolu 已收到授权回调，正在核实账号。请返回 Jolu 查看验证结果。",
+        "已收到 Trae 授权",
+        "Jolu 正在核实账号，请返回 Jolu 查看验证结果。",
     );
     Ok(Some(values))
 }

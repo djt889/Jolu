@@ -1,5 +1,6 @@
 //! 浏览器授权凭证仅在后端保管，验证成功后才允许用户保存连接。
 
+pub(crate) mod callback_page;
 pub(crate) mod cli;
 pub(crate) mod croli;
 pub(crate) mod croli_device;
