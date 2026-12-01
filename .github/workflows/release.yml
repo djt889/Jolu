@@ -73,7 +73,7 @@ jobs:
             fi
             gh release delete "$TAG" --yes
           fi
-          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Jolu $TAG" --generate-notes
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Jolu $TAG" --notes "正在构建各平台安装包，校验通过后自动写入版本更新说明。"
 
   build:
     needs: prepare
@@ -177,17 +177,26 @@ jobs:
       TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - name: 生成并校验 latest.json，通过后公开发行版
+      - name: 生成版本说明、latest.json 并校验公开发行版
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p sigs
-          gh release download "$TAG" --pattern '*.sig' --dir sigs
-          node scripts/release/release-assets.mjs manifest "$VERSION" "$TAG" sigs latest.json "$(git log -1 --format=%s)"
+          git fetch --tags --force
+          mkdir -p release-files
+          gh release download "$TAG" --dir release-files
+          node scripts/release/release-notes.mjs \
+            --version "$VERSION" \
+            --tag "$TAG" \
+            --assets-dir release-files \
+            --out-notes release-notes.md \
+            --out-summary updater-notes.txt
+          node scripts/release/release-assets.mjs manifest "$VERSION" "$TAG" release-files latest.json "$(cat updater-notes.txt)"
           gh release upload "$TAG" latest.json --clobber
           gh release view "$TAG" --json assets > release.json
           node scripts/release/verify-release.mjs "$VERSION" "$TAG" latest.json release.json
-          gh release edit "$TAG" --draft=false --latest
+          gh release edit "$TAG" --draft=false --latest --notes-file release-notes.md
