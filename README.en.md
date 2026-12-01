@@ -263,10 +263,11 @@ See also [release versioning](./docs/release-versioning.md), [roadmap](./docs/pl
 
 ---
 
-## Feedback & license
+## Feedback, acknowledgments & license
 
 - [Open an issue](https://github.com/meilule/Jolu/issues) (include version, OS and repro steps, and mask any credentials in screenshots/logs) · [Releases](https://github.com/meilule/Jolu/releases)
-- The repository description lists MIT; a standalone LICENSE file has not been added yet. Pull requests with clear problem descriptions and verification notes are welcome.
+- Licensed under the [MIT License](./LICENSE); third-party protocol compatibility notices and font licenses are kept in [docs/licenses/](./docs/licenses/magpie-community-plugins.md) and [frontend/public/fonts/](./frontend/public/fonts/Inter-LICENSE.txt). Pull requests with clear problem descriptions and verification notes are welcome.
+- **Acknowledgments**: Jolu's design for multi-agent discovery, unified gateway routing, and configuration interoperability drew inspiration from open-source projects including [Magpie](https://github.com/yetone/magpie) and [CC Switch](https://github.com/farion1231/cc-switch).
 
 ## Community
 

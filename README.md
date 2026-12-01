@@ -263,10 +263,11 @@ jolu/
 
 ---
 
-## 反馈与许可证
+## 反馈、致谢与许可证
 
 - [提交问题或建议](https://github.com/meilule/Jolu/issues)（请附上版本、系统与复现步骤，截图与日志注意隐藏凭证）· [发行记录](https://github.com/meilule/Jolu/releases)
-- 仓库说明标注为 MIT，独立的 LICENSE 文件尚未补充。欢迎提交问题清晰、附验证说明的 PR。
+- 本项目源码基于 [MIT License](./LICENSE) 开源；部分模型协议兼容参考与字体许可分别见 [docs/licenses/](./docs/licenses/magpie-community-plugins.md) 与 [frontend/public/fonts/](./frontend/public/fonts/Inter-LICENSE.txt)。欢迎提交问题清晰、附验证说明的 PR。
+- **致谢**：在多工具探测、统一网关路由策略与配置兼容等设计思路上，借鉴并受益于 [Magpie](https://github.com/yetone/magpie) 与 [CC Switch](https://github.com/farion1231/cc-switch) 等优秀开源项目。
 
 ## Community 社区
 
