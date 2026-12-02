@@ -432,10 +432,11 @@ export interface DockHintEvent {
   hint: { edge: DockEdgeDto; offset: number; centered: boolean } | null
 }
 
-/** 右键菜单的来源：托盘或某个灵动岛（clone 为分身 id，本体为 null） */
+/** 右键菜单的来源：托盘或某个灵动岛（clone 为分身 id，本体为 null；active 表示当前已由 open 激活） */
 export interface MenuSourceEvent {
   island: boolean
   clone: string | null
+  active?: boolean
 }
 
 /** 浮动灵动岛样式：经典卡片（模块 A2）/ 胶囊（模块 A3） */
@@ -707,10 +708,11 @@ export const api = {
   takeMainIntent: () => invoke<MainIntentDto | null>("take_main_intent"),
   takeAppNotices: () => invoke<unknown[]>("take_app_notices"),
   menuAction: (id: string) => invoke<void>("menu_action", { id }),
-  menuFit: (rootHeight: number) => invoke<{ root_x: number; root_y: number; root_width: number; sub_width: number; side: "left" | "right" }>("menu_fit", { rootHeight }),
+  menuFit: (rootHeight: number) => invoke<{ root_x: number; root_y: number; root_width: number; sub_width: number; side: "left" | "right"; max_root_height?: number }>("menu_fit", { rootHeight }),
   menuShow: () => invoke<void>("menu_show"),
   menuClose: () => invoke<void>("menu_close"),
   menuRefreshing: () => invoke<boolean>("menu_refreshing"),
+  menuSource: () => invoke<MenuSourceEvent>("menu_source"),
   islandMenu: (refreshing: boolean) => invoke<void>("island_menu", { refreshing }),
   islandDrag: () => invoke<void>("island_drag"),
   /** 胶囊舞台窗口上报可见轮廓与强制交互态（如下拉展开时），供后端精确控制鼠标穿透 */

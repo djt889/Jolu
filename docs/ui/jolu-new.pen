@@ -291349,7 +291349,7 @@
                   "id": "WE1C4",
                   "name": "张数",
                   "fill": "#0B7A44",
-                  "content": "4 张 · 传统菜单对照 + 子菜单/托盘 + 超紧凑方案 + 展开态重塑与手势分层",
+                  "content": "5 张 · 传统菜单对照 + 子菜单/托盘 + 超紧凑方案 + 展开态重塑 + 托盘退出防遮挡",
                   "fontFamily": "$jn-font",
                   "fontSize": 13,
                   "fontWeight": "600"
@@ -304107,6 +304107,3861 @@
                           ]
                         }
                       ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "Qfz0P",
+          "x": 37080,
+          "y": 1380,
+          "name": "I-09 · 系统托盘右键菜单 · 退出键防遮挡与小屏吸底方案",
+          "clip": true,
+          "width": 1680,
+          "height": 940,
+          "fill": "$jn-stage",
+          "cornerRadius": 20,
+          "layout": "vertical",
+          "gap": 20,
+          "padding": 32,
+          "children": [
+            {
+              "type": "frame",
+              "id": "aODr0",
+              "name": "页头",
+              "width": "fill_container",
+              "gap": 14,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "A0C2Ol",
+                  "name": "图标徽标",
+                  "width": 42,
+                  "height": 42,
+                  "fill": "$jn-primary-soft",
+                  "cornerRadius": 13,
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "H70R8",
+                      "name": "盾牌图",
+                      "width": 20,
+                      "height": 20,
+                      "icon": "shield-check",
+                      "library": "lucide",
+                      "fill": "$jn-primary-ink"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "hNR4I",
+                  "name": "标题区",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 3,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "lSF1Z",
+                      "name": "主标题",
+                      "fill": "$jn-text",
+                      "content": "系统托盘右键菜单 · 退出键防遮挡与小屏吸底方案",
+                      "fontFamily": "$jn-font",
+                      "fontSize": 22,
+                      "fontWeight": "700"
+                    },
+                    {
+                      "type": "text",
+                      "id": "O1X4U",
+                      "name": "副标题",
+                      "fill": "$jn-text-3",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "content": "收紧菜单行高至 30px（总高 ~428px）、右键优先在光标上方避让任务栏弹出；小屏/高缩放下仅中间区滚动并显示细滚动条，「退出 Jolu」独立吸底永不裁切",
+                      "fontFamily": "$jn-font",
+                      "fontSize": 13,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "L2Hts",
+                  "name": "状态标",
+                  "height": 22,
+                  "fill": "$jn-warning-soft",
+                  "cornerRadius": 11,
+                  "padding": [
+                    0,
+                    9
+                  ],
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "C2OKMg",
+                      "name": "状态标字",
+                      "fill": "$jn-warning",
+                      "content": "待确认 · 防遮挡修复",
+                      "fontFamily": "$jn-font",
+                      "fontSize": 10.5,
+                      "fontWeight": "600"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "GXBju",
+              "name": "三区展示",
+              "width": "fill_container",
+              "height": "fill_container",
+              "gap": 18,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "CZ3Z3",
+                  "name": "左区 · 改造后标准桌面态",
+                  "width": 480,
+                  "height": "fill_container",
+                  "fill": "$jn-surface",
+                  "cornerRadius": 24,
+                  "stroke": "$jn-line",
+                  "strokeWidth": 1,
+                  "effect": {
+                    "type": "shadow",
+                    "shadowType": "outer",
+                    "color": "$jn-shadow",
+                    "offset": {
+                      "x": 0,
+                      "y": 2
+                    },
+                    "blur": 8
+                  },
+                  "layout": "vertical",
+                  "gap": 14,
+                  "padding": 20,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "UT29L",
+                      "name": "卡片头",
+                      "width": "fill_container",
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "amlBl",
+                          "name": "卡片标题",
+                          "fill": "$jn-text",
+                          "content": "改造后 · 紧凑全览 + 任务栏避让",
+                          "fontFamily": "$jn-font",
+                          "fontSize": 15,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "VGapt",
+                          "name": "卡片头弹簧",
+                          "width": "fill_container",
+                          "height": 1
+                        },
+                        {
+                          "type": "frame",
+                          "id": "hSbo6",
+                          "name": "卡片徽标",
+                          "height": 22,
+                          "fill": "$jn-primary-soft",
+                          "cornerRadius": 11,
+                          "padding": [
+                            0,
+                            9
+                          ],
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "DGTNQ",
+                              "name": "卡片徽标字",
+                              "fill": "$jn-primary-ink",
+                              "content": "总高 ~428px",
+                              "fontFamily": "$jn-font",
+                              "fontSize": 10.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "CWWse",
+                      "name": "展示舞台",
+                      "clip": true,
+                      "width": "fill_container",
+                      "height": "fill_container",
+                      "fill": "#ECEFED",
+                      "cornerRadius": 18,
+                      "stroke": "$jn-line",
+                      "strokeWidth": 1,
+                      "layout": "vertical",
+                      "gap": 10,
+                      "padding": 16,
+                      "justifyContent": "space_between",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "OIobd",
+                          "name": "视口场景标尺",
+                          "width": "fill_container",
+                          "height": 30,
+                          "fill": "$jn-primary-wash",
+                          "cornerRadius": 10,
+                          "stroke": "$jn-mint",
+                          "strokeWidth": 1,
+                          "gap": 6,
+                          "padding": [
+                            0,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "Pn8iz",
+                              "name": "屏幕图",
+                              "width": 13,
+                              "height": 13,
+                              "icon": "monitor",
+                              "library": "lucide",
+                              "fill": "$jn-primary-ink"
+                            },
+                            {
+                              "type": "text",
+                              "id": "Y4F9F",
+                              "name": "场景字",
+                              "fill": "$jn-primary-ink",
+                              "content": "1920×1080（100%–175% 缩放）· 菜单完整展开无需滚动",
+                              "fontFamily": "$jn-font",
+                              "fontSize": 11,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "m3e7Kq",
+                          "name": "新版托盘菜单（浅色）",
+                          "width": 264,
+                          "fill": "$jn-surface",
+                          "cornerRadius": 18,
+                          "stroke": "$jn-line",
+                          "strokeWidth": 1,
+                          "effect": {
+                            "type": "shadow",
+                            "shadowType": "outer",
+                            "color": "#0F2A1C1D",
+                            "offset": {
+                              "x": 0,
+                              "y": 12
+                            },
+                            "blur": 28
+                          },
+                          "layout": "vertical",
+                          "gap": 2,
+                          "padding": 7,
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "s96qus",
+                              "name": "托盘状态头",
+                              "width": "fill_container",
+                              "height": 32,
+                              "fill": "$jn-well",
+                              "cornerRadius": 10,
+                              "gap": 7,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "ellipse",
+                                  "id": "T1l6Gh",
+                                  "name": "在线点",
+                                  "fill": "$jn-primary",
+                                  "width": 7,
+                                  "height": 7
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "vqh2P",
+                                  "name": "品牌名",
+                                  "fill": "$jn-text",
+                                  "content": "Jolu",
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "700"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "q5X8v1",
+                                  "name": "弹簧",
+                                  "width": "fill_container",
+                                  "height": 1
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "qTgSh",
+                                  "name": "状态",
+                                  "fill": "$jn-primary-ink",
+                                  "content": "运行中 · 1 岛",
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 11,
+                                  "fontWeight": "500"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "ZvWDQ",
+                              "name": "空隙",
+                              "width": "fill_container",
+                              "height": 2
+                            },
+                            {
+                              "type": "frame",
+                              "id": "NUL2Z",
+                              "name": "项 · 打开主面板",
+                              "width": "fill_container",
+                              "height": 30,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "f2SBj",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "panel-top-open",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-2"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "FpkzJ",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "cb2w7",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "打开主面板",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "Y7q2yS",
+                              "name": "项 · 立即刷新",
+                              "width": "fill_container",
+                              "height": 30,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "IBzb4",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "refresh-cw",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-2"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "s18Vqo",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "ifWuz",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "立即刷新",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "ycBNh",
+                                  "name": "辅助",
+                                  "fill": "$jn-text-3",
+                                  "content": "5m",
+                                  "fontFamily": "$jn-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "500"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "W3ENc",
+                              "name": "分隔线",
+                              "width": "fill_container",
+                              "padding": [
+                                2,
+                                8
+                              ],
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "euZ4u",
+                                  "name": "线",
+                                  "width": "fill_container",
+                                  "height": 1,
+                                  "fill": "$jn-line"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "qC6LD",
+                              "name": "项 · 显示灵动岛",
+                              "width": "fill_container",
+                              "height": 30,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "USmxU",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "eye",
+                                  "library": "lucide",
+                                  "fill": "$jn-primary"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "nkUCl",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "mI98i",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "显示灵动岛",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "E4Xf4C",
+                                  "name": "勾",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "check",
+                                  "library": "lucide",
+                                  "fill": "$jn-primary"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "L9Zi5l",
+                              "name": "项 · 切换连接",
+                              "width": "fill_container",
+                              "height": 30,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "ycwlI",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "plug",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-2"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "eLk4t",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "txVjY",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "切换连接",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "wv65B",
+                                  "name": "辅助",
+                                  "fill": "$jn-text-3",
+                                  "content": "自动",
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 11,
+                                  "fontWeight": "500"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "Pblf3",
+                                  "name": "箭头",
+                                  "width": 13,
+                                  "height": 13,
+                                  "icon": "chevron-right",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-3"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "A3dNLI",
+                              "name": "项 · 显示位置",
+                              "width": "fill_container",
+                              "height": 30,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "TL92h",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "move",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-2"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "cMEax",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "vVkv1",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "显示位置",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "TfpFc",
+                                  "name": "辅助",
+                                  "fill": "$jn-text-3",
+                                  "content": "顶部",
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 11,
+                                  "fontWeight": "500"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "m7gjwa",
+                                  "name": "箭头",
+                                  "width": 13,
+                                  "height": 13,
+                                  "icon": "chevron-right",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-3"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "kHh0L",
+                              "name": "项 · 始终置顶",
+                              "width": "fill_container",
+                              "height": 30,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "P9EUn5",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "pin",
+                                  "library": "lucide",
+                                  "fill": "$jn-primary"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "J3UME",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "HjMpN",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "始终置顶",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "msGQ6",
+                                  "name": "勾",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "check",
+                                  "library": "lucide",
+                                  "fill": "$jn-primary"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "qsYHe",
+                              "name": "项 · 免打扰",
+                              "width": "fill_container",
+                              "height": 30,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "YhIhC",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "bell-off",
+                                  "library": "lucide",
+                                  "fill": "$jn-primary"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "JqwLp",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "UjX5m",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "免打扰",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "FNnqm",
+                                  "name": "状态胶囊",
+                                  "height": 19,
+                                  "fill": "$jn-primary-soft",
+                                  "cornerRadius": 10,
+                                  "padding": [
+                                    0,
+                                    7
+                                  ],
+                                  "justifyContent": "center",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "jkVqW",
+                                      "name": "胶囊字",
+                                      "fill": "$jn-primary-ink",
+                                      "content": "已开启",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 10,
+                                      "fontWeight": "600"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "mZmDQ",
+                              "name": "分隔线",
+                              "width": "fill_container",
+                              "padding": [
+                                2,
+                                8
+                              ],
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "uVzmV",
+                                  "name": "线",
+                                  "width": "fill_container",
+                                  "height": 1,
+                                  "fill": "$jn-line"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "rwXtK",
+                              "name": "项 · 重置窗口位置",
+                              "width": "fill_container",
+                              "height": 30,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "JmwqU",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "scan",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-2"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "BipMj",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "c3xjbZ",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "重置窗口位置",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "pygrL",
+                              "name": "项 · 设置",
+                              "width": "fill_container",
+                              "height": 30,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "D87nV",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "sliders-horizontal",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-2"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "o97usF",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "XRhjD",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "设置",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "lspoL",
+                              "name": "项 · 关于 Jolu",
+                              "width": "fill_container",
+                              "height": 30,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "x1Duo",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "info",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-2"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "tn8f6",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "yi8zd",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "关于 Jolu",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "ADN50",
+                              "name": "吸底退出区",
+                              "width": "fill_container",
+                              "fill": "$jn-surface",
+                              "stroke": "$jn-line",
+                              "strokeWidth": {
+                                "top": 1
+                              },
+                              "layout": "vertical",
+                              "padding": [
+                                5,
+                                0,
+                                0,
+                                0
+                              ],
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "gFLCm",
+                                  "name": "项 · 退出 Jolu",
+                                  "width": "fill_container",
+                                  "height": 32,
+                                  "fill": "#FFFFFF00",
+                                  "cornerRadius": 9,
+                                  "gap": 9,
+                                  "padding": [
+                                    0,
+                                    10
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "icon",
+                                      "id": "e7APui",
+                                      "name": "图标",
+                                      "width": 14,
+                                      "height": 14,
+                                      "icon": "log-out",
+                                      "library": "lucide",
+                                      "fill": "$jn-danger"
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "sZ9L3",
+                                      "name": "文槽",
+                                      "width": "fill_container",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "vO4qi",
+                                          "name": "文案",
+                                          "fill": "$jn-danger",
+                                          "content": "退出 Jolu",
+                                          "fontFamily": "$jn-font",
+                                          "fontSize": 12.5,
+                                          "fontWeight": "600"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "s6Nag",
+                                      "name": "吸底小标",
+                                      "height": 18,
+                                      "fill": "$jn-danger-soft",
+                                      "cornerRadius": 9,
+                                      "padding": [
+                                        0,
+                                        7
+                                      ],
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "kQdJ0",
+                                          "name": "吸底字",
+                                          "fill": "$jn-danger",
+                                          "content": "固定底栏",
+                                          "fontFamily": "$jn-font",
+                                          "fontSize": 9.5,
+                                          "fontWeight": "600"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "v20fbR",
+                          "name": "安全留白标注",
+                          "height": 22,
+                          "fill": "$jn-primary-wash",
+                          "cornerRadius": 11,
+                          "stroke": "$jn-mint",
+                          "strokeWidth": 1,
+                          "gap": 5,
+                          "padding": [
+                            0,
+                            10
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "WcYme",
+                              "name": "上标",
+                              "width": 12,
+                              "height": 12,
+                              "icon": "arrow-up",
+                              "library": "lucide",
+                              "fill": "$jn-primary-ink"
+                            },
+                            {
+                              "type": "text",
+                              "id": "j24V65",
+                              "name": "留白字",
+                              "fill": "$jn-primary-ink",
+                              "content": "光标上方弹出 · 自动隐藏任务栏预留 52px 安全区",
+                              "fontFamily": "$jn-font",
+                              "fontSize": 10.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "U0lP0O",
+                          "name": "模拟任务栏",
+                          "width": "fill_container",
+                          "height": 40,
+                          "fill": "#FFFFFFE8",
+                          "cornerRadius": 12,
+                          "stroke": "$jn-line",
+                          "strokeWidth": 1,
+                          "gap": 8,
+                          "padding": [
+                            0,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "N4z56",
+                              "name": "任务栏标签",
+                              "fill": "$jn-text-3",
+                              "content": "任务栏 · 自动避让不遮挡",
+                              "fontFamily": "$jn-font",
+                              "fontSize": 10.5,
+                              "fontWeight": "500"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "fdW5m",
+                              "name": "任务栏弹簧",
+                              "width": "fill_container",
+                              "height": 1
+                            },
+                            {
+                              "type": "frame",
+                              "id": "XN8vw",
+                              "name": "折叠托盘图标",
+                              "width": 24,
+                              "height": 24,
+                              "cornerRadius": 6,
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "T9jhNG",
+                                  "name": "上箭",
+                                  "width": 12,
+                                  "height": 12,
+                                  "icon": "chevron-up",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-2"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "kKNsY",
+                              "name": "Jolu 托盘图标",
+                              "width": 28,
+                              "height": 28,
+                              "fill": "$jn-primary-soft",
+                              "cornerRadius": 8,
+                              "stroke": "$jn-primary",
+                              "strokeWidth": 1.5,
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "ellipse",
+                                  "id": "b37vFt",
+                                  "name": "Jolu 绿点",
+                                  "fill": "$jn-primary",
+                                  "width": 10,
+                                  "height": 10
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "a5kxl",
+                              "name": "系统时间",
+                              "fill": "$jn-text-2",
+                              "content": "14:32",
+                              "fontFamily": "$jn-mono",
+                              "fontSize": 11,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "t5h3J",
+                      "name": "底部说明",
+                      "fill": "$jn-text-2",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "content": "行高由 34px 收紧为 30px（总高降约 68px），普通 1080p 100%–175% 缩放下无需滚动即可完整展示；「退出 Jolu」置于独立底栏，弹窗优先向光标上方避让任务栏。",
+                      "lineHeight": 1.5,
+                      "fontFamily": "$jn-font",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "B41rGz",
+                  "name": "中区 · 小屏与高缩放对比",
+                  "width": 610,
+                  "height": "fill_container",
+                  "fill": "$jn-surface",
+                  "cornerRadius": 24,
+                  "stroke": "$jn-line",
+                  "strokeWidth": 1,
+                  "effect": {
+                    "type": "shadow",
+                    "shadowType": "outer",
+                    "color": "$jn-shadow",
+                    "offset": {
+                      "x": 0,
+                      "y": 2
+                    },
+                    "blur": 8
+                  },
+                  "layout": "vertical",
+                  "gap": 14,
+                  "padding": 20,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "WL5cV",
+                      "name": "卡片头",
+                      "width": "fill_container",
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "fEJan",
+                          "name": "卡片标题",
+                          "fill": "$jn-text",
+                          "content": "小屏 / 200% 缩放 · 旧版裁切 vs 新版吸底",
+                          "fontFamily": "$jn-font",
+                          "fontSize": 15,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "ln1o9",
+                          "name": "卡片头弹簧",
+                          "width": "fill_container",
+                          "height": 1
+                        },
+                        {
+                          "type": "frame",
+                          "id": "WvuMD",
+                          "name": "卡片徽标",
+                          "height": 22,
+                          "fill": "$jn-primary-soft",
+                          "cornerRadius": 11,
+                          "padding": [
+                            0,
+                            9
+                          ],
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "C0Nm6",
+                              "name": "卡片徽标字",
+                              "fill": "$jn-primary-ink",
+                              "content": "退出键恒定可见",
+                              "fontFamily": "$jn-font",
+                              "fontSize": 10.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Y35ubH",
+                      "name": "展示舞台",
+                      "clip": true,
+                      "width": "fill_container",
+                      "height": "fill_container",
+                      "fill": "#ECEFED",
+                      "cornerRadius": 18,
+                      "stroke": "$jn-line",
+                      "strokeWidth": 1,
+                      "layout": "vertical",
+                      "gap": 12,
+                      "padding": 16,
+                      "justifyContent": "space_between",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "VO7Oe",
+                          "name": "视口场景标尺",
+                          "width": "fill_container",
+                          "height": 30,
+                          "fill": "$jn-surface",
+                          "cornerRadius": 10,
+                          "stroke": "$jn-line",
+                          "strokeWidth": 1,
+                          "gap": 6,
+                          "padding": [
+                            0,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "Gc9ha",
+                              "name": "屏幕图",
+                              "width": 13,
+                              "height": 13,
+                              "icon": "monitor",
+                              "library": "lucide",
+                              "fill": "$jn-text-3"
+                            },
+                            {
+                              "type": "text",
+                              "id": "e8ebCZ",
+                              "name": "场景字",
+                              "fill": "$jn-text-2",
+                              "content": "极限小屏 / 200% 缩放（工作区高仅 492px）· 旧版硬裁切 vs 新版滚动吸底",
+                              "fontFamily": "$jn-font",
+                              "fontSize": 11,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "edAmf",
+                          "name": "中区左右对照行",
+                          "width": "fill_container",
+                          "height": "fill_container",
+                          "gap": 20,
+                          "justifyContent": "center",
+                          "alignItems": "end",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "QjtXR",
+                              "name": "旧版裁切示意列",
+                              "width": 242,
+                              "height": "fill_container",
+                              "layout": "vertical",
+                              "gap": 8,
+                              "justifyContent": "end",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "Vgf6C",
+                                  "name": "旧版标",
+                                  "height": 22,
+                                  "fill": "$jn-danger-soft",
+                                  "cornerRadius": 11,
+                                  "padding": [
+                                    0,
+                                    9
+                                  ],
+                                  "justifyContent": "center",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "zY2Gt",
+                                      "name": "旧版标字",
+                                      "fill": "$jn-danger",
+                                      "content": "旧版 · 底部越界裁切 / 隐藏滚动条",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "600"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "amsML",
+                                  "name": "旧版窗口裁剪盒",
+                                  "clip": true,
+                                  "width": 242,
+                                  "height": 416,
+                                  "fill": "$jn-surface",
+                                  "cornerRadius": [
+                                    18,
+                                    18,
+                                    4,
+                                    4
+                                  ],
+                                  "stroke": "$jn-danger",
+                                  "strokeWidth": 1.5,
+                                  "layout": "vertical",
+                                  "gap": 2,
+                                  "padding": [
+                                    7,
+                                    7,
+                                    0,
+                                    7
+                                  ],
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "kS5EW",
+                                      "name": "托盘状态头",
+                                      "width": "fill_container",
+                                      "height": 32,
+                                      "fill": "$jn-well",
+                                      "cornerRadius": 10,
+                                      "gap": 7,
+                                      "padding": [
+                                        0,
+                                        10
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "ellipse",
+                                          "id": "GGnt2",
+                                          "name": "在线点",
+                                          "fill": "$jn-primary",
+                                          "width": 7,
+                                          "height": 7
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "vTguM",
+                                          "name": "品牌名",
+                                          "fill": "$jn-text",
+                                          "content": "Jolu",
+                                          "fontFamily": "$jn-font",
+                                          "fontSize": 12.5,
+                                          "fontWeight": "700"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "HuqYb",
+                                          "name": "弹簧",
+                                          "width": "fill_container",
+                                          "height": 1
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "f8UVro",
+                                          "name": "状态",
+                                          "fill": "$jn-primary-ink",
+                                          "content": "运行中 · 1 岛",
+                                          "fontFamily": "$jn-font",
+                                          "fontSize": 11,
+                                          "fontWeight": "500"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "HvgtM",
+                                      "name": "项 · 打开主面板",
+                                      "width": "fill_container",
+                                      "height": 33,
+                                      "fill": "#FFFFFF00",
+                                      "cornerRadius": 9,
+                                      "gap": 9,
+                                      "padding": [
+                                        0,
+                                        10
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "M6cd1",
+                                          "name": "图标",
+                                          "width": 14,
+                                          "height": 14,
+                                          "icon": "panel-top-open",
+                                          "library": "lucide",
+                                          "fill": "$jn-text-2"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "NctUJ",
+                                          "name": "文槽",
+                                          "width": "fill_container",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "jjMaJ",
+                                              "name": "文案",
+                                              "fill": "$jn-text",
+                                              "content": "打开主面板",
+                                              "fontFamily": "$jn-font",
+                                              "fontSize": 12.5,
+                                              "fontWeight": "normal"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "dZUtq",
+                                      "name": "项 · 立即刷新",
+                                      "width": "fill_container",
+                                      "height": 33,
+                                      "fill": "#FFFFFF00",
+                                      "cornerRadius": 9,
+                                      "gap": 9,
+                                      "padding": [
+                                        0,
+                                        10
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "D6tVK9",
+                                          "name": "图标",
+                                          "width": 14,
+                                          "height": 14,
+                                          "icon": "refresh-cw",
+                                          "library": "lucide",
+                                          "fill": "$jn-text-2"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "ftt7N",
+                                          "name": "文槽",
+                                          "width": "fill_container",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "lZwhr",
+                                              "name": "文案",
+                                              "fill": "$jn-text",
+                                              "content": "立即刷新",
+                                              "fontFamily": "$jn-font",
+                                              "fontSize": 12.5,
+                                              "fontWeight": "normal"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "RTqjQ",
+                                          "name": "辅助",
+                                          "fill": "$jn-text-3",
+                                          "content": "5m",
+                                          "fontFamily": "$jn-mono",
+                                          "fontSize": 11,
+                                          "fontWeight": "500"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "xI8Pk",
+                                      "name": "分隔线",
+                                      "width": "fill_container",
+                                      "padding": [
+                                        3,
+                                        8
+                                      ],
+                                      "children": [
+                                        {
+                                          "type": "frame",
+                                          "id": "n0dxY",
+                                          "name": "线",
+                                          "width": "fill_container",
+                                          "height": 1,
+                                          "fill": "$jn-line"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "b7iPwj",
+                                      "name": "项 · 显示灵动岛",
+                                      "width": "fill_container",
+                                      "height": 33,
+                                      "fill": "#FFFFFF00",
+                                      "cornerRadius": 9,
+                                      "gap": 9,
+                                      "padding": [
+                                        0,
+                                        10
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "skL6a",
+                                          "name": "图标",
+                                          "width": 14,
+                                          "height": 14,
+                                          "icon": "eye",
+                                          "library": "lucide",
+                                          "fill": "$jn-primary"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "tFjnW",
+                                          "name": "文槽",
+                                          "width": "fill_container",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "Go4y1",
+                                              "name": "文案",
+                                              "fill": "$jn-text",
+                                              "content": "显示灵动岛",
+                                              "fontFamily": "$jn-font",
+                                              "fontSize": 12.5,
+                                              "fontWeight": "normal"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "icon",
+                                          "id": "cHVgf",
+                                          "name": "勾",
+                                          "width": 14,
+                                          "height": 14,
+                                          "icon": "check",
+                                          "library": "lucide",
+                                          "fill": "$jn-primary"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "N29VS",
+                                      "name": "项 · 切换连接",
+                                      "width": "fill_container",
+                                      "height": 33,
+                                      "fill": "#FFFFFF00",
+                                      "cornerRadius": 9,
+                                      "gap": 9,
+                                      "padding": [
+                                        0,
+                                        10
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "Z9Tgh",
+                                          "name": "图标",
+                                          "width": 14,
+                                          "height": 14,
+                                          "icon": "plug",
+                                          "library": "lucide",
+                                          "fill": "$jn-text-2"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "xdEVP",
+                                          "name": "文槽",
+                                          "width": "fill_container",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "hmkfn",
+                                              "name": "文案",
+                                              "fill": "$jn-text",
+                                              "content": "切换连接",
+                                              "fontFamily": "$jn-font",
+                                              "fontSize": 12.5,
+                                              "fontWeight": "normal"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "Ycxvt",
+                                          "name": "辅助",
+                                          "fill": "$jn-text-3",
+                                          "content": "自动",
+                                          "fontFamily": "$jn-font",
+                                          "fontSize": 11,
+                                          "fontWeight": "500"
+                                        },
+                                        {
+                                          "type": "icon",
+                                          "id": "QWODd",
+                                          "name": "箭头",
+                                          "width": 13,
+                                          "height": 13,
+                                          "icon": "chevron-right",
+                                          "library": "lucide",
+                                          "fill": "$jn-text-3"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "u4FElu",
+                                      "name": "项 · 显示位置",
+                                      "width": "fill_container",
+                                      "height": 33,
+                                      "fill": "#FFFFFF00",
+                                      "cornerRadius": 9,
+                                      "gap": 9,
+                                      "padding": [
+                                        0,
+                                        10
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "GL81q",
+                                          "name": "图标",
+                                          "width": 14,
+                                          "height": 14,
+                                          "icon": "move",
+                                          "library": "lucide",
+                                          "fill": "$jn-text-2"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "f6Ndb",
+                                          "name": "文槽",
+                                          "width": "fill_container",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "dcptO",
+                                              "name": "文案",
+                                              "fill": "$jn-text",
+                                              "content": "显示位置",
+                                              "fontFamily": "$jn-font",
+                                              "fontSize": 12.5,
+                                              "fontWeight": "normal"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "KxGDf",
+                                          "name": "辅助",
+                                          "fill": "$jn-text-3",
+                                          "content": "顶部",
+                                          "fontFamily": "$jn-font",
+                                          "fontSize": 11,
+                                          "fontWeight": "500"
+                                        },
+                                        {
+                                          "type": "icon",
+                                          "id": "V7zfE",
+                                          "name": "箭头",
+                                          "width": 13,
+                                          "height": 13,
+                                          "icon": "chevron-right",
+                                          "library": "lucide",
+                                          "fill": "$jn-text-3"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "mxbaY",
+                                      "name": "项 · 始终置顶",
+                                      "width": "fill_container",
+                                      "height": 33,
+                                      "fill": "#FFFFFF00",
+                                      "cornerRadius": 9,
+                                      "gap": 9,
+                                      "padding": [
+                                        0,
+                                        10
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "cLWw1",
+                                          "name": "图标",
+                                          "width": 14,
+                                          "height": 14,
+                                          "icon": "pin",
+                                          "library": "lucide",
+                                          "fill": "$jn-primary"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "NdphY",
+                                          "name": "文槽",
+                                          "width": "fill_container",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "Gvyva",
+                                              "name": "文案",
+                                              "fill": "$jn-text",
+                                              "content": "始终置顶",
+                                              "fontFamily": "$jn-font",
+                                              "fontSize": 12.5,
+                                              "fontWeight": "normal"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "icon",
+                                          "id": "PKNBU",
+                                          "name": "勾",
+                                          "width": 14,
+                                          "height": 14,
+                                          "icon": "check",
+                                          "library": "lucide",
+                                          "fill": "$jn-primary"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "BGcv7",
+                                      "name": "项 · 免打扰",
+                                      "width": "fill_container",
+                                      "height": 33,
+                                      "fill": "#FFFFFF00",
+                                      "cornerRadius": 9,
+                                      "gap": 9,
+                                      "padding": [
+                                        0,
+                                        10
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "h5LJJ",
+                                          "name": "图标",
+                                          "width": 14,
+                                          "height": 14,
+                                          "icon": "bell-off",
+                                          "library": "lucide",
+                                          "fill": "$jn-primary"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "lNDSi",
+                                          "name": "文槽",
+                                          "width": "fill_container",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "G1wg1v",
+                                              "name": "文案",
+                                              "fill": "$jn-text",
+                                              "content": "免打扰",
+                                              "fontFamily": "$jn-font",
+                                              "fontSize": 12.5,
+                                              "fontWeight": "normal"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "KSuQI",
+                                          "name": "状态胶囊",
+                                          "height": 19,
+                                          "fill": "$jn-primary-soft",
+                                          "cornerRadius": 10,
+                                          "padding": [
+                                            0,
+                                            7
+                                          ],
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "HDvBH",
+                                              "name": "胶囊字",
+                                              "fill": "$jn-primary-ink",
+                                              "content": "已开启",
+                                              "fontFamily": "$jn-font",
+                                              "fontSize": 10,
+                                              "fontWeight": "600"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "uSmms",
+                                      "name": "分隔线",
+                                      "width": "fill_container",
+                                      "padding": [
+                                        3,
+                                        8
+                                      ],
+                                      "children": [
+                                        {
+                                          "type": "frame",
+                                          "id": "ipIaJ",
+                                          "name": "线",
+                                          "width": "fill_container",
+                                          "height": 1,
+                                          "fill": "$jn-line"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "EKyz9",
+                                      "name": "项 · 重置窗口位置",
+                                      "width": "fill_container",
+                                      "height": 33,
+                                      "fill": "#FFFFFF00",
+                                      "cornerRadius": 9,
+                                      "gap": 9,
+                                      "padding": [
+                                        0,
+                                        10
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "ikbns",
+                                          "name": "图标",
+                                          "width": 14,
+                                          "height": 14,
+                                          "icon": "scan",
+                                          "library": "lucide",
+                                          "fill": "$jn-text-2"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "tnX4Z",
+                                          "name": "文槽",
+                                          "width": "fill_container",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "B2ZkF5",
+                                              "name": "文案",
+                                              "fill": "$jn-text",
+                                              "content": "重置窗口位置",
+                                              "fontFamily": "$jn-font",
+                                              "fontSize": 12.5,
+                                              "fontWeight": "normal"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "rmlNc",
+                                  "name": "截断警示条",
+                                  "width": 242,
+                                  "fill": "$jn-danger-soft",
+                                  "cornerRadius": 10,
+                                  "stroke": "$jn-danger",
+                                  "strokeWidth": 1,
+                                  "strokeDash": [
+                                    4,
+                                    3
+                                  ],
+                                  "gap": 6,
+                                  "padding": [
+                                    8,
+                                    10
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "icon",
+                                      "id": "HZrYO",
+                                      "name": "警图",
+                                      "width": 14,
+                                      "height": 14,
+                                      "icon": "triangle-alert",
+                                      "library": "lucide",
+                                      "fill": "$jn-danger"
+                                    },
+                                    {
+                                      "type": "text",
+                                      "id": "B79xTs",
+                                      "name": "截断说明",
+                                      "fill": "$jn-danger",
+                                      "textGrowth": "fixed-width",
+                                      "width": "fill_container",
+                                      "content": "「设置 / 关于 / 退出 Jolu」掉出窗口或被任务栏盖住，且滚动条不可见",
+                                      "lineHeight": 1.35,
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "600"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "M0W2GV",
+                              "name": "新版吸底示意列",
+                              "width": 274,
+                              "height": "fill_container",
+                              "layout": "vertical",
+                              "gap": 8,
+                              "justifyContent": "end",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "UF7xv",
+                                  "name": "新版标",
+                                  "height": 22,
+                                  "fill": "$jn-primary-soft",
+                                  "cornerRadius": 11,
+                                  "padding": [
+                                    0,
+                                    9
+                                  ],
+                                  "justifyContent": "center",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "MfdKP",
+                                      "name": "新版标字",
+                                      "fill": "$jn-primary-ink",
+                                      "content": "新版 · 仅中间滚动 + 退出固定吸底",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "600"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "E8dN2",
+                                  "name": "新版极限矮屏菜单",
+                                  "clip": true,
+                                  "width": 268,
+                                  "height": 416,
+                                  "fill": "$jn-surface",
+                                  "cornerRadius": 18,
+                                  "stroke": "$jn-primary",
+                                  "strokeWidth": 1.5,
+                                  "effect": {
+                                    "type": "shadow",
+                                    "shadowType": "outer",
+                                    "color": "#0F2A1C1D",
+                                    "offset": {
+                                      "x": 0,
+                                      "y": 12
+                                    },
+                                    "blur": 28
+                                  },
+                                  "layout": "vertical",
+                                  "gap": 4,
+                                  "padding": 7,
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "UQcWU",
+                                      "name": "托盘状态头",
+                                      "width": "fill_container",
+                                      "height": 32,
+                                      "fill": "$jn-well",
+                                      "cornerRadius": 10,
+                                      "gap": 7,
+                                      "padding": [
+                                        0,
+                                        10
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "ellipse",
+                                          "id": "kF9SZ",
+                                          "name": "在线点",
+                                          "fill": "$jn-primary",
+                                          "width": 7,
+                                          "height": 7
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "Z6Enh2",
+                                          "name": "品牌名",
+                                          "fill": "$jn-text",
+                                          "content": "Jolu",
+                                          "fontFamily": "$jn-font",
+                                          "fontSize": 12.5,
+                                          "fontWeight": "700"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "Md9Zb",
+                                          "name": "弹簧",
+                                          "width": "fill_container",
+                                          "height": 1
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "N9F5Z",
+                                          "name": "状态",
+                                          "fill": "$jn-primary-ink",
+                                          "content": "运行中 · 1 岛",
+                                          "fontFamily": "$jn-font",
+                                          "fontSize": 11,
+                                          "fontWeight": "500"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "NwxeI",
+                                      "name": "中间可滚动区",
+                                      "clip": true,
+                                      "width": "fill_container",
+                                      "height": "fill_container",
+                                      "gap": 4,
+                                      "children": [
+                                        {
+                                          "type": "frame",
+                                          "id": "WscIR",
+                                          "name": "滚动列表内容",
+                                          "clip": true,
+                                          "width": "fill_container",
+                                          "height": "fill_container",
+                                          "layout": "vertical",
+                                          "gap": 2,
+                                          "children": [
+                                            {
+                                              "type": "frame",
+                                              "id": "fwtZ1",
+                                              "name": "项 · 打开主面板",
+                                              "width": "fill_container",
+                                              "height": 30,
+                                              "fill": "#FFFFFF00",
+                                              "cornerRadius": 9,
+                                              "gap": 9,
+                                              "padding": [
+                                                0,
+                                                10
+                                              ],
+                                              "alignItems": "center",
+                                              "children": [
+                                                {
+                                                  "type": "icon",
+                                                  "id": "usbMX",
+                                                  "name": "图标",
+                                                  "width": 14,
+                                                  "height": 14,
+                                                  "icon": "panel-top-open",
+                                                  "library": "lucide",
+                                                  "fill": "$jn-text-2"
+                                                },
+                                                {
+                                                  "type": "frame",
+                                                  "id": "HmWHL",
+                                                  "name": "文槽",
+                                                  "width": "fill_container",
+                                                  "alignItems": "center",
+                                                  "children": [
+                                                    {
+                                                      "type": "text",
+                                                      "id": "PzYFG",
+                                                      "name": "文案",
+                                                      "fill": "$jn-text",
+                                                      "content": "打开主面板",
+                                                      "fontFamily": "$jn-font",
+                                                      "fontSize": 12.5,
+                                                      "fontWeight": "normal"
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "type": "frame",
+                                              "id": "XDyfI",
+                                              "name": "项 · 立即刷新",
+                                              "width": "fill_container",
+                                              "height": 30,
+                                              "fill": "#FFFFFF00",
+                                              "cornerRadius": 9,
+                                              "gap": 9,
+                                              "padding": [
+                                                0,
+                                                10
+                                              ],
+                                              "alignItems": "center",
+                                              "children": [
+                                                {
+                                                  "type": "icon",
+                                                  "id": "ohXAZ",
+                                                  "name": "图标",
+                                                  "width": 14,
+                                                  "height": 14,
+                                                  "icon": "refresh-cw",
+                                                  "library": "lucide",
+                                                  "fill": "$jn-text-2"
+                                                },
+                                                {
+                                                  "type": "frame",
+                                                  "id": "seXvo",
+                                                  "name": "文槽",
+                                                  "width": "fill_container",
+                                                  "alignItems": "center",
+                                                  "children": [
+                                                    {
+                                                      "type": "text",
+                                                      "id": "U9Y0c7",
+                                                      "name": "文案",
+                                                      "fill": "$jn-text",
+                                                      "content": "立即刷新",
+                                                      "fontFamily": "$jn-font",
+                                                      "fontSize": 12.5,
+                                                      "fontWeight": "normal"
+                                                    }
+                                                  ]
+                                                },
+                                                {
+                                                  "type": "text",
+                                                  "id": "WK0w5",
+                                                  "name": "辅助",
+                                                  "fill": "$jn-text-3",
+                                                  "content": "5m",
+                                                  "fontFamily": "$jn-mono",
+                                                  "fontSize": 11,
+                                                  "fontWeight": "500"
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "type": "frame",
+                                              "id": "LtNYQ",
+                                              "name": "分隔线",
+                                              "width": "fill_container",
+                                              "padding": [
+                                                2,
+                                                8
+                                              ],
+                                              "children": [
+                                                {
+                                                  "type": "frame",
+                                                  "id": "QMe2k",
+                                                  "name": "线",
+                                                  "width": "fill_container",
+                                                  "height": 1,
+                                                  "fill": "$jn-line"
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "type": "frame",
+                                              "id": "b5tHnP",
+                                              "name": "项 · 显示灵动岛",
+                                              "width": "fill_container",
+                                              "height": 30,
+                                              "fill": "#FFFFFF00",
+                                              "cornerRadius": 9,
+                                              "gap": 9,
+                                              "padding": [
+                                                0,
+                                                10
+                                              ],
+                                              "alignItems": "center",
+                                              "children": [
+                                                {
+                                                  "type": "icon",
+                                                  "id": "BqIkJ",
+                                                  "name": "图标",
+                                                  "width": 14,
+                                                  "height": 14,
+                                                  "icon": "eye",
+                                                  "library": "lucide",
+                                                  "fill": "$jn-primary"
+                                                },
+                                                {
+                                                  "type": "frame",
+                                                  "id": "c0yr2",
+                                                  "name": "文槽",
+                                                  "width": "fill_container",
+                                                  "alignItems": "center",
+                                                  "children": [
+                                                    {
+                                                      "type": "text",
+                                                      "id": "a6r47p",
+                                                      "name": "文案",
+                                                      "fill": "$jn-text",
+                                                      "content": "显示灵动岛",
+                                                      "fontFamily": "$jn-font",
+                                                      "fontSize": 12.5,
+                                                      "fontWeight": "normal"
+                                                    }
+                                                  ]
+                                                },
+                                                {
+                                                  "type": "icon",
+                                                  "id": "RaX3t",
+                                                  "name": "勾",
+                                                  "width": 14,
+                                                  "height": 14,
+                                                  "icon": "check",
+                                                  "library": "lucide",
+                                                  "fill": "$jn-primary"
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "type": "frame",
+                                              "id": "uqwZd",
+                                              "name": "项 · 切换连接",
+                                              "width": "fill_container",
+                                              "height": 30,
+                                              "fill": "#FFFFFF00",
+                                              "cornerRadius": 9,
+                                              "gap": 9,
+                                              "padding": [
+                                                0,
+                                                10
+                                              ],
+                                              "alignItems": "center",
+                                              "children": [
+                                                {
+                                                  "type": "icon",
+                                                  "id": "sqbiU",
+                                                  "name": "图标",
+                                                  "width": 14,
+                                                  "height": 14,
+                                                  "icon": "plug",
+                                                  "library": "lucide",
+                                                  "fill": "$jn-text-2"
+                                                },
+                                                {
+                                                  "type": "frame",
+                                                  "id": "zG1Ut",
+                                                  "name": "文槽",
+                                                  "width": "fill_container",
+                                                  "alignItems": "center",
+                                                  "children": [
+                                                    {
+                                                      "type": "text",
+                                                      "id": "dzbuZ",
+                                                      "name": "文案",
+                                                      "fill": "$jn-text",
+                                                      "content": "切换连接",
+                                                      "fontFamily": "$jn-font",
+                                                      "fontSize": 12.5,
+                                                      "fontWeight": "normal"
+                                                    }
+                                                  ]
+                                                },
+                                                {
+                                                  "type": "text",
+                                                  "id": "NIKBh",
+                                                  "name": "辅助",
+                                                  "fill": "$jn-text-3",
+                                                  "content": "自动",
+                                                  "fontFamily": "$jn-font",
+                                                  "fontSize": 11,
+                                                  "fontWeight": "500"
+                                                },
+                                                {
+                                                  "type": "icon",
+                                                  "id": "kZ8rn",
+                                                  "name": "箭头",
+                                                  "width": 13,
+                                                  "height": 13,
+                                                  "icon": "chevron-right",
+                                                  "library": "lucide",
+                                                  "fill": "$jn-text-3"
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "type": "frame",
+                                              "id": "ioS7l",
+                                              "name": "项 · 显示位置",
+                                              "width": "fill_container",
+                                              "height": 30,
+                                              "fill": "#FFFFFF00",
+                                              "cornerRadius": 9,
+                                              "gap": 9,
+                                              "padding": [
+                                                0,
+                                                10
+                                              ],
+                                              "alignItems": "center",
+                                              "children": [
+                                                {
+                                                  "type": "icon",
+                                                  "id": "Vgfv8",
+                                                  "name": "图标",
+                                                  "width": 14,
+                                                  "height": 14,
+                                                  "icon": "move",
+                                                  "library": "lucide",
+                                                  "fill": "$jn-text-2"
+                                                },
+                                                {
+                                                  "type": "frame",
+                                                  "id": "LYlQK",
+                                                  "name": "文槽",
+                                                  "width": "fill_container",
+                                                  "alignItems": "center",
+                                                  "children": [
+                                                    {
+                                                      "type": "text",
+                                                      "id": "pEest",
+                                                      "name": "文案",
+                                                      "fill": "$jn-text",
+                                                      "content": "显示位置",
+                                                      "fontFamily": "$jn-font",
+                                                      "fontSize": 12.5,
+                                                      "fontWeight": "normal"
+                                                    }
+                                                  ]
+                                                },
+                                                {
+                                                  "type": "text",
+                                                  "id": "d1nxm",
+                                                  "name": "辅助",
+                                                  "fill": "$jn-text-3",
+                                                  "content": "顶部",
+                                                  "fontFamily": "$jn-font",
+                                                  "fontSize": 11,
+                                                  "fontWeight": "500"
+                                                },
+                                                {
+                                                  "type": "icon",
+                                                  "id": "P4a1yD",
+                                                  "name": "箭头",
+                                                  "width": 13,
+                                                  "height": 13,
+                                                  "icon": "chevron-right",
+                                                  "library": "lucide",
+                                                  "fill": "$jn-text-3"
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "type": "frame",
+                                              "id": "HDdJp",
+                                              "name": "项 · 始终置顶",
+                                              "width": "fill_container",
+                                              "height": 30,
+                                              "fill": "#FFFFFF00",
+                                              "cornerRadius": 9,
+                                              "gap": 9,
+                                              "padding": [
+                                                0,
+                                                10
+                                              ],
+                                              "alignItems": "center",
+                                              "children": [
+                                                {
+                                                  "type": "icon",
+                                                  "id": "fZeQV",
+                                                  "name": "图标",
+                                                  "width": 14,
+                                                  "height": 14,
+                                                  "icon": "pin",
+                                                  "library": "lucide",
+                                                  "fill": "$jn-primary"
+                                                },
+                                                {
+                                                  "type": "frame",
+                                                  "id": "tnNEQ",
+                                                  "name": "文槽",
+                                                  "width": "fill_container",
+                                                  "alignItems": "center",
+                                                  "children": [
+                                                    {
+                                                      "type": "text",
+                                                      "id": "Ezapc",
+                                                      "name": "文案",
+                                                      "fill": "$jn-text",
+                                                      "content": "始终置顶",
+                                                      "fontFamily": "$jn-font",
+                                                      "fontSize": 12.5,
+                                                      "fontWeight": "normal"
+                                                    }
+                                                  ]
+                                                },
+                                                {
+                                                  "type": "icon",
+                                                  "id": "Qvoks",
+                                                  "name": "勾",
+                                                  "width": 14,
+                                                  "height": 14,
+                                                  "icon": "check",
+                                                  "library": "lucide",
+                                                  "fill": "$jn-primary"
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "type": "frame",
+                                              "id": "uVep0",
+                                              "name": "项 · 免打扰",
+                                              "width": "fill_container",
+                                              "height": 30,
+                                              "fill": "#FFFFFF00",
+                                              "cornerRadius": 9,
+                                              "gap": 9,
+                                              "padding": [
+                                                0,
+                                                10
+                                              ],
+                                              "alignItems": "center",
+                                              "children": [
+                                                {
+                                                  "type": "icon",
+                                                  "id": "UKthX",
+                                                  "name": "图标",
+                                                  "width": 14,
+                                                  "height": 14,
+                                                  "icon": "bell-off",
+                                                  "library": "lucide",
+                                                  "fill": "$jn-primary"
+                                                },
+                                                {
+                                                  "type": "frame",
+                                                  "id": "j3QLM",
+                                                  "name": "文槽",
+                                                  "width": "fill_container",
+                                                  "alignItems": "center",
+                                                  "children": [
+                                                    {
+                                                      "type": "text",
+                                                      "id": "rmM17",
+                                                      "name": "文案",
+                                                      "fill": "$jn-text",
+                                                      "content": "免打扰",
+                                                      "fontFamily": "$jn-font",
+                                                      "fontSize": 12.5,
+                                                      "fontWeight": "normal"
+                                                    }
+                                                  ]
+                                                },
+                                                {
+                                                  "type": "frame",
+                                                  "id": "RCXgV",
+                                                  "name": "状态胶囊",
+                                                  "height": 19,
+                                                  "fill": "$jn-primary-soft",
+                                                  "cornerRadius": 10,
+                                                  "padding": [
+                                                    0,
+                                                    7
+                                                  ],
+                                                  "justifyContent": "center",
+                                                  "alignItems": "center",
+                                                  "children": [
+                                                    {
+                                                      "type": "text",
+                                                      "id": "oRrrk",
+                                                      "name": "胶囊字",
+                                                      "fill": "$jn-primary-ink",
+                                                      "content": "已开启",
+                                                      "fontFamily": "$jn-font",
+                                                      "fontSize": 10,
+                                                      "fontWeight": "600"
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "type": "frame",
+                                              "id": "Nszu6",
+                                              "name": "分隔线",
+                                              "width": "fill_container",
+                                              "padding": [
+                                                2,
+                                                8
+                                              ],
+                                              "children": [
+                                                {
+                                                  "type": "frame",
+                                                  "id": "qTYqr",
+                                                  "name": "线",
+                                                  "width": "fill_container",
+                                                  "height": 1,
+                                                  "fill": "$jn-line"
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "type": "frame",
+                                              "id": "e29nO",
+                                              "name": "项 · 重置窗口位置",
+                                              "width": "fill_container",
+                                              "height": 30,
+                                              "fill": "#FFFFFF00",
+                                              "cornerRadius": 9,
+                                              "gap": 9,
+                                              "padding": [
+                                                0,
+                                                10
+                                              ],
+                                              "alignItems": "center",
+                                              "children": [
+                                                {
+                                                  "type": "icon",
+                                                  "id": "ue8cO",
+                                                  "name": "图标",
+                                                  "width": 14,
+                                                  "height": 14,
+                                                  "icon": "scan",
+                                                  "library": "lucide",
+                                                  "fill": "$jn-text-2"
+                                                },
+                                                {
+                                                  "type": "frame",
+                                                  "id": "vSjGI",
+                                                  "name": "文槽",
+                                                  "width": "fill_container",
+                                                  "alignItems": "center",
+                                                  "children": [
+                                                    {
+                                                      "type": "text",
+                                                      "id": "L1BpX",
+                                                      "name": "文案",
+                                                      "fill": "$jn-text",
+                                                      "content": "重置窗口位置",
+                                                      "fontFamily": "$jn-font",
+                                                      "fontSize": 12.5,
+                                                      "fontWeight": "normal"
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "type": "frame",
+                                              "id": "ntk9g",
+                                              "name": "项 · 设置（滚入）",
+                                              "width": "fill_container",
+                                              "height": 30,
+                                              "fill": "#FFFFFF00",
+                                              "cornerRadius": 9,
+                                              "gap": 9,
+                                              "padding": [
+                                                0,
+                                                10
+                                              ],
+                                              "alignItems": "center",
+                                              "children": [
+                                                {
+                                                  "type": "icon",
+                                                  "id": "f5iuHh",
+                                                  "name": "设图",
+                                                  "width": 14,
+                                                  "height": 14,
+                                                  "icon": "sliders-horizontal",
+                                                  "library": "lucide",
+                                                  "fill": "$jn-text-2"
+                                                },
+                                                {
+                                                  "type": "text",
+                                                  "id": "K2iCy",
+                                                  "name": "设文",
+                                                  "fill": "$jn-text",
+                                                  "content": "设置",
+                                                  "fontFamily": "$jn-font",
+                                                  "fontSize": 12.5,
+                                                  "fontWeight": "normal"
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "yz8p4",
+                                          "name": "可见细滚动条轨",
+                                          "width": 5,
+                                          "height": "fill_container",
+                                          "fill": "$jn-well",
+                                          "cornerRadius": 3,
+                                          "layout": "vertical",
+                                          "padding": [
+                                            16,
+                                            0,
+                                            0,
+                                            0
+                                          ],
+                                          "children": [
+                                            {
+                                              "type": "frame",
+                                              "id": "ohfuW",
+                                              "name": "滚动条滑块",
+                                              "opacity": 0.55,
+                                              "width": 5,
+                                              "height": 118,
+                                              "fill": "$jn-text-3",
+                                              "cornerRadius": 3
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "QoP5h",
+                                      "name": "吸底退出区",
+                                      "width": "fill_container",
+                                      "fill": "$jn-surface",
+                                      "stroke": "$jn-line",
+                                      "strokeWidth": {
+                                        "top": 1
+                                      },
+                                      "layout": "vertical",
+                                      "padding": [
+                                        5,
+                                        0,
+                                        0,
+                                        0
+                                      ],
+                                      "children": [
+                                        {
+                                          "type": "frame",
+                                          "id": "zwkKM",
+                                          "name": "项 · 退出 Jolu",
+                                          "width": "fill_container",
+                                          "height": 32,
+                                          "fill": "$jn-danger-soft",
+                                          "cornerRadius": 9,
+                                          "gap": 9,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "bUwMa",
+                                              "name": "图标",
+                                              "width": 14,
+                                              "height": 14,
+                                              "icon": "log-out",
+                                              "library": "lucide",
+                                              "fill": "$jn-danger"
+                                            },
+                                            {
+                                              "type": "frame",
+                                              "id": "BtCQY",
+                                              "name": "文槽",
+                                              "width": "fill_container",
+                                              "alignItems": "center",
+                                              "children": [
+                                                {
+                                                  "type": "text",
+                                                  "id": "q7BW9I",
+                                                  "name": "文案",
+                                                  "fill": "$jn-danger",
+                                                  "content": "退出 Jolu",
+                                                  "fontFamily": "$jn-font",
+                                                  "fontSize": 12.5,
+                                                  "fontWeight": "600"
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "type": "frame",
+                                              "id": "N4VNc",
+                                              "name": "吸底小标2",
+                                              "height": 18,
+                                              "fill": "$jn-surface",
+                                              "cornerRadius": 9,
+                                              "padding": [
+                                                0,
+                                                7
+                                              ],
+                                              "justifyContent": "center",
+                                              "alignItems": "center",
+                                              "children": [
+                                                {
+                                                  "type": "text",
+                                                  "id": "Q1qaW",
+                                                  "name": "吸底字2",
+                                                  "fill": "$jn-danger",
+                                                  "content": "永不滚走",
+                                                  "fontFamily": "$jn-font",
+                                                  "fontSize": 9.5,
+                                                  "fontWeight": "600"
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "f8bDai",
+                                  "name": "新版保障条",
+                                  "width": 268,
+                                  "fill": "$jn-primary-wash",
+                                  "cornerRadius": 10,
+                                  "stroke": "$jn-mint",
+                                  "strokeWidth": 1,
+                                  "gap": 6,
+                                  "padding": [
+                                    8,
+                                    10
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "icon",
+                                      "id": "IRD5t",
+                                      "name": "通过图",
+                                      "width": 14,
+                                      "height": 14,
+                                      "icon": "circle-check",
+                                      "library": "lucide",
+                                      "fill": "$jn-primary-ink"
+                                    },
+                                    {
+                                      "type": "text",
+                                      "id": "K50Am",
+                                      "name": "保障说明",
+                                      "fill": "$jn-primary-ink",
+                                      "textGrowth": "fixed-width",
+                                      "width": "fill_container",
+                                      "content": "maxHeight = calc(100dvh - top - 6px)；顶部与底部「退出 Jolu」始终锁定可见",
+                                      "lineHeight": 1.35,
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "600"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "NOh77",
+                      "name": "底部说明",
+                      "fill": "$jn-text-2",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "content": "1080p@200% 或 768p@150% 下工作区不足 490px：旧版隐藏滚动条且 max-h 未减 top 导致底部直接被切；新版限定中间区可滚并显式细滚动条，「退出 Jolu」永久吸底。",
+                      "lineHeight": 1.5,
+                      "fontFamily": "$jn-font",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "ITvfU",
+                  "name": "右区 · 深色主题与工程防线",
+                  "width": 490,
+                  "height": "fill_container",
+                  "fill": "$jn-surface",
+                  "cornerRadius": 24,
+                  "stroke": "$jn-line",
+                  "strokeWidth": 1,
+                  "effect": {
+                    "type": "shadow",
+                    "shadowType": "outer",
+                    "color": "$jn-shadow",
+                    "offset": {
+                      "x": 0,
+                      "y": 2
+                    },
+                    "blur": 8
+                  },
+                  "layout": "vertical",
+                  "gap": 14,
+                  "padding": 20,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "t2uxP",
+                      "name": "卡片头",
+                      "width": "fill_container",
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "nC9b9",
+                          "name": "卡片标题",
+                          "fill": "$jn-text",
+                          "content": "深色主题对照 · 固定底栏",
+                          "fontFamily": "$jn-font",
+                          "fontSize": 15,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "BbmOP",
+                          "name": "卡片头弹簧",
+                          "width": "fill_container",
+                          "height": 1
+                        },
+                        {
+                          "type": "frame",
+                          "id": "Mo87P",
+                          "name": "卡片徽标",
+                          "height": 22,
+                          "fill": "$jn-well",
+                          "cornerRadius": 11,
+                          "padding": [
+                            0,
+                            9
+                          ],
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "XN6bB",
+                              "name": "卡片徽标字",
+                              "fill": "$jn-text-2",
+                              "content": "mode: dark",
+                              "fontFamily": "$jn-font",
+                              "fontSize": 10.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "UHW7V",
+                      "name": "展示舞台",
+                      "theme": {
+                        "mode": "dark"
+                      },
+                      "clip": true,
+                      "width": "fill_container",
+                      "height": "fill_container",
+                      "fill": "#0D110F",
+                      "cornerRadius": 18,
+                      "stroke": "#232A27",
+                      "strokeWidth": 1,
+                      "layout": "vertical",
+                      "gap": 12,
+                      "padding": 16,
+                      "justifyContent": "space_between",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "h5E3Fl",
+                          "name": "新版托盘菜单（深色）",
+                          "width": 264,
+                          "fill": "$jn-surface",
+                          "cornerRadius": 18,
+                          "stroke": "$jn-line",
+                          "strokeWidth": 1,
+                          "effect": {
+                            "type": "shadow",
+                            "shadowType": "outer",
+                            "color": "#00000073",
+                            "offset": {
+                              "x": 0,
+                              "y": 12
+                            },
+                            "blur": 28
+                          },
+                          "layout": "vertical",
+                          "gap": 2,
+                          "padding": 7,
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "hLOPJ",
+                              "name": "托盘状态头",
+                              "width": "fill_container",
+                              "height": 32,
+                              "fill": "$jn-well",
+                              "cornerRadius": 10,
+                              "gap": 7,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "ellipse",
+                                  "id": "i5Z6to",
+                                  "name": "在线点",
+                                  "fill": "$jn-primary",
+                                  "width": 7,
+                                  "height": 7
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "cODCa",
+                                  "name": "品牌名",
+                                  "fill": "$jn-text",
+                                  "content": "Jolu",
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "700"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "OfnGV",
+                                  "name": "弹簧",
+                                  "width": "fill_container",
+                                  "height": 1
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "z4Y0H",
+                                  "name": "状态",
+                                  "fill": "$jn-primary-ink",
+                                  "content": "运行中 · 1 岛",
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 11,
+                                  "fontWeight": "500"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "XY6am",
+                              "name": "深色空隙",
+                              "width": "fill_container",
+                              "height": 2
+                            },
+                            {
+                              "type": "frame",
+                              "id": "q8EENa",
+                              "name": "项 · 打开主面板",
+                              "width": "fill_container",
+                              "height": 29,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "JDbuU",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "panel-top-open",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-2"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "SXpca",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "mXGbr",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "打开主面板",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "WZWW6",
+                              "name": "项 · 立即刷新",
+                              "width": "fill_container",
+                              "height": 29,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "B0RWLV",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "refresh-cw",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-2"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "QSyvQ",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "QThuQ",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "立即刷新",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "h346vG",
+                                  "name": "辅助",
+                                  "fill": "$jn-text-3",
+                                  "content": "5m",
+                                  "fontFamily": "$jn-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "500"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "NMKP3",
+                              "name": "分隔线",
+                              "width": "fill_container",
+                              "padding": [
+                                2,
+                                8
+                              ],
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "L0tFZ",
+                                  "name": "线",
+                                  "width": "fill_container",
+                                  "height": 1,
+                                  "fill": "$jn-line"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "zmuBS",
+                              "name": "项 · 显示灵动岛",
+                              "width": "fill_container",
+                              "height": 29,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "smyhQ",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "eye",
+                                  "library": "lucide",
+                                  "fill": "$jn-primary"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "uRlxX",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "V1EdyW",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "显示灵动岛",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "F9ylfC",
+                                  "name": "勾",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "check",
+                                  "library": "lucide",
+                                  "fill": "$jn-primary"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "Jq9Jx",
+                              "name": "项 · 切换连接",
+                              "width": "fill_container",
+                              "height": 29,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "Wuhsv",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "plug",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-2"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "ocTbB",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "mh4hH",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "切换连接",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "V3KJ3N",
+                                  "name": "辅助",
+                                  "fill": "$jn-text-3",
+                                  "content": "自动",
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 11,
+                                  "fontWeight": "500"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "VNEcN",
+                                  "name": "箭头",
+                                  "width": 13,
+                                  "height": 13,
+                                  "icon": "chevron-right",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-3"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "tBcl7",
+                              "name": "项 · 显示位置",
+                              "width": "fill_container",
+                              "height": 29,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "Sl5xJ",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "move",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-2"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "oaszA",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "R4QTPd",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "显示位置",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "ddaNT",
+                                  "name": "辅助",
+                                  "fill": "$jn-text-3",
+                                  "content": "顶部",
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 11,
+                                  "fontWeight": "500"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "H8M5w",
+                                  "name": "箭头",
+                                  "width": 13,
+                                  "height": 13,
+                                  "icon": "chevron-right",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-3"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "EOHrc",
+                              "name": "项 · 始终置顶",
+                              "width": "fill_container",
+                              "height": 29,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "XwGTi",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "pin",
+                                  "library": "lucide",
+                                  "fill": "$jn-primary"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "WPCDJ",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "qpw1s",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "始终置顶",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "l2eNzR",
+                                  "name": "勾",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "check",
+                                  "library": "lucide",
+                                  "fill": "$jn-primary"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "YDuax",
+                              "name": "项 · 免打扰",
+                              "width": "fill_container",
+                              "height": 29,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "ml6JC",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "bell-off",
+                                  "library": "lucide",
+                                  "fill": "$jn-primary"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "PeJxL",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "r1wCW",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "免打扰",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "iEtti",
+                                  "name": "状态胶囊",
+                                  "height": 19,
+                                  "fill": "$jn-primary-soft",
+                                  "cornerRadius": 10,
+                                  "padding": [
+                                    0,
+                                    7
+                                  ],
+                                  "justifyContent": "center",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "Ld9KV",
+                                      "name": "胶囊字",
+                                      "fill": "$jn-primary-ink",
+                                      "content": "已开启",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 10,
+                                      "fontWeight": "600"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "PWbSJ",
+                              "name": "分隔线",
+                              "width": "fill_container",
+                              "padding": [
+                                2,
+                                8
+                              ],
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "i9tq1Y",
+                                  "name": "线",
+                                  "width": "fill_container",
+                                  "height": 1,
+                                  "fill": "$jn-line"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "KyqKG",
+                              "name": "项 · 重置窗口位置",
+                              "width": "fill_container",
+                              "height": 29,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "n48nq",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "scan",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-2"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "q18qTH",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "R4vVk",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "重置窗口位置",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "VCM5O",
+                              "name": "项 · 设置",
+                              "width": "fill_container",
+                              "height": 29,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "PQniL",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "sliders-horizontal",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-2"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "khYNS",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "F9fcaO",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "设置",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "cx2H1",
+                              "name": "项 · 关于 Jolu",
+                              "width": "fill_container",
+                              "height": 29,
+                              "fill": "#FFFFFF00",
+                              "cornerRadius": 9,
+                              "gap": 9,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "eXMPE",
+                                  "name": "图标",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "info",
+                                  "library": "lucide",
+                                  "fill": "$jn-text-2"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "P5qSU",
+                                  "name": "文槽",
+                                  "width": "fill_container",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "TZrWz",
+                                      "name": "文案",
+                                      "fill": "$jn-text",
+                                      "content": "关于 Jolu",
+                                      "fontFamily": "$jn-font",
+                                      "fontSize": 12.5,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "yWAxk",
+                              "name": "吸底退出区",
+                              "width": "fill_container",
+                              "fill": "$jn-surface",
+                              "stroke": "$jn-line",
+                              "strokeWidth": {
+                                "top": 1
+                              },
+                              "layout": "vertical",
+                              "padding": [
+                                5,
+                                0,
+                                0,
+                                0
+                              ],
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "DLybJ",
+                                  "name": "项 · 退出 Jolu",
+                                  "width": "fill_container",
+                                  "height": 30,
+                                  "fill": "#FFFFFF00",
+                                  "cornerRadius": 9,
+                                  "gap": 9,
+                                  "padding": [
+                                    0,
+                                    10
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "icon",
+                                      "id": "AGJrb",
+                                      "name": "图标",
+                                      "width": 14,
+                                      "height": 14,
+                                      "icon": "log-out",
+                                      "library": "lucide",
+                                      "fill": "$jn-danger"
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "FVRzE",
+                                      "name": "文槽",
+                                      "width": "fill_container",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "VkZuN",
+                                          "name": "文案",
+                                          "fill": "$jn-danger",
+                                          "content": "退出 Jolu",
+                                          "fontFamily": "$jn-font",
+                                          "fontSize": 12.5,
+                                          "fontWeight": "600"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "y4ZbL",
+                          "name": "工程修复要点卡",
+                          "width": "fill_container",
+                          "fill": "$jn-surface",
+                          "cornerRadius": 14,
+                          "stroke": "$jn-line",
+                          "strokeWidth": 1,
+                          "layout": "vertical",
+                          "gap": 6,
+                          "padding": [
+                            11,
+                            13
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "ZQI2g",
+                              "name": "要点 · ① 光标上方避让",
+                              "width": "fill_container",
+                              "gap": 8,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "UvOx5",
+                                  "name": "键",
+                                  "fill": "$jn-primary-ink",
+                                  "textGrowth": "fixed-width",
+                                  "width": 108,
+                                  "content": "① 光标上方避让",
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 11,
+                                  "fontWeight": "700"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "x1adIO",
+                                  "name": "值",
+                                  "fill": "$jn-text-2",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "托盘右键优先向上展开；自动隐藏任务栏底部预留 52px 安全区",
+                                  "lineHeight": 1.35,
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "siXJp",
+                              "name": "要点 · ② 高度防裁切",
+                              "width": "fill_container",
+                              "gap": 8,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "G3FNiV",
+                                  "name": "键",
+                                  "fill": "$jn-primary-ink",
+                                  "textGrowth": "fixed-width",
+                                  "width": 108,
+                                  "content": "② 高度防裁切",
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 11,
+                                  "fontWeight": "700"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "LuLxO",
+                                  "name": "值",
+                                  "fill": "$jn-text-2",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "maxHeight 扣减 top 偏移；仅中间列表可滚，退出栏 shrink-0 吸底",
+                                  "lineHeight": 1.35,
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "I2cmf",
+                              "name": "要点 · ③ 消除预建竞态",
+                              "width": "fill_container",
+                              "gap": 8,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "pqxp2",
+                                  "name": "键",
+                                  "fill": "$jn-primary-ink",
+                                  "textGrowth": "fixed-width",
+                                  "width": 108,
+                                  "content": "③ 消除预建竞态",
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 11,
+                                  "fontWeight": "700"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "vczDr",
+                                  "name": "值",
+                                  "fill": "$jn-text-2",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "prewarm 改默认 tray，前端就绪主动拉取来源，不丢 MENU_REOPEN",
+                                  "lineHeight": 1.35,
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "TCCDd",
+                              "name": "要点 · ④ 多屏跨 DPI",
+                              "width": "fill_container",
+                              "gap": 8,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "uvtJK",
+                                  "name": "键",
+                                  "fill": "$jn-primary-ink",
+                                  "textGrowth": "fixed-width",
+                                  "width": 108,
+                                  "content": "④ 多屏跨 DPI",
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 11,
+                                  "fontWeight": "700"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "TXvKW",
+                                  "name": "值",
+                                  "fill": "$jn-text-2",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "先迁移位置再校正物理尺寸，监听 DPR 变化后自动重算 menu_fit",
+                                  "lineHeight": 1.35,
+                                  "fontFamily": "$jn-font",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "YeiZi",
+                      "name": "底部说明",
+                      "fill": "$jn-text-2",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "content": "深色模式沿用同一套 $jn-* 语义变量；以下 4 项底层同步修复将一并落地到 context_menu.rs 与 ContextMenuWindow.tsx。",
+                      "lineHeight": 1.5,
+                      "fontFamily": "$jn-font",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
                     }
                   ]
                 }

@@ -512,8 +512,9 @@ export function routeCommand(cmd: string, args: Args): unknown {
     case "menu_action":
     case "menu_show":
     case "menu_close":
-    case "menu_fit": return cmd === "menu_fit" ? { root_x: 0, root_y: 0, root_width: 240, sub_width: 240, side: "right" } : null
+    case "menu_fit": return cmd === "menu_fit" ? { root_x: 6, root_y: 6, root_width: 268, sub_width: 300, side: "right", max_root_height: 608 } : null
     case "menu_refreshing": return false
+    case "menu_source": return { island: false, clone: null, active: true }
     case "resize_island": return null
     case "set_main_context": return null
     case "main_context": return null

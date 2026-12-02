@@ -18,6 +18,8 @@ pub mod allow;
 pub mod base64_input;
 pub mod budget;
 pub mod key_slots;
+pub(crate) mod chat_compat;
+pub(crate) mod model_name;
 pub mod member_effort;
 pub mod catalog;
 pub mod pools;

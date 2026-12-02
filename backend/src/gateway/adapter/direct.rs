@@ -82,6 +82,13 @@ pub(crate) async fn forward(
     let url = format!("{base}{effective_path}");
 
     let mut rewritten = rewrite_model(&body, &upstream_model).unwrap_or_else(|| body.to_vec());
+    if entry.protocol == "openai"
+        && crate::gateway::chat_compat::is_chat_completions_path(effective_path)
+    {
+        if let Some(cleaned) = crate::gateway::chat_compat::sanitize_bytes(Some(base), &rewritten) {
+            rewritten = cleaned;
+        }
+    }
     let mut headers = build_upstream_headers(caller_headers, &entry.protocol, secret);
     if entry.platform == "croli" || crate::croli_quota::is_croli_gateway_base(base) {
         rewritten = super::croli::ensure_stream_usage(&rewritten).to_vec();

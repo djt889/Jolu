@@ -105,7 +105,7 @@ pub(crate) fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + S
         browser_auth::save_browser_connection, quotas::connection_api_usage, quotas::local_codex_quota,
         quotas::local_grok_quota, quotas::local_zcode_quota, quotas::connection_balance,
         island_window::island_menu, tray_menu::menu_action, tray_menu::menu_fit,
-        tray_menu::menu_show, tray_menu::menu_close, tray_menu::menu_refreshing,
+        tray_menu::menu_show, tray_menu::menu_close, tray_menu::menu_refreshing, tray_menu::menu_source,
         island_window::island_drag, panel::main_drag, island_window::island_position,
         island_window::set_island_visibility, island_window::island_action, island_window::island_topmost,
         preferences::set_dock_enabled, preferences::set_island_horizontal_dock_full, preferences::set_theme,

@@ -99,12 +99,9 @@ pub fn set_models(
     }
     let mut clean_manual: Vec<String> = Vec::new();
     for item in manual_models {
-        let trimmed = item.trim();
-        if trimmed.contains('/') {
-            return Err("只需填写模型名本身，不要带厂商前缀（如填 deepseek-v4-pro）".into());
-        }
-        if !trimmed.is_empty() && !clean_manual.iter().any(|x| x == trimmed) {
-            clean_manual.push(trimmed.to_string());
+        let trimmed = crate::gateway::model_name::validate_manual_pool_model(&pool_slug, item)?;
+        if !clean_manual.iter().any(|x| x == &trimmed) {
+            clean_manual.push(trimmed);
         }
     }
     let disabled_json = serde_json::to_string(&clean_disabled).map_err(|e| e.to_string())?;
@@ -169,18 +166,12 @@ pub fn add_manual_model(
     pool_slug: &str,
     model: &str,
 ) -> Result<(), String> {
-    let trimmed = model.trim();
-    if trimmed.is_empty() {
-        return Err("模型名不能为空".into());
-    }
-    if trimmed.contains('/') {
-        return Err("只需填写模型名本身，不要带厂商前缀（如填 deepseek-v4-pro）".into());
-    }
     let normalized = pool_slug.trim().to_ascii_lowercase();
+    let trimmed = crate::gateway::model_name::validate_manual_pool_model(&normalized, model)?;
     let mut cfg = load_configs(conn).remove(&normalized).unwrap_or_default();
-    cfg.disabled_models.remove(trimmed);
-    if !cfg.manual_models.iter().any(|m| m == trimmed) {
-        cfg.manual_models.push(trimmed.to_string());
+    cfg.disabled_models.remove(&trimmed);
+    if !cfg.manual_models.iter().any(|m| m == &trimmed) {
+        cfg.manual_models.push(trimmed);
     }
     let mut disabled: Vec<String> = cfg.disabled_models.into_iter().collect();
     disabled.sort();

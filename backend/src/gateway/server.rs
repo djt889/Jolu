@@ -1106,12 +1106,16 @@ mod tests {
         assert!(request.contains("\"stream\":false"), "{request}");
         assert!(request.contains("\"role\":\"user\""), "{request}");
 
-        // 统一网关：Gemini 入口同样写路由流水，识别新版 UA；不带会话标识时不猜会话
+        // 统一网关：Gemini 入口同样写路由流水，识别新版 UA；不带会话头时按首轮对话指纹归入 gw: 会话
         crate::gateway::route_log::flush();
         let rows = crate::gateway::route_log::recent(&deps.db.lock().unwrap(), 5).unwrap();
         let row = rows.iter().find(|r| r.requested_model == "gem/gemini-2.5-pro").expect("Gemini 请求应写入路由流水");
         assert_eq!((row.agent.as_deref(), row.result.as_str(), row.connection_id.as_deref()), (Some("gemini"), "ok", Some("c-gem")));
-        assert_eq!(row.session_id, None);
+        assert!(
+            row.session_id.as_deref().is_some_and(|id| id.starts_with("gw:") && id.len() == 15),
+            "Gemini 入口无会话头时应按首轮对话指纹归入 gw: 会话：{:?}",
+            row.session_id
+        );
     }
 
     #[tokio::test]
@@ -1351,13 +1355,43 @@ mod tests {
         };
         assert_eq!(row.request_id, Some(request_id), "与路由流水同一个 request_id");
 
-        // 没有会话标识（不带会话头、请求体也没有 metadata）：照常转发，不建快照
+        // 没有显式会话标识（不带会话头、请求体也没有 metadata）：照常转发，并按首轮对话指纹归入独立的 gw: 路由会话，不污染显式会话
         let res = send(None).await.unwrap();
         assert_eq!(res.status(), reqwest::StatusCode::OK);
         let _ = res.text().await.unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        let count: i64 = deps.db.lock().unwrap().query_row("SELECT COUNT(*) FROM gateway_context_snapshot", [], |r| r.get(0)).unwrap();
-        assert_eq!(count, 1);
+        let mut fallback_sid = None;
+        for _ in 0..100 {
+            let found: Option<String> = deps
+                .db
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT session_id FROM gateway_context_snapshot WHERE session_id != ?1 ORDER BY id DESC LIMIT 1",
+                    ["3f2a6c1e-0b5d-4a8e-9c71-2d4e6f8a0b1c"],
+                    |r| r.get(0),
+                )
+                .ok();
+            if found.is_some() {
+                fallback_sid = found;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(
+            fallback_sid.as_deref().is_some_and(|id| id.starts_with("gw:") && id.len() == 15),
+            "无显式会话头时应落入独立的 gw: 路由会话：{fallback_sid:?}"
+        );
+        let explicit_count: i64 = deps
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM gateway_context_snapshot WHERE session_id = ?1",
+                ["3f2a6c1e-0b5d-4a8e-9c71-2d4e6f8a0b1c"],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(explicit_count, 1);
     }
 
     /// 隐私脱敏（P5）端到端：开启后上游只见占位符，调用方从回复里拿回真值。
