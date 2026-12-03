@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { gatewayApi, type ClientKeySummaryDto, type IssuedClientKeyDto } from "@/lib/gatewayApi"
 import { PLATFORMS } from "@/lib/platforms"
 import { useConnections } from "@/hooks/useConnections"
@@ -14,7 +14,7 @@ import {
   type BudgetForm,
 } from "./sharedAccess"
 
-const KEY_COLUMNS = "grid grid-cols-[minmax(180px,1.2fr)_minmax(120px,1fr)_minmax(140px,1fr)_minmax(120px,0.9fr)_96px_68px] gap-3"
+const KEY_COLUMNS = "grid grid-cols-[minmax(180px,1.2fr)_minmax(120px,1fr)_minmax(140px,1fr)_minmax(120px,0.9fr)_96px_96px] gap-3"
 
 /**
  * 模型路由 · 对外访问（Jolu.pen「统一网关 · R2 重设计」V6 画板 RMna2）：
@@ -41,6 +41,15 @@ export function AccessPanel({ port, shared, busy, onSharedChange, run, models }:
   const [form, setForm] = useState(emptyForm)
   const [editing, setEditing] = useState<{ name: string; form: BudgetForm; accounts: string[]; concurrency: number | null; error: string | null } | null>(null)
   const [revoking, setRevoking] = useState<string | null>(null)
+  const [copiedRow, setCopiedRow] = useState<string | null>(null)
+  const [revealed, setRevealed] = useState<{ name: string; key: string } | null>(null)
+  const [revealing, setRevealing] = useState<string | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
+  const revealGate = useLatestGate()
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+  }, [])
 
   // 挂载与每次操作之后都会调 load：只认最新一次的结果（见 lib/latestGate.ts）
   const loadGate = useLatestGate()
@@ -88,6 +97,38 @@ export function AccessPanel({ port, shared, busy, onSharedChange, run, models }:
   const copyKey = (key: string) => {
     void navigator.clipboard.writeText(key).then(() => setCopied(true)).catch(() => toast.danger("复制失败", "请手动选中 Key 复制"))
     window.setTimeout(() => setCopied(false), 2000)
+  }
+
+  const copyClientKey = async (name: string) => {
+    try {
+      await gatewayApi.copyClientKey(name)
+      setCopiedRow(name)
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null
+        setCopiedRow((current) => (current === name ? null : current))
+      }, 1800)
+      toast.success("已复制客户端 Key", name)
+    } catch (reason) {
+      toast.danger("复制 Key 失败", String(reason))
+    }
+  }
+
+  const toggleReveal = async (name: string) => {
+    if (revealed?.name === name) {
+      setRevealed(null)
+      return
+    }
+    const isLatest = revealGate.begin()
+    setRevealing(name)
+    try {
+      const key = await gatewayApi.revealClientKey(name)
+      if (isLatest()) setRevealed({ name, key })
+    } catch (reason) {
+      if (isLatest()) toast.danger("读取 Key 失败", String(reason))
+    } finally {
+      if (isLatest()) setRevealing(null)
+    }
   }
 
   return (
@@ -206,10 +247,12 @@ export function AccessPanel({ port, shared, busy, onSharedChange, run, models }:
               const exhausted = isExhausted(row)
               const expired = isExpired(row, now)
               const editingRow = editing?.name === row.name
+              const isRevealed = revealed?.name === row.name
               const tone = expired || exhausted ? "danger" : "success"
               const spend = spendLines(row)
               const toggleRow = () => {
                 if (busy) return
+                setRevealed((current) => (current?.name === row.name && !editingRow ? current : null))
                 setEditing(editingRow ? null : { name: row.name, form: budgetForm(row.budget), accounts: row.accounts ?? [], concurrency: row.max_concurrency ?? null, error: null })
               }
               return (
@@ -258,6 +301,14 @@ export function AccessPanel({ port, shared, busy, onSharedChange, run, models }:
                       onClick={(event) => event.stopPropagation()}
                     >
                       <IconButton
+                        icon={copiedRow === row.name ? "check" : "copy"}
+                        label={copiedRow === row.name ? `已复制 ${row.name} 的 Key` : `复制 ${row.name} 的 Key`}
+                        size="sm"
+                        disabled={busy}
+                        className={cn(copiedRow === row.name && "bg-jn-primary-soft text-jn-primary-ink")}
+                        onClick={() => void copyClientKey(row.name)}
+                      />
+                      <IconButton
                         icon={editingRow ? "collapse" : "expand"}
                         label={editingRow ? `收起 ${row.name}` : `调整 ${row.name}`}
                         aria-expanded={editingRow}
@@ -279,11 +330,31 @@ export function AccessPanel({ port, shared, busy, onSharedChange, run, models }:
                   {editingRow && editing && (
                     <div className="px-2.5 pb-2.5">
                       <div className="flex flex-col gap-3.5 rounded-[14px] border border-jn-line bg-jn-surface p-4" data-limits-editor>
+                        <div className="flex flex-wrap items-center gap-2 rounded-[12px] border border-jn-line bg-jn-well px-3 py-2" data-client-key-bar>
+                          <span className="shrink-0 text-[11.5px] font-medium text-jn-text-3">客户端 Key</span>
+                          <code className={cn("min-w-0 flex-1 font-mono text-[12px] font-medium text-jn-text", isRevealed ? "break-all select-all" : "truncate")}>
+                            {isRevealed && revealed ? revealed.key : row.masked}
+                          </code>
+                          <IconButton
+                            icon={isRevealed ? "eyeOff" : "eye"}
+                            label={isRevealed ? `隐藏 ${row.name} 的 Key` : `显示 ${row.name} 的完整 Key`}
+                            size="sm"
+                            disabled={busy || revealing === row.name}
+                            onClick={() => void toggleReveal(row.name)}
+                          />
+                          <Button
+                            kind={copiedRow === row.name ? "soft" : "ghost"}
+                            size="sm"
+                            icon={copiedRow === row.name ? "check" : "copy"}
+                            disabled={busy}
+                            className={copiedRow === row.name ? undefined : "bg-jn-surface"}
+                            onClick={() => void copyClientKey(row.name)}
+                          >
+                            {copiedRow === row.name ? "已复制" : "复制 Key"}
+                          </Button>
+                        </div>
+
                         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-jn-line pb-3 text-[12px]">
-                          <span className="flex items-center gap-1.5 text-jn-text-3">
-                            标识
-                            <code className="rounded bg-jn-well px-1.5 py-0.5 font-mono text-[11.5px] text-jn-text">{row.masked}</code>
-                          </span>
                           <span className="text-jn-text-3">
                             创建于 <span className="tabular-nums text-jn-text-2">{formatCreatedDate(row.created_ms)}</span>
                           </span>
@@ -388,7 +459,7 @@ export function AccessPanel({ port, shared, busy, onSharedChange, run, models }:
 
           <p className="flex items-center gap-2 text-[11px] text-jn-text-3">
             <Icon name="shield" size="sm" className="shrink-0" />
-            Key 原文只在签发时显示一次。点击行可查看详情并调整限额与账号范围，点行尾删除图标或展开区「撤销 Key」可立即删除。
+            客户端 Key 已加密保存在本机，可随时点行尾复制图标重用；点击行可查看明文、调整限额与账号范围，点删除可立即撤销。
           </p>
         </section>
       ) : (
@@ -410,6 +481,7 @@ export function AccessPanel({ port, shared, busy, onSharedChange, run, models }:
             void run(async () => {
               await gatewayApi.revokeClientKey(name)
               setEditing((current) => (current?.name === name ? null : current))
+              setRevealed((current) => (current?.name === name ? null : current))
               await load()
             }, `已撤销「${name}」`)
           }}

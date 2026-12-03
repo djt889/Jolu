@@ -83,6 +83,12 @@ pub struct ConnectionDto {
     pub budget_monthly_usd: Option<f64>,
     #[serde(default = "default_budget_action")]
     pub budget_action: String,
+    /// 是否已保存套餐额度辅助凭据（火山 AK/SK、腾讯云 SecretId/Key、StepFun 网页会话）；原值绝不返回前端。
+    #[serde(default)]
+    pub has_quota_extras: bool,
+    /// 套餐额度辅助凭据的脱敏摘要（例如 `AK AKLT****1234`）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quota_extras_hint: Option<String>,
 }
 
 pub fn default_billing_mode() -> String { "auto".into() }
@@ -192,6 +198,11 @@ pub fn row_to_dto(r: &rusqlite::Row, now: i64) -> rusqlite::Result<ConnectionDto
         budget_daily_usd: r.get::<_, Option<f64>>("budget_daily_usd").ok().flatten(),
         budget_monthly_usd: r.get::<_, Option<f64>>("budget_monthly_usd").ok().flatten(),
         budget_action: r.get::<_, Option<String>>("budget_action").ok().flatten().unwrap_or_else(default_budget_action),
+        has_quota_extras: r.get::<_, Option<String>>("quota_extras").ok().flatten().is_some_and(|s| !s.trim().is_empty()),
+        quota_extras_hint: crate::quota::plan_extras::hint_for(
+            &id,
+            r.get::<_, Option<String>>("quota_extras").ok().flatten().as_deref(),
+        ),
     })
 }
 
@@ -255,6 +266,20 @@ pub fn set_unredacted(conn: &Sql, id: &str, unredacted: bool) -> Result<(), Stri
     Ok(())
 }
 
+/// 保存或清除连接的套餐额度辅助凭据（DPAPI 加密串，绝不返回前端）。
+pub fn set_quota_extras(conn: &Sql, id: &str, sealed: Option<&str>) -> Result<(), String> {
+    let changed = conn
+        .execute(
+            "UPDATE connections SET quota_extras = ?2 WHERE id = ?1",
+            rusqlite::params![id, sealed],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err("连接不存在".into());
+    }
+    Ok(())
+}
+
 
 /// ZCode 订阅通道手动锁定：`Some("start-plan" | "coding-plan")` 锁定单通道，
 /// `None` 回到自动双通道。只对 zcode 来源生效，其他平台原样返回（不报错，卡片不显示）。
@@ -285,7 +310,7 @@ pub fn list_with_account_lookup(
 ) -> rusqlite::Result<Vec<ConnectionDto>> {
     let now = chrono::Local::now().timestamp_millis();
     let mut stmt = conn.prepare(
-        "SELECT id, platform, kind, name, label, masked, status, last_sync_ms, base_url, model, effort, context_1m, protocol, service, account_email, serve_enabled, secret, slug, pool_slug, pool_rank, auto_checkin, unredacted, start_channel, billing_mode, price_multiplier, budget_daily_usd, budget_monthly_usd, budget_action
+        "SELECT id, platform, kind, name, label, masked, status, last_sync_ms, base_url, model, effort, context_1m, protocol, service, account_email, serve_enabled, secret, slug, pool_slug, pool_rank, auto_checkin, unredacted, start_channel, billing_mode, price_multiplier, budget_daily_usd, budget_monthly_usd, budget_action, quota_extras
          FROM connections ORDER BY created_ms ASC",
     )?;
     let rows = stmt
@@ -539,7 +564,7 @@ pub fn set_serve(conn: &Sql, id: &str, enabled: bool) -> Result<(), String> {
         .or_else(|e| if e == rusqlite::Error::QueryReturnedNoRows { Ok(None) } else { Err(e.to_string()) })
         .map_err(|e: String| e)?;
     let Some((platform, kind, protocol, account_fp)) = row else { return Err("连接不存在".into()); };
-    let capable = kind == "api" || (kind == "auth" && matches!(platform.as_str(), "claude" | "codex" | "gemini" | "grok" | "opencode" | "workbuddy" | "qoder" | "trae" | "zcode" | "croli"));
+    let capable = kind == "api" || (kind == "auth" && matches!(platform.as_str(), "claude" | "codex" | "gemini" | "grok" | "opencode" | "workbuddy" | "qoder" | "trae" | "zcode" | "croli" | "mimo" | "minimax"));
     if enabled && !capable {
         return Err(format!("{platform} 的订阅连接暂不支持对外服务"));
     }

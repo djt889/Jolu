@@ -29,8 +29,10 @@ pub mod api_usage;
 pub(crate) mod coding_plan;
 pub(crate) mod gateway_balance;
 pub mod oauth;
+pub(crate) mod plan_extras;
 pub(crate) mod registry;
 pub(crate) mod service_balance;
+pub(crate) mod stepfun_plan;
 pub mod sub2api;
 pub(crate) mod vendors;
 #[cfg(test)]
@@ -307,7 +309,7 @@ pub fn validate_connection_with(
     model: Option<&str>,
     remote: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
-    if !matches!(platform,"custom"|"opencode"|"ollama") {
+    if !matches!(platform,"custom"|"opencode"|"ollama"|"mimo"|"minimax") {
         return remote();
     }
     if kind != "api" {

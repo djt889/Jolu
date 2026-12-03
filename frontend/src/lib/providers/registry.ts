@@ -432,13 +432,71 @@ export const PROVIDERS: Readonly<Partial<Record<PlatformId, ProviderDescriptor>>
     },
     tone: DEFAULT_TONE,
   },
+  mimo: {
+    platform: "mimo",
+    quotaSource: "connection",
+    windowKinds: ["weekly-7d", "credit"],
+    ringGeometry: "arc",
+    windows: [W7D, WCREDITS],
+    placeholderWindows: false,
+    labels: {
+      remaining: {
+        kind: "online",
+        title: "小米 MiMo 订阅额度",
+        source: "小米账号授权 / Token Plan Key",
+        api: {
+          title: "小米 MiMo Token Plan",
+          source: "token-plan-*.xiaomimimo.com",
+          reason: "Token Plan（tp-）密钥直接读取本期套餐 credits 额度；按量密钥查官方钱包余额。",
+        },
+        loadingReason: "正在查询小米 MiMo 额度…",
+        windowLabels: { "7d": "周剩余", credits: "套餐额度" },
+        windowLabelFallback: "MiMo 额度",
+        labelFromWindowName: true,
+        unknownText: "—",
+        preferRemainingText: true,
+        okWhenValueUnknown: true,
+        emptyReason: "当前账号暂无可展示的 MiMo 订阅额度窗口。",
+      },
+    },
+    tone: DEFAULT_TONE,
+  },
+  minimax: {
+    platform: "minimax",
+    quotaSource: "connection",
+    windowKinds: ["rolling-5h", "weekly-7d", "credit"],
+    ringGeometry: "arc",
+    windows: [W5H, W7D, WCREDITS],
+    placeholderWindows: false,
+    labels: {
+      remaining: {
+        kind: "online",
+        title: "MiniMax 套餐与积分",
+        source: "MiniMax Code 账号授权 / Coding Plan Key",
+        api: {
+          title: "MiniMax Coding Plan",
+          source: "api.minimaxi.com / api.minimax.io",
+          reason: "Coding Plan（sk-cp-）密钥直接读取 5 小时与周套餐额度。",
+        },
+        loadingReason: "正在查询 MiniMax 额度与积分…",
+        windowLabels: { "5h": "5 小时剩余", "7d": "周剩余", credits: "积分剩余" },
+        windowLabelFallback: "MiniMax 额度",
+        labelFromWindowName: true,
+        unknownText: "—",
+        preferRemainingText: true,
+        okWhenValueUnknown: true,
+        emptyReason: "当前账号暂无可展示的 MiniMax 额度窗口。",
+      },
+    },
+    tone: DEFAULT_TONE,
+  },
   custom: {
     platform: "custom",
     quotaSource: "connection",
-    // 自定义供应商 / 自建网关（sub2api、new-api）：5h、日 / 周 / 月消费、总额度
+    // 自定义供应商 / 自建网关 / 编程套餐（sub2api、new-api、Kimi/火山/腾讯云/StepFun）：5h、日 / 周 / 月、积分、总额度
     windowKinds: ["rolling-5h", "daily", "weekly-7d", "monthly", "credit"],
     ringGeometry: "arc",
-    windows: [W5H, W1D, W7D, W30D, WQUOTA],
+    windows: [W5H, W1D, W7D, W30D, WCREDITS, WQUOTA],
     placeholderWindows: true,
     labels: { remaining: NO_ONLINE_REMAINING },
     tone: DEFAULT_TONE,
@@ -452,6 +510,7 @@ export const PROVIDERS: Readonly<Partial<Record<PlatformId, ProviderDescriptor>>
  */
 export const AGENT_PLATFORMS: Readonly<Record<string, PlatformId>> = {
   "claude-code": "claude", codex: "codex", gemini: "gemini", opencode: "opencode", zcode: "zcode",
+  qoder: "qoder", "qoder-cn": "qoder",
 }
 
 const BY_PLATFORM: Readonly<Partial<Record<string, ProviderDescriptor>>> = PROVIDERS

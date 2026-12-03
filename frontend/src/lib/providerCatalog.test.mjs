@@ -39,18 +39,31 @@ test("供应商目录保留自定义与现有平台，地区版本独立展示",
     "自定义供应商", "Claude Code", "Codex", "Gemini", "Grok", "OpenCode",
     "ZCode 国内版", "ZCode 国际版",
     "Qoder CN", "Qoder", "WorkBuddy", "WorkBuddy AI",
-    "DeepSeek", "Kimi（月之暗面）", "MiniMax", "StepFun（阶跃星辰）", "Qwen（通义千问）",
+    "豆包（火山方舟）", "小米 MiMo", "百度千帆", "腾讯云混元 / TokenHub", "华为云 MaaS", "魔搭（ModelScope）",
+    "DeepSeek", "Kimi（月之暗面）", "MiniMax 国内版", "MiniMax 国际版", "StepFun（阶跃星辰）", "Qwen（通义千问）",
     "OpenRouter", "Together", "Fireworks", "SiliconFlow（硅基流动）", "Groq", "Ollama", "Croli", "LM Studio（本机）",
     "Trae CN", "Trae",
   ])
-  // 预设库（P4.1）都映射到 custom 平台：只预填地址与协议，不做厂商特化
-  const presets = PROVIDERS.filter((p) => p.id.startsWith("deepseek") || ["kimi", "minimax", "stepfun", "qwen", "openrouter", "together", "fireworks", "siliconflow", "groq", "lmstudio"].includes(p.id))
-  assert.ok(presets.length >= 11, `预设库应有 11 个以上条目，实际 ${presets.length}`)
+  // 预设库（P4.1 + P0 + P1）都映射到 custom 平台（小米 MiMo 与 MiniMax 已升级为独立订阅+API平台）
+  const presets = PROVIDERS.filter((p) => p.id.startsWith("deepseek") || ["volcengine", "baidu-qianfan", "tencent-cloud", "huaweicloud", "modelscope", "kimi", "stepfun", "qwen", "openrouter", "together", "fireworks", "siliconflow", "groq", "lmstudio"].includes(p.id))
+  assert.ok(presets.length >= 15, `预设库应有 15 个以上条目，实际 ${presets.length}`)
   for (const p of presets) {
     assert.equal(p.platformId, "custom", `${p.id} 预设必须映射到 custom 平台`)
     assert.equal(p.subscription, "none", `${p.id} 预设没有订阅登录`)
     assert.ok(p.baseUrl?.value.startsWith("http"), `${p.id} 预设要预填地址`)
   }
+  const xiaomi = providerEntry("xiaomi")
+  assert.equal(xiaomi.platformId, "mimo")
+  assert.equal(xiaomi.subscription, "ready")
+  assert.equal(xiaomi.apiKey, "ready")
+  const mmCn = providerEntry("minimax")
+  const mmGlobal = providerEntry("minimax-global")
+  assert.equal(mmCn.platformId, "minimax")
+  assert.equal(mmCn.edition, "cn")
+  assert.equal(mmGlobal.platformId, "minimax")
+  assert.equal(mmGlobal.edition, "global")
+  assert.equal(mmCn.subscription, "ready")
+  assert.equal(mmGlobal.subscription, "ready")
   const ollama = providerEntry("ollama")
   assert.equal(ollama.platformId, "ollama", "Ollama 需要独立平台，才能保存本机订阅登录")
   assert.equal(ollama.subscription, "ready")
@@ -63,6 +76,7 @@ test("供应商目录保留自定义与现有平台，地区版本独立展示",
     ["zcode-bigmodel", "zcode", "bigmodel"], ["zcode", "zcode", "zai"],
     ["qoder-cn", "qoder", "cn"], ["qoder", "qoder", "global"],
     ["workbuddy", "workbuddy", "cn"], ["workbuddy-ai", "workbuddy", "ai"],
+    ["minimax", "minimax", "cn"], ["minimax-global", "minimax", "global"],
     ["trae-cn", "trae", "cn"], ["trae", "trae", "global"],
   ])
 })
@@ -280,7 +294,7 @@ test("每个 platformId 都登记了平台级名称，不靠条目顺序猜版�
   // 提醒补上中文平台名，而不是默默把混合总量标成某一个版本。
   const platforms = [...new Set(PROVIDERS.map((p) => p.platformId))]
   const multi = platforms.filter((id) => PROVIDERS.filter((p) => p.platformId === id).length > 1)
-  assert.deepEqual(multi.sort(), ["custom", "qoder", "trae", "workbuddy", "zcode"].sort())
+  assert.deepEqual(multi.sort(), ["custom", "minimax", "qoder", "trae", "workbuddy", "zcode"].sort())
   for (const id of multi) {
     const name = providerName(id)
     assert.notEqual(name, id, `${id} 是多条目平台，必须有平台级名称`)
@@ -289,4 +303,175 @@ test("每个 platformId 都登记了平台级名称，不靠条目顺序猜版�
     // 不去断言「与所有条目名都不同」——那条会误伤合法命名。
     assert.doesNotMatch(name, /国际版|国内版/, `${id} 的平台名不能带版本后缀`)
   }
+})
+
+test("P0 热门厂商多档位与预载模型：豆包（火山方舟）、小米 MiMo、MiniMax、Kimi、StepFun、Qwen", () => {
+  const volc = providerEntry("volcengine")
+  assert.equal(volc.platformId, "custom")
+  assert.equal(volc.baseUrl?.value, "https://ark.cn-beijing.volces.com/api/coding/v3")
+  assert.equal(volc.baseUrlChoices?.length, 5)
+  assert.equal(catalog.choiceSkipsRemoteFetch(volc, "https://ark.cn-beijing.volces.com/api/coding/v3"), true)
+  assert.equal(catalog.choiceSkipsRemoteFetch(volc, "https://ark.cn-beijing.volces.com/api/plan"), true)
+  assert.equal(catalog.choiceSkipsRemoteFetch(volc, "https://ark.cn-beijing.volces.com/api/v3"), false)
+  assert.ok(catalog.presetModelsFor(volc, "https://ark.cn-beijing.volces.com/api/coding/v3").includes("doubao-seed-2.1-pro"))
+  assert.deepEqual(catalog.presetModelsFor(volc, "https://ark.cn-beijing.volces.com/api/v3"), [])
+
+  const xiaomi = providerEntry("xiaomi")
+  assert.equal(xiaomi.platformId, "mimo")
+  assert.equal(xiaomi.subscription, "ready")
+  assert.equal(xiaomi.baseUrl?.value, "https://token-plan-cn.xiaomimimo.com/v1")
+  assert.equal(xiaomi.baseUrlChoices?.length, 6)
+
+  const minimax = providerEntry("minimax")
+  const minimaxGlobal = providerEntry("minimax-global")
+  assert.equal(minimax.platformId, "minimax")
+  assert.equal(minimax.baseUrl?.value, "https://api.minimaxi.com/v1", "MiniMax 国内版默认使用新域名以命中 Coding Plan 检测")
+  assert.ok(minimaxGlobal.baseUrlChoices?.some((c) => c.value === "https://api.minimax.io/anthropic" && c.protocol === "anthropic"))
+  assert.equal(catalog.connectionProviderId({ platformId: "minimax", edition: "cn" }), "minimax")
+  assert.equal(catalog.connectionProviderId({ platformId: "minimax", edition: "global" }), "minimax-global")
+  assert.equal(catalog.connectionProviderId({ platformId: "mimo" }), "xiaomi")
+  assert.equal(catalog.quotaExtrasKindForUrl("https://ark.cn-beijing.volces.com/api/coding/v3"), "volcengine")
+  assert.equal(catalog.quotaExtrasKindForUrl("https://ark.cn-beijing.volces.com/api/v3"), null)
+  assert.equal(catalog.quotaExtrasKindForUrl("https://tokenhub.tencentmaas.com/plan/v3"), "tencent")
+  assert.equal(catalog.quotaExtrasKindForUrl("https://api.lkeap.cloud.tencent.com/plan/v3"), null)
+  assert.equal(catalog.quotaExtrasKindForUrl("https://api.stepfun.com/step_plan/v1"), "stepfun")
+  assert.equal(catalog.quotaExtrasKindForUrl("https://api.stepfun.com/v1"), null)
+  assert.equal(catalog.quotaSupportFor(providerEntry("kimi"), "https://api.kimi.com/coding/v1"), "key-plan")
+  assert.equal(catalog.quotaSupportFor(volc, "https://ark.cn-beijing.volces.com/api/coding/v3"), "extras-aksk")
+
+  const kimi = providerEntry("kimi")
+  assert.ok(kimi.baseUrlChoices?.some((c) => c.value === "https://api.kimi.com/coding/v1" && c.protocol === "openai"))
+  assert.ok(kimi.baseUrlChoices?.some((c) => c.value === "https://api.kimi.ai/coding" && c.protocol === "anthropic"))
+
+  const qwen = providerEntry("qwen")
+  assert.ok(catalog.presetModelsFor(qwen, "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1").includes("qwen3.8-max"))
+  assert.equal(catalog.choiceSkipsRemoteFetch(qwen, "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"), false)
+
+  // connectionLogoId 支持多档位地址、尾斜杠归一和旧版 MiniMax 域名
+  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://ark.cn-beijing.volces.com/api/v3/" }), "volcengine")
+  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://ark.cn-beijing.volces.com/api/plan" }), "volcengine")
+  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://api.xiaomimimo.com/v1" }), "xiaomi")
+  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://api.kimi.com/coding/v1" }), "kimi")
+  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://api.minimax.chat/v1" }), "minimax")
+  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic" }), "qwen")
+  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://unknown.example.com/v1" }), "custom")
+})
+
+test("P1 国内云大厂套餐：百度千帆、腾讯云混元/TokenHub、华为云 MaaS、魔搭与硅基国际站", () => {
+  const qianfan = providerEntry("baidu-qianfan")
+  assert.equal(qianfan.platformId, "custom")
+  assert.equal(qianfan.baseUrl?.value, "https://qianfan.baidubce.com/v2/tokenplan/personal")
+  assert.equal(qianfan.baseUrlChoices?.length, 6)
+  assert.equal(catalog.choiceSkipsRemoteFetch(qianfan, "https://qianfan.baidubce.com/v2/tokenplan/personal"), true)
+  assert.equal(catalog.choiceSkipsRemoteFetch(qianfan, "https://qianfan.baidubce.com/anthropic/tokenplan/team"), true)
+  assert.equal(catalog.choiceSkipsRemoteFetch(qianfan, "https://qianfan.baidubce.com/v2"), false)
+  assert.ok(catalog.presetModelsFor(qianfan, "https://qianfan.baidubce.com/v2/tokenplan/personal").includes("qianfan-code-latest"))
+  assert.deepEqual(catalog.presetModelsFor(qianfan, "https://qianfan.baidubce.com/v2"), [])
+
+  const tencent = providerEntry("tencent-cloud")
+  assert.equal(tencent.platformId, "custom")
+  assert.equal(tencent.baseUrl?.value, "https://api.lkeap.cloud.tencent.com/plan/v3")
+  assert.equal(tencent.baseUrlChoices?.length, 10)
+  assert.equal(catalog.choiceSkipsRemoteFetch(tencent, "https://api.lkeap.cloud.tencent.com/plan/v3"), true)
+  assert.equal(catalog.choiceSkipsRemoteFetch(tencent, "https://tokenhub.tencentmaas.com/plan/anthropic"), true)
+  assert.equal(catalog.choiceSkipsRemoteFetch(tencent, "https://tokenhub.tencentmaas.com/v1"), false)
+  assert.ok(catalog.presetModelsFor(tencent, "https://api.lkeap.cloud.tencent.com/plan/v3").includes("tc-code-latest"))
+  assert.ok(catalog.presetModelsFor(tencent, "https://tokenhub.tencentmaas.com/plan/v3").includes("hy4-preview"))
+
+  const huawei = providerEntry("huaweicloud")
+  assert.equal(huawei.platformId, "custom")
+  assert.equal(huawei.baseUrl?.value, "https://api.modelarts-maas.com/plan/v2")
+  assert.equal(huawei.baseUrlChoices?.length, 4)
+  assert.equal(catalog.choiceSkipsRemoteFetch(huawei, "https://api.modelarts-maas.com/plan/v2"), false)
+  assert.ok(catalog.presetModelsFor(huawei, "https://api.modelarts-maas.com/plan/v2").includes("glm-5.3"))
+
+  const modelscope = providerEntry("modelscope")
+  assert.equal(modelscope.platformId, "custom")
+  assert.equal(modelscope.baseUrl?.value, "https://api-inference.modelscope.cn/v1")
+
+  const siliconflow = providerEntry("siliconflow")
+  assert.deepEqual(siliconflow.baseUrlChoices?.map((c) => c.value), [
+    "https://api.siliconflow.cn/v1",
+    "https://api.siliconflow.com/v1",
+  ])
+
+  // connectionLogoId 覆盖 P1 全部厂商及多档位地址
+  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://qianfan.baidubce.com/v2" }), "baidu-qianfan")
+  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://qianfan.baidubce.com/anthropic/tokenplan/team" }), "baidu-qianfan")
+  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://tokenhub-intl.tencentmaas.com/v1" }), "tencent-cloud")
+  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://api.lkeap.cloud.tencent.com/plan/anthropic" }), "tencent-cloud")
+  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://api.modelarts-maas.com/openai/v1" }), "huaweicloud")
+  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://api-inference.modelscope.cn/v1" }), "modelscope")
+  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://api.siliconflow.com/v1" }), "siliconflow")
+
+  // connectionProviderId 让 custom 预设连接归回各厂商卡片与筛选器，自建未知地址仍保持 custom
+  assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3" }), "volcengine")
+  assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://ark.cn-shanghai.volces.com/api/v3" }), "volcengine")
+  assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://qianfan.baidubce.com/v2/tokenplan/personal" }), "baidu-qianfan")
+  assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://tokenhub.tencentmaas.com/plan/v3" }), "tencent-cloud")
+  assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://api.modelarts-maas.com/plan/v2" }), "huaweicloud")
+  assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://api-inference.modelscope.cn/v1" }), "modelscope")
+  assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://api.stepfun.com/step_plan/v1" }), "stepfun")
+  assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://api.kimi.com/coding/v1" }), "kimi")
+  assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" }), "qwen")
+  assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://gateway.example.com/v1" }), "custom")
+  assert.equal(catalog.connectionProviderId({ platformId: "custom" }), "custom")
+
+  // 目录卡片附加能力标签诚实反映已实现的套餐额度 / Token Plan / 余额查询
+  assert.deepEqual(catalog.entryCapabilityTags(providerEntry("volcengine")), ["套餐额度"])
+  assert.deepEqual(catalog.entryCapabilityTags(providerEntry("xiaomi")), ["套餐额度", "余额查询"])
+  assert.deepEqual(catalog.entryCapabilityTags(providerEntry("tencent-cloud")), ["套餐额度"])
+  assert.deepEqual(catalog.entryCapabilityTags(providerEntry("baidu-qianfan")), ["Token Plan"])
+  assert.deepEqual(catalog.entryCapabilityTags(providerEntry("huaweicloud")), ["Token Plan"])
+  assert.deepEqual(catalog.entryCapabilityTags(providerEntry("qwen")), ["Token Plan"])
+  assert.deepEqual(catalog.entryCapabilityTags(providerEntry("stepfun")), ["套餐额度", "余额查询"])
+  assert.deepEqual(catalog.entryCapabilityTags(providerEntry("kimi")), ["套餐额度", "余额查询"])
+  assert.deepEqual(catalog.entryCapabilityTags(providerEntry("deepseek")), ["余额查询"])
+  assert.deepEqual(catalog.entryCapabilityTags(providerEntry("siliconflow")), ["余额查询"])
+  assert.deepEqual(catalog.entryCapabilityTags(providerEntry("modelscope")), [])
+})
+
+test("融合目录墙：双区同品牌合为一卡，保留原条目用于连接弹窗内切换，不虚构签到能力", () => {
+  const cards = catalog.providerDirectoryCards()
+  assert.ok(!cards.some((c) => c.key === "custom"), "默认目录墙不放自定义卡，由顶部快捷入口承载")
+  const withCustom = catalog.providerDirectoryCards({ includeCustom: true })
+  assert.equal(withCustom.length, cards.length + 1)
+
+  // 5 组多版本平台各自合并为 1 张品牌卡
+  for (const [key, expectedIds, expectedLabels] of [
+    ["minimax", ["minimax", "minimax-global"], ["国内版", "国际版"]],
+    ["zcode", ["zcode-bigmodel", "zcode"], ["国内版", "国际版"]],
+    ["qoder", ["qoder-cn", "qoder"], ["国内版", "国际版"]],
+    ["workbuddy", ["workbuddy", "workbuddy-ai"], ["国内版", "AI 版"]],
+    ["trae", ["trae-cn", "trae"], ["国内版", "国际版"]],
+  ]) {
+    const card = cards.find((c) => c.key === key)
+    assert.ok(card, `${key} 应合并为单卡`)
+    assert.deepEqual(card.entryIds, expectedIds)
+    assert.deepEqual(card.editionLabels, expectedLabels)
+    assert.equal(card.supportsCheckin, true, `${key} 后端已实现签到`)
+    for (const id of expectedIds) {
+      const siblings = catalog.providerEditionSiblings(id)
+      assert.deepEqual(siblings.map((s) => s.id), expectedIds)
+      assert.deepEqual(siblings.map((s) => s.label), expectedLabels)
+    }
+  }
+
+  // 非双区或自定义预设不显示版本切换，小米 MiMo 不虚标可签到
+  assert.deepEqual(catalog.providerEditionSiblings("volcengine"), [])
+  assert.deepEqual(catalog.providerEditionSiblings("xiaomi"), [])
+  assert.equal(cards.find((c) => c.key === "xiaomi")?.supportsCheckin, false)
+  assert.equal(cards.find((c) => c.key === "claude")?.supportsCheckin, false)
+  assert.equal(cards.find((c) => c.key === "ollama")?.isLocal, true)
+  assert.equal(cards.find((c) => c.key === "lmstudio")?.isLocal, true)
+
+  // 搜索可跨合并卡的名称、别名、地区与档位域名命中
+  const mmCard = cards.find((c) => c.key === "minimax")
+  assert.equal(catalog.matchesDirectoryQuery(mmCard, "minimax.io"), true)
+  assert.equal(catalog.matchesDirectoryQuery(mmCard, "国际版"), true)
+  const volcCard = cards.find((c) => c.key === "volcengine")
+  assert.equal(catalog.matchesDirectoryQuery(volcCard, "doubao"), true)
+  assert.equal(catalog.matchesDirectoryQuery(volcCard, "套餐额度"), true)
+  const customCard = withCustom.find((c) => c.key === "custom")
+  assert.equal(catalog.matchesDirectoryQuery(customCard, "中转"), true)
 })

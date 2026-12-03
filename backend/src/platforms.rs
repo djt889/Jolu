@@ -25,9 +25,9 @@ pub fn ids() -> Vec<String> {
 pub fn known(id: &str) -> bool {
     get(id).is_some()
 }
-/// 使用本机来源的平台。自定义供应商（`custom`）只有用户填写的 API Key 连接，不属于本机来源。
+/// 使用本机来源的平台。自定义供应商（`custom`）与浏览器/Key 混合云平台（`mimo` / `minimax`）不属于本机来源。
 pub fn native(id: &str) -> bool {
-    known(id) && !matches!(id, "claude" | "codex" | "custom")
+    known(id) && !matches!(id, "claude" | "codex" | "custom" | "mimo" | "minimax")
 }
 pub fn uses_native_quota(platform: &str, kind: &str) -> bool {
     native(platform) && kind == "auth"
@@ -53,7 +53,7 @@ mod tests {
     }
     #[test]
     fn all_fifteen_platforms_have_unique_ids() {
-        assert_eq!(CATALOG.len(), 17);
+        assert_eq!(CATALOG.len(), 19);
         for id in [
             "claude",
             "codex",
@@ -72,6 +72,8 @@ mod tests {
             "pi",
             "dsh",
             "qwen",
+            "mimo",
+            "minimax",
         ] {
             assert_eq!(CATALOG.iter().filter(|p| p.id == id).count(), 1);
         }

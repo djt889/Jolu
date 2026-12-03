@@ -351,7 +351,7 @@ async fn forward_direct(
 
 fn chat_endpoint(base: &str) -> String {
     let base = base.trim_end_matches('/');
-    if base.ends_with("/v1") {
+    if crate::connections::base_has_version_prefix(base, "openai") {
         format!("{base}/chat/completions")
     } else {
         format!("{base}/v1/chat/completions")

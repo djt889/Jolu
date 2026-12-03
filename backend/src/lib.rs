@@ -57,7 +57,8 @@ pub(crate) use app::{
 };
 pub(crate) use auth::browser::{
     self as provider_browser_auth, cli as cli_browser_auth, croli as croli_browser_auth,
-    croli_device, grok as grok_browser_auth, trae as trae_browser_auth,
+    croli_device, grok as grok_browser_auth, mimo as mimo_browser_auth,
+    minimax as minimax_browser_auth, trae as trae_browser_auth,
     workbuddy as workbuddy_browser_auth, zcode as zcode_browser_auth,
 };
 pub(crate) use auth::{
@@ -66,8 +67,8 @@ pub(crate) use auth::{
     provider_key, qoder_desktop,
 };
 pub(crate) use checkin::vendors::{
-    qoder as checkin_qoder, trae as checkin_trae, workbuddy as checkin_workbuddy,
-    zcode as checkin_zcode,
+    minimax as checkin_minimax, qoder as checkin_qoder, trae as checkin_trae,
+    workbuddy as checkin_workbuddy, zcode as checkin_zcode,
 };
 pub(crate) use checkin::{self as daily_checkin, stats as checkin_stats, types as checkin_types};
 pub(crate) use collectors::{
@@ -85,8 +86,9 @@ pub(crate) use ops::{data_files, keep_awake, storage_stats, warmup, warmup_run};
 pub(crate) use pricing::fx;
 pub(crate) use proxy::config as proxy_config;
 pub(crate) use quota::vendors::{
-    croli as croli_quota, gemini as gemini_quota, grok as grok_quota, ollama as ollama_quota,
-    qoder as qoder_quota, trae as trae_quota, workbuddy as workbuddy_quota, zcode as zcode_quota,
+    croli as croli_quota, gemini as gemini_quota, grok as grok_quota, mimo as mimo_quota,
+    minimax as minimax_quota, ollama as ollama_quota, qoder as qoder_quota, trae as trae_quota,
+    workbuddy as workbuddy_quota, zcode as zcode_quota,
 };
 pub(crate) use quota::{
     coding_plan, gateway_balance, registry as quota_registry, service_balance,

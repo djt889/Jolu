@@ -11,6 +11,8 @@ export const CHECKIN_EDITIONS = [
   { id: "workbuddy-ai", platform: "workbuddy", edition: "ai", name: "WorkBuddy AI", region: "国际版", manual: false, description: "完成有效任务后自动结算，无需手动领取" },
   { id: "qoder-global", platform: "qoder", edition: "global", name: "Qoder", region: "国际版", manual: true, description: "北京时间 10:00 开启下一轮" },
   { id: "trae-global", platform: "trae", edition: "global", name: "Trae", region: "国际版", manual: false, description: "官方当前仅向国内版开放每日积分签到" },
+  { id: "minimax-cn", platform: "minimax", edition: "cn", name: "MiniMax Code", region: "国内版", manual: true, description: "每日签到领取 MiniMax 积分，第 4 / 7 天奖励更高" },
+  { id: "minimax-global", platform: "minimax", edition: "global", name: "MiniMax Code", region: "国际版", manual: true, description: "每日签到领取 MiniMax 积分，第 4 / 7 天奖励更高" },
 ] as const
 export type CheckinEdition = (typeof CHECKIN_EDITIONS)[number]
 

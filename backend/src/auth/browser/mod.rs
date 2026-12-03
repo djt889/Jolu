@@ -5,6 +5,8 @@ pub(crate) mod cli;
 pub(crate) mod croli;
 pub(crate) mod croli_device;
 pub(crate) mod grok;
+pub(crate) mod mimo;
+pub(crate) mod minimax;
 pub(crate) mod trae;
 pub(crate) mod workbuddy;
 pub(crate) mod zcode;
@@ -29,12 +31,14 @@ pub(crate) enum Credential {
     Grok { session: crate::grok_browser_auth::Session },
     Zcode { session: crate::zcode_browser_auth::Session },
     Croli { session: crate::croli_browser_auth::Session },
+    Mimo { session: crate::mimo_browser_auth::Session },
+    Minimax { edition: String, session: crate::minimax_browser_auth::Session },
     Cli { session: crate::cli_browser_auth::Session },
 }
 impl Credential {
-    fn platform(&self) -> &str { match self { Self::Workbuddy { .. } => "workbuddy", Self::Qoder { .. } => "qoder",Self::Trae{..}=>"trae",Self::Grok{..}=>"grok",Self::Zcode{..}=>"zcode",Self::Croli{..}=>"croli",Self::Cli{session}=>&session.platform } }
-    fn edition(&self)->Option<&str> {match self {Self::Workbuddy{edition,..}|Self::Qoder{edition,..}|Self::Trae{edition,..}=>Some(edition),Self::Zcode{session}=>Some(session.family()),_=>None}}
-    fn identity(&self) -> Option<(&str, Option<&str>)> {
+    pub(crate) fn platform(&self) -> &str { match self { Self::Workbuddy { .. } => "workbuddy", Self::Qoder { .. } => "qoder",Self::Trae{..}=>"trae",Self::Grok{..}=>"grok",Self::Zcode{..}=>"zcode",Self::Croli{..}=>"croli",Self::Mimo{..}=>"mimo",Self::Minimax{..}=>"minimax",Self::Cli{session}=>&session.platform } }
+    pub(crate) fn edition(&self)->Option<&str> {match self {Self::Workbuddy{edition,..}|Self::Qoder{edition,..}|Self::Trae{edition,..}|Self::Minimax{edition,..}=>Some(edition),Self::Zcode{session}=>Some(session.family()),_=>None}}
+    pub(crate) fn identity(&self) -> Option<(&str, Option<&str>)> {
         match self {
             Self::Workbuddy { session, .. } => Some((session.user_id.as_str(), session.enterprise_id.as_deref())),
             Self::Qoder { session, .. } => session.user_id.as_deref().map(|id| (id, None)),
@@ -42,6 +46,8 @@ impl Credential {
             Self::Grok { session } => Some((session.user_id.as_str(), None)),
             Self::Zcode { session } => Some((session.user_id.as_str(), None)),
             Self::Croli { session } => Some((session.user_id.as_str(), None)),
+            Self::Mimo { session } => Some((session.user_id.as_str(), None)),
+            Self::Minimax { session, .. } => Some((session.user_id.as_str(), None)),
             Self::Cli { session } if session.platform == "claude" => session.credentials.pointer("/oauthAccount/accountUuid").and_then(serde_json::Value::as_str)
                 .map(|id| (id, session.credentials.pointer("/oauthAccount/organizationUuid").and_then(serde_json::Value::as_str)))
                 .or_else(|| session.account.as_deref().map(|id| (id,None))),
@@ -57,6 +63,8 @@ impl Credential {
             Self::Grok { session } => session.account.as_deref(),
             Self::Zcode { session } => session.account.as_deref(),
             Self::Croli { session } => session.account.as_deref(),
+            Self::Mimo { session } => session.account.as_deref(),
+            Self::Minimax { session, .. } => session.account.as_deref(),
             Self::Cli { session } => session.account.as_deref(),
         };
         account.and_then(safe_account)
@@ -83,6 +91,8 @@ impl Credential {
             Self::Qoder { edition, session } => { crate::qoder_desktop::verify_session(edition, session)?; true },
             Self::Trae { edition, session } => { crate::trae_browser_auth::verify_session(edition, session)?; true },
             Self::Croli { session } => { crate::croli_quota::fetch_models_for_session(session)?; true },
+            Self::Mimo { session } => { crate::mimo_browser_auth::verify_session(session)?; true },
+            Self::Minimax { edition, session } => { crate::minimax_browser_auth::verify_session(edition, session)?; true },
             _ => false,
         };
         let state = self.query();
@@ -108,6 +118,8 @@ impl Credential {
             Self::Grok{session}=>crate::grok_quota::authorized_quota(session),
             Self::Zcode{session}=>crate::zcode_quota::authorized_quota(session),
             Self::Croli{session}=>crate::croli_quota::authorized_quota(session),
+            Self::Mimo{session}=>crate::mimo_quota::authorized_quota(session),
+            Self::Minimax{edition,session}=>crate::minimax_quota::authorized_quota(edition,session),
             Self::Cli{session}=>crate::cli_browser_auth::query(session),
         }
     }
@@ -165,6 +177,10 @@ pub(crate) fn refresh_bound(conn: &Connection, id: &str, platform: &str, old: &s
 }
 
 fn save(conn: &Connection, id: &str, _name: &str, credential: &Credential, detection: &LoginDetection) -> Result<String, String> {
+    save_with_status(conn, id, credential, detection).map(|(saved_id, _)| saved_id)
+}
+
+fn save_with_status(conn: &Connection, id: &str, credential: &Credential, detection: &LoginDetection) -> Result<(String, bool), String> {
     let account = credential.official_account().or_else(|| detection.account.as_deref().and_then(safe_account))
         .or_else(|| credential.account_label()).ok_or("官方未返回可识别账号，请重新授权")?;
     let name = crate::connections::validate_name(&account.chars().take(80).collect::<String>())?;
@@ -198,41 +214,24 @@ fn save(conn: &Connection, id: &str, _name: &str, credential: &Credential, detec
         conn.execute("INSERT INTO connections(id,platform,kind,name,label,secret,masked,status,created_ms,account_email,slug,pool_slug,account_fp) VALUES(?1,?2,'auth',?3,'浏览器授权',?4,'已加密保存','connected',?5,?6,?7,?8,?9)",
             params![id,platform,name,sealed,chrono::Utc::now().timestamp_millis(),account,slug,pool_slug,fp]).map_err(|_| "保存浏览器账号失败")?;
     }
-    Ok(id.into())
+    Ok((id.into(), existing.is_none()))
 }
 
-/// 保存一次性从本机 Croli 登录态换取的独立网关 Key 与续期凭据（按 user_id 去重并立刻写入模型清单）。
-pub(crate) fn save_croli_imported(
+/// 供导入流程复用的浏览器凭证落库入口：按身份去重（已存在则原地刷新凭证并保留原名/历史），可选加入路由。
+pub(crate) fn save_imported_browser(
     conn: &Connection,
-    session: crate::croli_browser_auth::Session,
+    fresh_prefix: &str,
+    credential: Credential,
     detection: &LoginDetection,
+    label: &str,
     models: &[String],
     serve: bool,
-) -> Result<(String, bool), String> {
-    let credential = Credential::Croli { session };
-    let mut existing = false;
-    if let Some(identity) = credential.identity() {
-        let mut stmt = conn
-            .prepare("SELECT id, secret FROM connections WHERE platform='croli' AND kind='auth' ORDER BY created_ms, id")
-            .map_err(|_| "读取 Croli 账号失败")?;
-        let rows = stmt
-            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))
-            .map_err(|_| "读取 Croli 账号失败")?;
-        for row in rows {
-            let (stored_id, sealed) = row.map_err(|_| "读取 Croli 账号失败")?;
-            let Some(sealed) = sealed.filter(|value| is_browser(Some(value))) else { continue };
-            let Ok(stored) = load(&stored_id, "croli", &sealed) else { continue };
-            if stored.identity() == Some(identity) {
-                existing = true;
-                break;
-            }
-        }
-    }
-    let fresh_id = format!("browser-croli-{}", random_hex(12)?);
-    let saved_id = save(conn, &fresh_id, "", &credential, detection)?;
+) -> Result<(String, bool, String), String> {
+    let fresh_id = format!("{fresh_prefix}-{}", random_hex(12)?);
+    let (saved_id, created_new) = save_with_status(conn, &fresh_id, &credential, detection)?;
     let _ = conn.execute(
-        "UPDATE connections SET label='本机导入' WHERE id=?1 AND label='浏览器授权'",
-        params![saved_id],
+        "UPDATE connections SET label=?2 WHERE id=?1 AND label='浏览器授权'",
+        params![saved_id, label],
     );
     if !models.is_empty() {
         if let Ok(json) = serde_json::to_string(models) {
@@ -245,13 +244,42 @@ pub(crate) fn save_croli_imported(
     if serve {
         let _ = crate::connections::set_serve(conn, &saved_id, true);
     }
-    Ok((saved_id, !existing))
+    let name: String = conn
+        .query_row("SELECT name FROM connections WHERE id=?1", params![saved_id], |row| row.get(0))
+        .map_err(|_| "读取保存后的连接名称失败")?;
+    Ok((saved_id, created_new, name))
+}
+
+/// 保存一次性从本机 Croli 登录态换取的独立网关 Key 与续期凭据（按 user_id 去重并立刻写入模型清单）。
+pub(crate) fn save_croli_imported(
+    conn: &Connection,
+    session: crate::croli_browser_auth::Session,
+    detection: &LoginDetection,
+    models: &[String],
+    serve: bool,
+) -> Result<(String, bool), String> {
+    let (saved_id, created_new, _) = save_imported_browser(
+        conn,
+        "browser-croli",
+        Credential::Croli { session },
+        detection,
+        "本机导入",
+        models,
+        serve,
+    )?;
+    Ok((saved_id, created_new))
 }
 
 fn supported(platform: &str, edition: &str) -> bool {
     // zcode 的 "default" 兼容不带版本的前端调用（按 BigModel 处理）；"bigmodel" / "zai"
     // 是双账号家族（providerCatalog 的 ZCode 国内版 / 国际版），begin_family 已归一化。
-    matches!((platform, edition), ("workbuddy", "cn" | "ai") | ("qoder"|"trae", "cn" | "global") | ("claude"|"codex"|"gemini"|"grok"|"opencode"|"croli", "default") | ("zcode", "default" | "bigmodel" | "zai"))
+    matches!(
+        (platform, edition),
+        ("workbuddy", "cn" | "ai")
+            | ("qoder" | "trae" | "minimax", "cn" | "global")
+            | ("claude" | "codex" | "gemini" | "grok" | "opencode" | "croli" | "mimo", "default")
+            | ("zcode", "default" | "bigmodel" | "zai")
+    )
 }
 /// 所有供应商的浏览器授权统一交给操作系统默认处理器，不指定浏览器或创建内嵌窗口。
 fn open_default_browser(app:&tauri::AppHandle,url:String)->Result<(),String> {
@@ -313,6 +341,8 @@ fn ready(attempt: &Shared, credential: Credential, state: QuotaState) {
                 Credential::Qoder { session, .. } => session.account.clone(),
                 Credential::Trae { session, .. } => session.account.clone(),
                 Credential::Croli { session } => crate::croli_quota::display_account_for(&session.user_id, session.account.as_deref()),
+                Credential::Mimo { session } => session.account.clone(),
+                Credential::Minimax { session, .. } => session.account.clone(),
                 _ => return,
             };
             (None, account, Some(format!("账号身份已验证；额度查询：{reason}")))
@@ -340,6 +370,8 @@ enum PendingLogin {
     Grok(crate::grok_browser_auth::Pending),
     Zcode(crate::zcode_browser_auth::Pending),
     Croli(crate::croli_browser_auth::Pending),
+    Mimo(crate::mimo_browser_auth::Pending),
+    Minimax(crate::minimax_browser_auth::Pending),
     Cli(crate::cli_browser_auth::Pending),
 }
 impl PendingLogin {
@@ -358,15 +390,17 @@ impl PendingLogin {
             // edition 在这里当家族用；空值走 BigModel，保持历史行为不变。
             "zcode"=>crate::zcode_browser_auth::begin_family(if edition.trim().is_empty(){"bigmodel"}else{edition.trim()}).map(Self::Zcode),
             "croli"=>crate::croli_browser_auth::begin().map(Self::Croli),
+            "mimo"=>crate::mimo_browser_auth::begin().map(Self::Mimo),
+            "minimax"=>crate::minimax_browser_auth::begin(edition).map(Self::Minimax),
             "claude"|"codex"|"gemini"|"opencode"=>crate::cli_browser_auth::begin(platform).map(Self::Cli),
             _=>Err("该供应商没有可用的浏览器登录协议".into()),
         }
     }
     fn login_url(&self)->Option<&str>{match self {
         Self::Qoder{login_url,..}=>Some(login_url),Self::Workbuddy{pending,..}=>Some(&pending.login_url),Self::Trae{pending,..}=>Some(&pending.login_url),
-        Self::Grok(p)=>Some(&p.login_url),Self::Zcode(p)=>Some(&p.login_url),Self::Croli(p)=>Some(&p.login_url),Self::Cli(_)=>None,
+        Self::Grok(p)=>Some(&p.login_url),Self::Zcode(p)=>Some(&p.login_url),Self::Croli(p)=>Some(&p.login_url),Self::Mimo(p)=>Some(&p.login_url),Self::Minimax(p)=>Some(&p.login_url),Self::Cli(_)=>None,
     }}
-    fn user_code(&self)->Option<&str>{match self {Self::Grok(p)=>p.user_code.as_deref(),Self::Zcode(p)=>p.user_code.as_deref(),_=>None}}
+    fn user_code(&self)->Option<&str>{match self {Self::Grok(p)=>p.user_code.as_deref(),Self::Zcode(p)=>p.user_code.as_deref(),Self::Minimax(p)=>Some(&p.user_code),_=>None}}
     fn poll(&mut self)->Result<Option<Credential>,String>{match self {
         Self::Qoder{edition,nonce,verifier,machine,..}=>Ok(crate::qoder_desktop::poll_login(edition,nonce,verifier,machine)?.map(|session|Credential::Qoder{edition:edition.clone(),session})),
         Self::Workbuddy{edition,pending}=>Ok(crate::workbuddy_browser_auth::poll(pending)?.map(|session|Credential::Workbuddy{edition:edition.clone(),session})),
@@ -374,6 +408,8 @@ impl PendingLogin {
         Self::Grok(p)=>Ok(crate::grok_browser_auth::poll(p)?.map(|session|Credential::Grok{session})),
         Self::Zcode(p)=>Ok(crate::zcode_browser_auth::poll(p)?.map(|session|Credential::Zcode{session})),
         Self::Croli(p)=>Ok(crate::croli_browser_auth::poll(p)?.map(|session|Credential::Croli{session})),
+        Self::Mimo(p)=>Ok(crate::mimo_browser_auth::poll(p)?.map(|session|Credential::Mimo{session})),
+        Self::Minimax(p)=>Ok(crate::minimax_browser_auth::poll(p)?.map(|session|Credential::Minimax{edition:p.edition.clone(),session})),
         Self::Cli(p)=>Ok(p.poll()?.map(|session|Credential::Cli{session})),
     }}
 }
@@ -746,10 +782,10 @@ mod tests {
         assert!(supported("workbuddy", "cn"));
         assert!(supported("qoder", "global"));
         assert!(!supported("workbuddy", "unknown"));
-        for platform in ["claude","codex","gemini","grok","opencode","croli"] {assert!(supported(platform,"default"));assert!(!supported(platform,"cn"));}
+        for platform in ["claude","codex","gemini","grok","opencode","croli","mimo"] {assert!(supported(platform,"default"));assert!(!supported(platform,"cn"));}
         // ZCode 的 default 兼容旧调用（按 BigModel），bigmodel / zai 是双账号家族
         assert!(supported("zcode","default"));assert!(supported("zcode","bigmodel"));assert!(supported("zcode","zai"));assert!(!supported("zcode","cn"));
-        for platform in ["qoder","trae"] {assert!(supported(platform,"cn"));assert!(supported(platform,"global"));assert!(!supported(platform,"ai"));}
+        for platform in ["qoder","trae","minimax"] {assert!(supported(platform,"cn"));assert!(supported(platform,"global"));assert!(!supported(platform,"ai"));}
         assert!(!supported("custom","default"));
     }
     #[test]

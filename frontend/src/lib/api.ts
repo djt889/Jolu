@@ -195,6 +195,19 @@ export interface ConnectionDto {
   budget_daily_usd?: number | null
   budget_monthly_usd?: number | null
   budget_action?: "alert" | "block"
+  has_quota_extras?: boolean
+  quota_extras_hint?: string | null
+}
+
+export type QuotaExtrasInput =
+  | { kind: "clear" }
+  | { kind: "volcengine"; access_key_id: string; secret_access_key: string }
+  | { kind: "tencent"; secret_id: string; secret_key: string }
+  | { kind: "stepfun"; paste: string }
+
+export interface QuotaExtrasResultDto {
+  has_quota_extras: boolean
+  quota_extras_hint?: string | null
 }
 
 export interface FetchResult {
@@ -240,18 +253,37 @@ export interface ScanResult {
   errors: string[]
 }
 
-/** 本机导入扫描草稿（P4.3）：键不出后端，keyMasked 只是掩码 */
+/** 本机导入扫描草稿（P4.3 + Magpie 一/二期）：键不出后端，keyMasked 只是掩码 */
 export interface ImportDraftDto {
   /** 稳定引用，apply 原样回传给后端 */
   reference: string
-  /** 来源应用：cc-switch / claude-code / codex */
+  /** 来源应用：magpie / cc-switch / claude-code / codex */
   source: string
-  /** 来源里的位置（settings.json env / config.toml / …） */
+  /** 来源里的位置（settings.json env / config.toml / Magpie 目录 / …） */
   from: string
   name: string
   baseUrl: string
   protocol: "openai" | "anthropic"
   keyMasked: string
+  /** 后端按 secret + baseUrl 或账号身份比对是否已在 Jolu 存在，前端默认不勾选防重复 */
+  alreadyExists?: boolean
+  /** API Key（"api"）或订阅/会话接管（"auth"）；订阅接管默认不勾选且提示双开风险 */
+  kind?: "api" | "auth"
+  platform?: string
+  edition?: string | null
+  account?: string | null
+  handoverWarning?: string | null
+}
+
+export interface ImportApplyFailureDto {
+  reference: string
+  name: string
+  reason: string
+}
+
+export interface ImportApplyResultDto {
+  created: string[]
+  failed: ImportApplyFailureDto[]
 }
 
 /** 单来源读取失败不拖垮其它：错误条目只有 source 与 error，不可勾选 */
@@ -260,8 +292,23 @@ export interface ImportSourceErrorDto {
   error: string
 }
 
+/** 暂不支持直接迁移的条目（如订阅号、插件号、无 Key 云端鉴权） */
+export interface ImportSkippedDto {
+  source: string
+  name: string
+  reason: string
+}
+
 export interface ImportScanDto {
   drafts: (ImportDraftDto | ImportSourceErrorDto)[]
+  skipped?: ImportSkippedDto[]
+}
+
+export interface MagpieCustomScanDto {
+  drafts: ImportDraftDto[]
+  skipped: ImportSkippedDto[]
+  needsPassphrase: boolean
+  fromLabel: string
 }
 
 export interface CollectionStatusDto {
@@ -868,10 +915,16 @@ export const api = {
     context1m: input.context_1m ?? null,
   }),
   removeConnection: (id: string) => invoke<void>("remove_connection", { id }),
-  /** 本机导入（P4.3）：扫描 CC Switch / Claude Code / Codex 的现有上游为草稿；Jolu 自己接线的地址被后端跳过 */
+  /** 本机导入（P4.3 + Magpie）：扫描 Magpie / CC Switch / Claude Code / Codex 的现有上游为草稿 */
   providersImportScan: () => invoke<ImportScanDto>("providers_import_scan"),
-  /** 按引用落库为自定义连接；键由后端重读原文，返回创建的连接名列表并广播 connections-changed */
-  providersImportApply: (references: string[], serve = true) => invoke<string[]>("providers_import_apply", { references, serve }),
+  /** 选择 Magpie 便携目录或 .magpie-backup / providers.json 文件 */
+  providersImportPickMagpie: (mode: "folder" | "backup") =>
+    invoke<string | null>("providers_import_pick_magpie", { mode }),
+  /** 扫描用户手动选择的 Magpie 目录或解密 .magpie-backup 文件 */
+  providersImportScanMagpie: (path: string, passphrase?: string | null) =>
+    invoke<MagpieCustomScanDto>("providers_import_scan_magpie", { path, passphrase: passphrase ?? null }),
+  /** 按引用落库为自定义或订阅连接；键与令牌均由后端重读或暂存接管，返回成功列表与失败明细 */
+  providersImportApply: (references: string[], serve = true) => invoke<ImportApplyResultDto>("providers_import_apply", { references, serve }),
   fetchCredentials: (id: string) => invoke<FetchResult>("fetch_credentials", { id }),
   replaceApiKey: (id: string, secret: string) => invoke<void>("replace_api_key", { id, secret }),
   renameConnection: (id: string, name: string) => invoke<void>("rename_connection", { id, name }),
@@ -923,6 +976,9 @@ export const api = {
     invoke<void>("connection_update_billing", { id, billingMode, priceMultiplier }),
   connectionUnredactedSet: (id: string, unredacted: boolean) =>
     invoke<void>("connection_unredacted_set", { id, unredacted }),
+  setConnectionQuotaExtras: (id: string, input: QuotaExtrasInput) =>
+    invoke<QuotaExtrasResultDto>("connection_set_quota_extras", { id, input }),
+  stepfunPlanBookmarklet: () => invoke<string>("stepfun_plan_bookmarklet"),
   connectionSyncUpstreamPricing: (id: string, group?: string | null, discountMultiplier?: number | null) =>
     invoke<UpstreamPricingSyncResultDto>("connection_sync_upstream_pricing", {
       id,

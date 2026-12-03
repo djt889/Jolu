@@ -277,6 +277,7 @@ pub fn vendor_display_name(pool_slug: &str, platform: &str, fallback_name: &str)
         "groq" => "Groq".into(),
         "ollama" => "Ollama".into(),
         "croli" => "Croli".into(),
+        "mimo" => "小米 MiMo".into(),
         "lmstudio" => "LM Studio".into(),
         _ if platform != "custom" => platform.to_string(),
         _ => fallback_name.to_string(),

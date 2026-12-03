@@ -205,5 +205,29 @@
       "cost_estimate"
     ],
     "limitation": "只读采集 Qwen Code 本地会话日志用量；不读取凭证"
+  },
+  {
+    "id": "mimo",
+    "name": "小米 MiMo",
+    "availability": "available",
+    "capabilities": [
+      "auth_connection",
+      "api_connection",
+      "subscription_quota",
+      "credits"
+    ],
+    "limitation": "支持小米账号浏览器授权登录 MiMo 订阅，也可使用 Token Plan（tp-）或按量 API Key；账号登录态仅存后端加密。"
+  },
+  {
+    "id": "minimax",
+    "name": "MiniMax",
+    "availability": "available",
+    "capabilities": [
+      "auth_connection",
+      "api_connection",
+      "subscription_quota",
+      "credits"
+    ],
+    "limitation": "支持国内版与国际版 MiniMax Code 设备码浏览器登录（含每日签到、M Plan 额度与积分账本），也可使用 Coding Plan（sk-cp-）或按量 API Key。"
   }
 ]

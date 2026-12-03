@@ -1276,7 +1276,7 @@ button.cap-bento-card.pin {
   color: var(--pn-capsule-text-3);
 }
 
-/* 图二风经典灵动岛深色硬件卡片（UsageIsland） */
+/* 图二风经典灵动岛深色硬件卡片（UsageIsland；外阴影收进 14px 窗口留白内，避免贴边探出时被裁切） */
 .cls-shell {
   background: #121715;
   color: var(--pn-capsule-text);
@@ -1284,8 +1284,8 @@ button.cap-bento-card.pin {
   border-radius: 22px;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 4px 12px rgba(0, 0, 0, 0.44),
-    0 14px 32px rgba(0, 0, 0, 0.34);
+    0 1px 2px rgba(0, 0, 0, 0.22),
+    0 2px 6px rgba(0, 0, 0, 0.18);
 }
 .cls-shell .text-text-primary { color: var(--pn-capsule-text); }
 .cls-shell .text-text-secondary { color: var(--pn-capsule-text-2); }

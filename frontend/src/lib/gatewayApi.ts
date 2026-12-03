@@ -467,7 +467,7 @@ export interface GatewayPortOutcomeDto {
 }
 
 /** 支持通过 `gateway_refresh_models` 向官方上游实时拉取模型清单的订阅平台。 */
-export const LIVE_FETCH_AUTH_PLATFORMS = new Set(["codex", "zcode", "grok", "gemini", "qoder", "trae", "workbuddy", "croli"])
+export const LIVE_FETCH_AUTH_PLATFORMS = new Set(["codex", "zcode", "grok", "gemini", "qoder", "trae", "workbuddy", "croli", "mimo", "minimax"])
 
 export function canLiveFetchModels(platform: string, kind: string): boolean {
   return kind === "api" || LIVE_FETCH_AUTH_PLATFORMS.has(platform)
@@ -501,7 +501,7 @@ export const gatewayApi = {
   setSharedLan: (on: boolean) => invoke<{ gateway_shared_lan?: boolean }>("gateway_shared_lan_set", { on }),
   /** 客户端 Key 列表：只有掩码与限额，原文不出后端。 */
   clientKeys: () => invoke<ClientKeySummaryDto[]>("gateway_client_keys_list"),
-  /** 签发客户端 Key：**原文只返回这一次**（关闭后无法再查看）。 */
+  /** 签发客户端 Key：同时加密保存在本机，后续可随时查看或一键复制。 */
   issueClientKey: (
     name: string,
     requestsPerDay?: number | null,
@@ -518,6 +518,10 @@ export const gatewayApi = {
     }),
   /** 撤销客户端 Key：删除立即失效，历史流水归属保留。 */
   revokeClientKey: (name: string) => invoke<void>("gateway_client_key_revoke", { name }),
+  /** 按名称解密并返回单条客户端 Key 原文（仅显式展开查看时调用）。 */
+  revealClientKey: (name: string) => invoke<string>("gateway_client_key_reveal", { name }),
+  /** 由后端直接将指定客户端 Key 原文写入系统剪贴板。 */
+  copyClientKey: (name: string) => invoke<void>("gateway_client_key_copy", { name }),
   /** 命名 Key 的 Token / 费用上限与账号范围；字段留 null 即不限，账号范围 null 或空数组即不限 */
   setClientKeyLimits: (name: string, budget: KeyBudgetDto, accounts: string[] | null) =>
     invoke<void>("gateway_client_key_limits_set", { name, budget, accounts }),

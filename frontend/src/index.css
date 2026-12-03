@@ -1305,6 +1305,7 @@ html.reduce-motion .ctx-bar[data-wave] > .ctx-seg { animation: none; }
   transition: background-color 180ms ease, border-color 180ms ease;
 }
 
+/* 经典灵动岛窗口只有 p-3.5（14px）透明留白，外阴影必须在此内收零，避免被窗口边缘切出矩形灰框 */
 .island-morph {
   --island-shell-width: 100%;
   position: relative;
@@ -1314,8 +1315,8 @@ html.reduce-motion .ctx-bar[data-wave] > .ctx-seg { animation: none; }
   background: #121715;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 4px 12px rgba(0, 0, 0, 0.44),
-    0 14px 32px rgba(0, 0, 0, 0.34);
+    0 1px 2px rgba(0, 0, 0, 0.22),
+    0 2px 6px rgba(0, 0, 0, 0.18);
 }
 .island-morph::after {
   content: "";

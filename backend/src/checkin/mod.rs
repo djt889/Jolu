@@ -148,7 +148,11 @@ fn overview(conn: &Connection, auto_checkin_enabled: bool) -> Result<Overview, S
         .map_err(|_| "读取签到账号失败")?
         .into_iter()
         .filter(|c| {
-            c.kind == "auth" && matches!(c.platform.as_str(), "workbuddy" | "qoder" | "trae" | "zcode")
+            c.kind == "auth"
+                && matches!(
+                    c.platform.as_str(),
+                    "workbuddy" | "qoder" | "trae" | "zcode" | "minimax"
+                )
         })
         .map(|c| {
             let account = display_account(conn, &c);
@@ -332,6 +336,10 @@ enum Account {
     Qoder(crate::checkin_qoder::Account),
     Trae(crate::checkin_trae::Account),
     Zcode(crate::checkin_zcode::Account),
+    Minimax {
+        edition: String,
+        session: crate::minimax_browser_auth::Session,
+    },
 }
 impl Account {
     fn account_label(&self) -> Option<&str> {
@@ -341,6 +349,7 @@ impl Account {
             Self::Trae(account) => account.account_label(),
             // ZCode 的账号名在会话 JWT 里，签到不用展示，交给额度卡
             Self::Zcode(_) => None,
+            Self::Minimax { session, .. } => session.account.as_deref(),
         }
     }
     fn identity(&self) -> &str {
@@ -349,6 +358,7 @@ impl Account {
             Self::Qoder(a) => a.identity(),
             Self::Trae(a) => a.identity(),
             Self::Zcode(a) => a.identity(),
+            Self::Minimax { session, .. } => session.user_id.as_str(),
         }
     }
     fn status(&self) -> Outcome {
@@ -357,6 +367,7 @@ impl Account {
             Self::Qoder(a) => a.status(),
             Self::Trae(a) => a.status(),
             Self::Zcode(a) => a.status(),
+            Self::Minimax { edition, session } => crate::checkin_minimax::status(edition, session).0,
         }
     }
     fn claim(&self, before_post: impl FnOnce() -> Result<(), Outcome>) -> Outcome {
@@ -365,6 +376,14 @@ impl Account {
             Self::Qoder(a) => a.claim(before_post),
             Self::Trae(a) => a.claim(before_post),
             Self::Zcode(a) => a.claim(before_post),
+            Self::Minimax { edition, session } => {
+                let (outcome, _) = perform(
+                    || crate::checkin_minimax::status(edition, session).0,
+                    before_post,
+                    || crate::checkin_minimax::claim(edition, session).0,
+                );
+                outcome
+            }
         }
     }
 }
@@ -425,6 +444,9 @@ fn resolve(id: &str, c: &crate::connections::Creds) -> Result<(String, Account),
                 &edition, &session,
             )?);
             Ok((edition, account))
+        }
+        crate::provider_browser_auth::Credential::Minimax { edition, session } => {
+            Ok((edition.clone(), Account::Minimax { edition, session }))
         }
         _ => Err(Outcome::new(State::Unsupported, "此供应商未提供每日签到")),
     }

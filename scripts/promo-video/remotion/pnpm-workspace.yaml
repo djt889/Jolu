@@ -1,3 +1,0 @@
-allowBuilds:
-  esbuild: true
-  "@remotion/compositor-win32-x64-msvc": true

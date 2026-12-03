@@ -10,7 +10,7 @@ export function useBrowserAuthorization(platform: string, edition: string, enabl
   const [detection, setDetection] = useState<LoginDetectionDto | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
-  const supported = ["workbuddy", "qoder", "trae", "claude", "codex", "gemini", "grok", "opencode", "zcode", "croli"].includes(platform)
+  const supported = ["workbuddy", "qoder", "trae", "claude", "codex", "gemini", "grok", "opencode", "zcode", "croli", "mimo", "minimax"].includes(platform)
 
   const release = useCallback(() => {
     ++revision.current
