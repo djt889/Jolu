@@ -30,7 +30,7 @@ const RING_GREEN = "var(--pn-capsule-green)"
 
 test("registry 只填真有额度逻辑的平台", () => {
   assert.deepEqual(Object.keys(PROVIDERS).sort(), [
-    "claude", "codex", "croli", "custom", "gemini", "grok", "mimo", "minimax", "ollama", "opencode", "qoder", "trae", "workbuddy", "zcode",
+    "claude", "codearts", "codex", "croli", "custom", "gemini", "grok", "mimo", "minimax", "ollama", "opencode", "qoder", "trae", "workbuddy", "zcode",
   ])
   // 未接入的平台没有描述符，调用方各自兜底
   assert.equal(providerDescriptor("custom-unknown"), null)
@@ -52,6 +52,7 @@ const BEFORE = {
   croli: { quotaSource: "connection", windowKinds: ["daily", "credit"], windows: ["1d", "credits"], placeholderWindows: false, ringGeometry: "arc" },
   mimo: { quotaSource: "connection", windowKinds: ["weekly-7d", "credit"], windows: ["7d", "credits"], placeholderWindows: false, ringGeometry: "arc" },
   minimax: { quotaSource: "connection", windowKinds: ["rolling-5h", "weekly-7d", "credit"], windows: ["5h", "7d", "credits"], placeholderWindows: false, ringGeometry: "arc" },
+  codearts: { quotaSource: "connection", windowKinds: ["daily", "credit"], windows: ["1d", "credits"], placeholderWindows: false, ringGeometry: "arc" },
   custom: { quotaSource: "connection", windowKinds: ["rolling-5h", "daily", "weekly-7d", "monthly", "credit"], windows: ["5h", "1d", "7d", "30d", "credits", "quota"], placeholderWindows: true, ringGeometry: "arc" },
 }
 

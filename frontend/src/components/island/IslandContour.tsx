@@ -28,6 +28,8 @@ export interface IslandContourProps {
   edgeTab: boolean
   dragging: boolean
   scroll: boolean
+  /** 拔出独立 Bot 圆球拉丝期间允许前景越出胶囊边界 */
+  overflowVisible?: boolean
   glow: IslandAmbientGlow
   reduced: boolean
   ariaLabel: string
@@ -57,6 +59,7 @@ export function IslandContour({
   edgeTab,
   dragging,
   scroll,
+  overflowVisible = false,
   glow,
   reduced,
   ariaLabel,
@@ -323,7 +326,12 @@ export function IslandContour({
       <div
         ref={contentRef}
         className={cn("cap-content-box", scroll && "cap-scroll")}
-        style={{ width, height, borderRadius: `${radii[0]}px ${radii[1]}px ${radii[2]}px ${radii[3]}px` }}
+        style={{
+          width,
+          height,
+          borderRadius: `${radii[0]}px ${radii[1]}px ${radii[2]}px ${radii[3]}px`,
+          overflow: overflowVisible ? "visible" : undefined,
+        }}
       >
         <span aria-hidden className="cap-ambient-glow" />
         {children}

@@ -54,7 +54,7 @@ pub(crate) fn route(platform: &str, kind: &str, connection_id: &str, has_base_ur
     match (platform, kind) {
         ("claude", "auth") => QuotaRoute::ClaudeOauth,
         ("codex", "auth") => QuotaRoute::CodexOauth,
-        ("mimo" | "minimax", "auth") => QuotaRoute::BrowserOnly,
+        ("mimo" | "minimax" | "codearts", "auth") => QuotaRoute::BrowserOnly,
         ("claude" | "codex", "api") => QuotaRoute::ApiKeyNoPlan,
         _ => QuotaRoute::Unsupported,
     }

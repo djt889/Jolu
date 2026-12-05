@@ -157,7 +157,7 @@ async fn browser_auth_quota(
     pool: Arc<Mutex<rusqlite::Connection>>,
     id: String,
     c: connections::Creds,
-    mut expected: connections::Creds,
+    expected: connections::Creds,
     force: Refresh,
 ) -> Result<quota::QuotaState, String> {
     if validation::isolated() {
@@ -166,6 +166,23 @@ async fn browser_auth_quota(
     if c.platform == "croli" {
         return croli_browser_quota(app, pool, id, force).await;
     }
+    let _sub_guard = if c.platform == "codearts" {
+        Some(crate::gateway::subscription::lock(&id).await)
+    } else {
+        None
+    };
+    let (c, expected) = if _sub_guard.is_some() {
+        let lookup_fresh = id.clone();
+        let Some(fresh) = with_database(pool.clone(), move |conn| {
+            connections::query_creds(conn, &lookup_fresh)
+        }).await? else {
+            return Ok(quota::QuotaState::Failed { reason: "连接不存在".into() });
+        };
+        (fresh.clone(), fresh)
+    } else {
+        (c, expected)
+    };
+    let mut expected = expected;
     let cache_id = id.clone();
     let old_secret = c.secret.clone().unwrap_or_default();
     let platform_for_refresh = c.platform.clone();
@@ -186,6 +203,18 @@ async fn browser_auth_quota(
                     let (st, renewed) = crate::minimax_quota::authorized_quota_with_refresh(&edition, &session);
                     if let Some(s) = renewed {
                         next_cred = Some(provider_browser_auth::Credential::Minimax {
+                            edition: edition.clone(),
+                            session: s,
+                        });
+                    }
+                    st
+                })
+            }
+            Ok(provider_browser_auth::Credential::Codearts { edition, session }) => {
+                cached_query(&QUOTA_CACHE, cache_id, force, quota_cache_outcome, || {
+                    let (st, renewed) = crate::codearts_quota::authorized_quota_with_refresh(&edition, &session);
+                    if let Some(s) = renewed {
+                        next_cred = Some(provider_browser_auth::Credential::Codearts {
                             edition: edition.clone(),
                             session: s,
                         });

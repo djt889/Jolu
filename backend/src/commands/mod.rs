@@ -45,6 +45,8 @@ pub(crate) fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + S
         capabilities::search_apis_set, capabilities::search_try, preferences::set_keep_awake,
         preferences::set_warmup, preferences::warmup_last_outcome, preferences::set_otlp_endpoint,
         island_window::resize_island, island_window::set_island_hit_region, island_window::island_set_expanded,
+        island_window::bot_orb_detach, island_window::bot_orb_recall, island_window::bot_orb_state,
+        island_window::bot_orb_move, island_window::bot_orb_stage_info,
         island_window::island_active_accounts, island_window::island_agent_hooks_state, island_window::island_enroll_local_account,
         usage_sessions::live_usage, usage_sessions::island_live_overview, usage_sessions::connection_kind, usage_sessions::source_metrics,
         providers::list_connections, checkin::daily_checkin_overview, checkin::daily_checkin_status,

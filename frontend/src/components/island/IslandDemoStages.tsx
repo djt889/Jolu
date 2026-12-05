@@ -16,6 +16,7 @@ import {
   SlideIndicator,
   SPRING,
   useEffectiveReducedMotion,
+  useGlidePill,
 } from "@/motion"
 import { Bot, type BotRing } from "./Bot"
 
@@ -630,6 +631,7 @@ export function CapsuleStudioStage({
   previewState: CapsuleStudioState
   onPreviewStateChange: (next: CapsuleStudioState) => void
 }) {
+  const previewGlide = useGlidePill({ selector: "button", background: "var(--jn-well)", skipActive: true })
   const reduced = useEffectiveReducedMotion()
   const [pokeToast, setPokeToast] = useState<string | null>(null)
   const [pokeExpr, setPokeExpr] = useState<BotExpr | null>(null)
@@ -780,9 +782,10 @@ export function CapsuleStudioStage({
 
         {/* 带滑动药丸指示器的 4 态预览切换 */}
         <div
+          ref={previewGlide}
           role="tablist"
           aria-label="胶囊预览状态"
-          className="inline-flex h-[30px] items-center gap-0.5 rounded-full border border-jn-mint-2 bg-jn-surface p-[3px]"
+          className="relative inline-flex h-[30px] items-center gap-0.5 rounded-full border border-jn-mint-2 bg-jn-surface p-[3px]"
         >
           {(
             [
@@ -801,7 +804,7 @@ export function CapsuleStudioStage({
                 aria-selected={active}
                 onClick={() => onPreviewStateChange(id)}
                 className={cn(
-                  "relative h-6 cursor-pointer rounded-full px-2.5 text-[11px] font-medium transition-colors",
+                  "jn-interactive jn-no-press relative isolate h-6 cursor-pointer rounded-full px-2.5 text-[11px] font-medium transition-colors",
                   active ? "font-semibold text-jn-on-primary" : "text-jn-text-2 hover:text-jn-text",
                 )}
               >
@@ -809,10 +812,10 @@ export function CapsuleStudioStage({
                   <SlideIndicator
                     layoutId="capsule-studio-preview-tab"
                     radius={999}
-                    className="bg-jn-primary shadow-sm"
+                    className="-z-10 bg-jn-primary shadow-sm"
                   />
                 )}
-                <span className="relative z-10">{label}</span>
+                <span>{label}</span>
               </button>
             )
           })}
@@ -1082,6 +1085,7 @@ export function ClassicStudioStage({
   previewState: ClassicStudioState
   onPreviewStateChange: (next: ClassicStudioState) => void
 }) {
+  const previewGlide = useGlidePill({ selector: "button", background: "var(--jn-well)", skipActive: true })
   const reduced = useEffectiveReducedMotion()
   const scaleFactor = settings.island_scale === 85 ? 0.9 : settings.island_scale === 115 ? 1.08 : 1
   const dockWidth = settings.island_shrink_scale === 75 ? 72 : settings.island_shrink_scale === 125 ? 112 : 90
@@ -1096,9 +1100,10 @@ export function ClassicStudioStage({
         </span>
         <span className="flex-1" />
         <div
+          ref={previewGlide}
           role="tablist"
           aria-label="经典卡片预览形态"
-          className="inline-flex h-[30px] items-center gap-0.5 rounded-full border border-jn-line bg-jn-surface p-[3px]"
+          className="relative inline-flex h-[30px] items-center gap-0.5 rounded-full border border-jn-line bg-jn-surface p-[3px]"
         >
           {(
             [
@@ -1116,7 +1121,7 @@ export function ClassicStudioStage({
                 aria-selected={active}
                 onClick={() => onPreviewStateChange(id)}
                 className={cn(
-                  "relative h-6 cursor-pointer rounded-full px-2.5 text-[11px] font-medium transition-colors",
+                  "jn-interactive jn-no-press relative isolate h-6 cursor-pointer rounded-full px-2.5 text-[11px] font-medium transition-colors",
                   active ? "font-semibold text-jn-on-primary" : "text-jn-text-2 hover:text-jn-text",
                 )}
               >
@@ -1124,10 +1129,10 @@ export function ClassicStudioStage({
                   <SlideIndicator
                     layoutId="classic-studio-preview-tab"
                     radius={999}
-                    className="bg-jn-primary shadow-sm"
+                    className="-z-10 bg-jn-primary shadow-sm"
                   />
                 )}
-                <span className="relative z-10">{label}</span>
+                <span>{label}</span>
               </button>
             )
           })}

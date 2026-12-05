@@ -78,6 +78,12 @@ pub(crate) fn handover(draft: &SubDraft) -> Result<HandoverReady, String> {
             };
             handover_qoder(openapi, edition, session, draft.account.as_deref())
         }
+        SubPayload::Codearts { edition, session } => {
+            if crate::validation::isolated() {
+                return Err("隔离验收环境不执行华为云码道订阅接管验证".into());
+            }
+            handover_codearts(edition, session, draft.account.as_deref())
+        }
         SubPayload::Codex { tokens, last_refresh, email } => {
             if crate::validation::isolated() {
                 return Err("隔离验收环境不执行 Codex 订阅接管刷新".into());
@@ -144,6 +150,7 @@ pub(crate) fn commit(conn: &Connection, ready: HandoverReady, serve: bool) -> Re
             let prefix = match &credential {
                 Credential::Workbuddy { .. } => "browser-workbuddy",
                 Credential::Qoder { .. } => "browser-qoder",
+                Credential::Codearts { .. } => "browser-codearts",
                 Credential::Cli { session } if session.platform == "codex" => "browser-codex",
                 Credential::Cli { session } if session.platform == "claude" => "browser-claude",
                 _ => "browser-magpie",
@@ -222,6 +229,46 @@ impl QoderUserInfoErr {
             Self::Other(msg) => msg,
         }
     }
+}
+
+fn handover_codearts(
+    edition: &str,
+    session: &crate::codearts_browser_auth::Session,
+    draft_account: Option<&str>,
+) -> Result<HandoverReady, String> {
+    let mut active = session.clone();
+    if active.source == crate::codearts_browser_auth::SOURCE_OAUTH {
+        match crate::codearts_browser_auth::refresh_session(&active) {
+            Ok(next) => active = next,
+            Err(crate::codearts_browser_auth::RefreshErr::Permanent(msg)) => return Err(msg),
+            Err(crate::codearts_browser_auth::RefreshErr::Transient(_)) => {
+                crate::codearts_browser_auth::verify_session(&active)?;
+            }
+        }
+    } else if crate::codearts_browser_auth::verify_session(&active).is_err() {
+        active = crate::codearts_local_auth::renew_from_local(&active)?;
+        crate::codearts_browser_auth::verify_session(&active)?;
+    }
+    if active.account.is_none() && edition == "cn" {
+        if let Some(phone) = crate::codearts_browser_auth::fetch_account_phone(&active) {
+            active.account = Some(phone);
+        }
+    }
+    let account = active
+        .account
+        .clone()
+        .or_else(|| draft_account.map(str::to_string));
+    Ok(HandoverReady::Browser {
+        credential: Credential::Codearts {
+            edition: edition.to_string(),
+            session: active,
+        },
+        detection: LoginDetection {
+            found: true,
+            account,
+            ..Default::default()
+        },
+    })
 }
 
 fn qoder_http_client(openapi_base: &str) -> Result<reqwest::blocking::Client, String> {

@@ -268,6 +268,7 @@ pub fn vendor_display_name(pool_slug: &str, platform: &str, fallback_name: &str)
         "deepseek" => "DeepSeek".into(),
         "kimi" => "Kimi".into(),
         "minimax" => "MiniMax".into(),
+        "codearts" => "华为云码道 / MaaS".into(),
         "stepfun" => "StepFun".into(),
         "qwen" => "Qwen".into(),
         "openrouter" => "OpenRouter".into(),

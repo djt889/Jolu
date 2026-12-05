@@ -32,6 +32,10 @@ pub(crate) enum SubPayload {
         edition: String,
         session: crate::qoder_desktop::Session,
     },
+    Codearts {
+        edition: String,
+        session: crate::codearts_browser_auth::Session,
+    },
     ZcodeCodingPlan {
         base_url: String,
         key: String,
@@ -83,7 +87,7 @@ impl ExistingIdentities {
             )
             .unwrap_or(false);
         let Ok(mut stmt) = conn.prepare(
-            "SELECT id, platform, secret FROM connections WHERE kind='auth' AND platform IN ('codex','claude','workbuddy','qoder')",
+            "SELECT id, platform, secret FROM connections WHERE kind='auth' AND platform IN ('codex','claude','workbuddy','qoder','codearts')",
         ) else {
             return Self { api_keys, auths, has_zcode_native };
         };
@@ -194,6 +198,11 @@ impl ExistingIdentities {
                         && stored.primary == uid
                 })
             }
+            SubPayload::Codearts { edition, session } => self.auths.iter().any(|stored| {
+                stored.platform == "codearts"
+                    && stored.edition.as_deref() == Some(edition.as_str())
+                    && stored.primary == session.account_id
+            }),
         }
     }
 }
@@ -333,6 +342,14 @@ pub(crate) fn parse_plugin_auth_value(
                     }),
                 }
             }
+            "codearts" => match parse_codearts_plugin(val, reference, from, now_ms) {
+                Ok(draft) => drafts.push(draft),
+                Err(reason) => skipped.push(SkippedItem {
+                    source: "magpie",
+                    name: label,
+                    reason,
+                }),
+            },
             "croli" => skipped.push(SkippedItem {
                 source: "magpie",
                 name: label,
@@ -614,6 +631,114 @@ fn parse_qoder_plugin(
                 account,
                 user_id: uid,
                 machine_id,
+            },
+        },
+    })
+}
+
+fn parse_codearts_plugin(
+    val: &Value,
+    reference: String,
+    from: &str,
+    _now_ms: i64,
+) -> Result<SubDraft, String> {
+    use crate::codearts_browser_auth::{
+        display_name_of, edition_from_station_str, jwk_to_pkcs8_b64, parse_expiry_ms,
+        profile_from_refresh_token, sha256_hex, Session, SOURCE_DESKTOP, SOURCE_IDE, SOURCE_OAUTH,
+    };
+    let access_raw = val
+        .get("access")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("CodeArts 插件条目缺少 access 凭据")?;
+    let cred: Value = serde_json::from_str(access_raw)
+        .map_err(|_| "CodeArts 插件凭据 JSON 无法解析".to_string())?;
+    let ak = text(&cred, "access_key_id").ok_or("CodeArts 凭据缺少 access_key_id")?;
+    let sk = text(&cred, "secret_access_key").ok_or("CodeArts 凭据缺少 secret_access_key")?;
+    let st = text(&cred, "security_token").ok_or("CodeArts 凭据缺少 security_token")?;
+    let raw_station = text(&cred, "station").unwrap_or_default();
+    let edition = edition_from_station_str(&raw_station)
+        .ok_or_else(|| format!("不支持的 CodeArts 站点：{raw_station}"))?
+        .to_string();
+    let raw_source = text(&cred, "source").unwrap_or_else(|| SOURCE_OAUTH.to_string());
+    let is_local = raw_source == SOURCE_IDE || raw_source == SOURCE_DESKTOP;
+    let source = if is_local { raw_source } else { SOURCE_OAUTH.to_string() };
+
+    let refresh_token = if is_local {
+        None
+    } else {
+        text(&cred, "refresh_token").or_else(|| text(val, "refresh"))
+    };
+    let code_verifier = if is_local { None } else { text(&cred, "code_verifier") };
+    let dpop_pkcs8_b64 = if is_local {
+        None
+    } else {
+        match cred.get("dpop_private_key_jwk") {
+            Some(jwk) if jwk.is_object() => Some(jwk_to_pkcs8_b64(jwk)?),
+            _ => None,
+        }
+    };
+    if !is_local && (refresh_token.is_none() || code_verifier.is_none() || dpop_pkcs8_b64.is_none()) {
+        return Err("CodeArts OAuth 凭据缺少续期参数（refresh_token / code_verifier / DPoP 密钥），请在 Jolu 重新授权".into());
+    }
+    let expires_raw = cred.get("expires_at").and_then(Value::as_str).map(str::to_string).or_else(|| {
+        val.get("expires").and_then(Value::as_i64).map(|n| n.to_string())
+    });
+    let expires_at_ms = parse_expiry_ms(expires_raw.as_deref());
+    let profile = refresh_token.as_deref().and_then(profile_from_refresh_token);
+    let domain_id = text(&cred, "domain_id")
+        .or_else(|| profile.as_ref().and_then(|p| text(p, "domain_id").or_else(|| text(p, "account_id"))));
+    let user_id = text(&cred, "user_id")
+        .or_else(|| profile.as_ref().and_then(|p| text(p, "principal_id").or_else(|| text(p, "user_id"))));
+    let account_id = if is_local {
+        domain_id.clone().or_else(|| text(val, "accountId"))
+    } else {
+        text(val, "accountId")
+            .or_else(|| profile.as_ref().and_then(|p| text(p, "principal_urn").or_else(|| text(p, "account_name"))))
+            .or_else(|| domain_id.clone())
+    }
+    .unwrap_or_else(|| sha256_hex(ak.as_bytes())[..24].to_string());
+    let session_id = text(&cred, "session_id")
+        .unwrap_or_else(|| sha256_hex(account_id.as_bytes())[..32].to_string());
+    let phone = text(&cred, "user_phone");
+    let uname = text(&cred, "user_name");
+    let p_user = profile.as_ref().and_then(|p| text(p, "user_name"));
+    let p_acct = profile.as_ref().and_then(|p| text(p, "account_name"));
+    let account = display_name_of(&[phone.as_deref(), uname.as_deref(), p_user.as_deref(), p_acct.as_deref()]);
+    let display_edition = if edition == "global" { "国际版" } else { "国内版" };
+    let name = format_draft_name(&format!("华为云码道 {display_edition}"), account.as_deref(), None);
+    let key_masked = mask_secret(refresh_token.as_deref().unwrap_or(&ak));
+
+    Ok(SubDraft {
+        reference,
+        from: from.to_string(),
+        name,
+        kind: "auth",
+        platform: "codearts",
+        edition: Some(edition.clone()),
+        base_url: String::new(),
+        protocol: "openai",
+        account: account.clone(),
+        key_masked,
+        handover_warning: Some(if is_local { HANDOVER_WARNING_SESSION } else { HANDOVER_WARNING_ROTATING }),
+        payload: SubPayload::Codearts {
+            edition: edition.clone(),
+            session: Session {
+                edition,
+                access_key_id: ak,
+                secret_access_key: sk,
+                security_token: st,
+                expires_at_ms,
+                refresh_token,
+                code_verifier,
+                dpop_pkcs8_b64,
+                session_id,
+                account_id,
+                domain_id,
+                user_id,
+                account,
+                source,
             },
         },
     })
@@ -917,5 +1042,49 @@ mod tests {
         assert!(plugin_drafts.iter().any(|d| d.platform == "zcode" && d.kind == "auth" && d.handover_warning.is_none() && d.account.as_deref() == Some("zc@example.com")));
         // desktop, custom SSO domain, qoder pat, qoder enterprise, start-plan-only, trae -> 6 skipped
         assert_eq!(plugin_skipped.len(), 6);
+    }
+
+    #[test]
+    fn parses_codearts_oauth_and_local_plugin_entries() {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        let g_x = URL_SAFE_NO_PAD.encode(
+            [0x6b,0x17,0xd1,0xf2,0xe1,0x2c,0x42,0x47,0xf8,0xbc,0xe6,0xe5,0x63,0xa4,0x40,0xf2,
+             0x77,0x03,0x7d,0x81,0x2d,0xeb,0x33,0xa0,0xf4,0xa1,0x39,0x45,0xd8,0x98,0xc2,0x96]
+        );
+        let g_y = URL_SAFE_NO_PAD.encode(
+            [0x4f,0xe3,0x42,0xe2,0xfe,0x1a,0x7f,0x9b,0x8e,0xe7,0xeb,0x4a,0x7c,0x0f,0x9e,0x16,
+             0x2b,0xce,0x33,0x57,0x6b,0x31,0x5e,0xce,0xcb,0xb6,0x40,0x68,0x37,0xbf,0x51,0xf5]
+        );
+        let mut d_one = [0u8; 32];
+        d_one[31] = 1;
+        let oauth_access = json!({
+            "access_key_id": "AK_OAUTH",
+            "secret_access_key": "SK_OAUTH",
+            "security_token": "ST_OAUTH",
+            "expires_at": "2027-01-01T00:00:00Z",
+            "refresh_token": "rt-codearts-1234",
+            "code_verifier": "verifier-abc",
+            "dpop_private_key_jwk": { "kty": "EC", "crv": "P-256", "x": g_x, "y": g_y, "d": URL_SAFE_NO_PAD.encode(d_one) },
+            "user_phone": "138****8000"
+        }).to_string();
+        let ide_access = json!({
+            "access_key_id": "AK_IDE",
+            "secret_access_key": "SK_IDE",
+            "security_token": "ST_IDE",
+            "domain_id": "dom-intl-1",
+            "station": "international",
+            "source": "codearts-agent-ide"
+        }).to_string();
+        let plugins = json!({
+            "codearts": { "type": "oauth", "access": oauth_access, "accountId": "iam::dom:user:u1" },
+            "codearts#intl": { "type": "oauth", "access": ide_access, "accountId": "dom-intl-1" }
+        });
+        let mut drafts = Vec::new();
+        let mut skipped = Vec::new();
+        parse_plugin_auth_value(plugins.as_object().unwrap(), "magpie-sub:default", "Magpie", &mut drafts, &mut skipped);
+        assert!(skipped.is_empty());
+        assert_eq!(drafts.len(), 2);
+        assert!(drafts.iter().any(|d| d.platform == "codearts" && d.edition.as_deref() == Some("cn") && d.account.as_deref() == Some("138****8000")));
+        assert!(drafts.iter().any(|d| d.platform == "codearts" && d.edition.as_deref() == Some("global") && matches!(&d.payload, SubPayload::Codearts { session, .. } if session.source == "codearts-agent-ide")));
     }
 }

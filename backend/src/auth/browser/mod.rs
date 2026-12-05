@@ -2,6 +2,8 @@
 
 pub(crate) mod callback_page;
 pub(crate) mod cli;
+pub(crate) mod codearts;
+pub(crate) mod codearts_local;
 pub(crate) mod croli;
 pub(crate) mod croli_device;
 pub(crate) mod grok;
@@ -33,11 +35,12 @@ pub(crate) enum Credential {
     Croli { session: crate::croli_browser_auth::Session },
     Mimo { session: crate::mimo_browser_auth::Session },
     Minimax { edition: String, session: crate::minimax_browser_auth::Session },
+    Codearts { edition: String, session: crate::codearts_browser_auth::Session },
     Cli { session: crate::cli_browser_auth::Session },
 }
 impl Credential {
-    pub(crate) fn platform(&self) -> &str { match self { Self::Workbuddy { .. } => "workbuddy", Self::Qoder { .. } => "qoder",Self::Trae{..}=>"trae",Self::Grok{..}=>"grok",Self::Zcode{..}=>"zcode",Self::Croli{..}=>"croli",Self::Mimo{..}=>"mimo",Self::Minimax{..}=>"minimax",Self::Cli{session}=>&session.platform } }
-    pub(crate) fn edition(&self)->Option<&str> {match self {Self::Workbuddy{edition,..}|Self::Qoder{edition,..}|Self::Trae{edition,..}|Self::Minimax{edition,..}=>Some(edition),Self::Zcode{session}=>Some(session.family()),_=>None}}
+    pub(crate) fn platform(&self) -> &str { match self { Self::Workbuddy { .. } => "workbuddy", Self::Qoder { .. } => "qoder",Self::Trae{..}=>"trae",Self::Grok{..}=>"grok",Self::Zcode{..}=>"zcode",Self::Croli{..}=>"croli",Self::Mimo{..}=>"mimo",Self::Minimax{..}=>"minimax",Self::Codearts{..}=>"codearts",Self::Cli{session}=>&session.platform } }
+    pub(crate) fn edition(&self)->Option<&str> {match self {Self::Workbuddy{edition,..}|Self::Qoder{edition,..}|Self::Trae{edition,..}|Self::Minimax{edition,..}|Self::Codearts{edition,..}=>Some(edition),Self::Zcode{session}=>Some(session.family()),_=>None}}
     pub(crate) fn identity(&self) -> Option<(&str, Option<&str>)> {
         match self {
             Self::Workbuddy { session, .. } => Some((session.user_id.as_str(), session.enterprise_id.as_deref())),
@@ -48,6 +51,7 @@ impl Credential {
             Self::Croli { session } => Some((session.user_id.as_str(), None)),
             Self::Mimo { session } => Some((session.user_id.as_str(), None)),
             Self::Minimax { session, .. } => Some((session.user_id.as_str(), None)),
+            Self::Codearts { session, .. } => Some((session.account_id.as_str(), None)),
             Self::Cli { session } if session.platform == "claude" => session.credentials.pointer("/oauthAccount/accountUuid").and_then(serde_json::Value::as_str)
                 .map(|id| (id, session.credentials.pointer("/oauthAccount/organizationUuid").and_then(serde_json::Value::as_str)))
                 .or_else(|| session.account.as_deref().map(|id| (id,None))),
@@ -65,6 +69,7 @@ impl Credential {
             Self::Croli { session } => session.account.as_deref(),
             Self::Mimo { session } => session.account.as_deref(),
             Self::Minimax { session, .. } => session.account.as_deref(),
+            Self::Codearts { session, .. } => session.account.as_deref(),
             Self::Cli { session } => session.account.as_deref(),
         };
         account.and_then(safe_account)
@@ -93,6 +98,7 @@ impl Credential {
             Self::Croli { session } => { crate::croli_quota::fetch_models_for_session(session)?; true },
             Self::Mimo { session } => { crate::mimo_browser_auth::verify_session(session)?; true },
             Self::Minimax { edition, session } => { crate::minimax_browser_auth::verify_session(edition, session)?; true },
+            Self::Codearts { session, .. } => { crate::codearts_browser_auth::verify_session(session)?; true },
             _ => false,
         };
         let state = self.query();
@@ -120,6 +126,7 @@ impl Credential {
             Self::Croli{session}=>crate::croli_quota::authorized_quota(session),
             Self::Mimo{session}=>crate::mimo_quota::authorized_quota(session),
             Self::Minimax{edition,session}=>crate::minimax_quota::authorized_quota(edition,session),
+            Self::Codearts{edition,session}=>crate::codearts_quota::authorized_quota(edition,session),
             Self::Cli{session}=>crate::cli_browser_auth::query(session),
         }
     }
@@ -270,13 +277,34 @@ pub(crate) fn save_croli_imported(
     Ok((saved_id, created_new))
 }
 
+/// 保存从本机 CodeArts Desktop / Agent IDE 只读导入的凭据（按 account_id 去重并立刻写入模型清单）。
+pub(crate) fn save_codearts_imported(
+    conn: &Connection,
+    session: crate::codearts_browser_auth::Session,
+    detection: &LoginDetection,
+    models: &[String],
+    serve: bool,
+) -> Result<(String, bool), String> {
+    let edition = session.edition.clone();
+    let (saved_id, created_new, _) = save_imported_browser(
+        conn,
+        "browser-codearts",
+        Credential::Codearts { edition, session },
+        detection,
+        "本机导入",
+        models,
+        serve,
+    )?;
+    Ok((saved_id, created_new))
+}
+
 fn supported(platform: &str, edition: &str) -> bool {
     // zcode 的 "default" 兼容不带版本的前端调用（按 BigModel 处理）；"bigmodel" / "zai"
     // 是双账号家族（providerCatalog 的 ZCode 国内版 / 国际版），begin_family 已归一化。
     matches!(
         (platform, edition),
         ("workbuddy", "cn" | "ai")
-            | ("qoder" | "trae" | "minimax", "cn" | "global")
+            | ("qoder" | "trae" | "minimax" | "codearts", "cn" | "global")
             | ("claude" | "codex" | "gemini" | "grok" | "opencode" | "croli" | "mimo", "default")
             | ("zcode", "default" | "bigmodel" | "zai")
     )
@@ -343,6 +371,7 @@ fn ready(attempt: &Shared, credential: Credential, state: QuotaState) {
                 Credential::Croli { session } => crate::croli_quota::display_account_for(&session.user_id, session.account.as_deref()),
                 Credential::Mimo { session } => session.account.clone(),
                 Credential::Minimax { session, .. } => session.account.clone(),
+                Credential::Codearts { session, .. } => session.account.clone(),
                 _ => return,
             };
             (None, account, Some(format!("账号身份已验证；额度查询：{reason}")))
@@ -372,6 +401,7 @@ enum PendingLogin {
     Croli(crate::croli_browser_auth::Pending),
     Mimo(crate::mimo_browser_auth::Pending),
     Minimax(crate::minimax_browser_auth::Pending),
+    Codearts(crate::codearts_browser_auth::Pending),
     Cli(crate::cli_browser_auth::Pending),
 }
 impl PendingLogin {
@@ -392,13 +422,14 @@ impl PendingLogin {
             "croli"=>crate::croli_browser_auth::begin().map(Self::Croli),
             "mimo"=>crate::mimo_browser_auth::begin().map(Self::Mimo),
             "minimax"=>crate::minimax_browser_auth::begin(edition).map(Self::Minimax),
+            "codearts"=>crate::codearts_browser_auth::begin(edition).map(Self::Codearts),
             "claude"|"codex"|"gemini"|"opencode"=>crate::cli_browser_auth::begin(platform).map(Self::Cli),
             _=>Err("该供应商没有可用的浏览器登录协议".into()),
         }
     }
     fn login_url(&self)->Option<&str>{match self {
         Self::Qoder{login_url,..}=>Some(login_url),Self::Workbuddy{pending,..}=>Some(&pending.login_url),Self::Trae{pending,..}=>Some(&pending.login_url),
-        Self::Grok(p)=>Some(&p.login_url),Self::Zcode(p)=>Some(&p.login_url),Self::Croli(p)=>Some(&p.login_url),Self::Mimo(p)=>Some(&p.login_url),Self::Minimax(p)=>Some(&p.login_url),Self::Cli(_)=>None,
+        Self::Grok(p)=>Some(&p.login_url),Self::Zcode(p)=>Some(&p.login_url),Self::Croli(p)=>Some(&p.login_url),Self::Mimo(p)=>Some(&p.login_url),Self::Minimax(p)=>Some(&p.login_url),Self::Codearts(p)=>Some(&p.login_url),Self::Cli(_)=>None,
     }}
     fn user_code(&self)->Option<&str>{match self {Self::Grok(p)=>p.user_code.as_deref(),Self::Zcode(p)=>p.user_code.as_deref(),Self::Minimax(p)=>Some(&p.user_code),_=>None}}
     fn poll(&mut self)->Result<Option<Credential>,String>{match self {
@@ -410,6 +441,7 @@ impl PendingLogin {
         Self::Croli(p)=>Ok(crate::croli_browser_auth::poll(p)?.map(|session|Credential::Croli{session})),
         Self::Mimo(p)=>Ok(crate::mimo_browser_auth::poll(p)?.map(|session|Credential::Mimo{session})),
         Self::Minimax(p)=>Ok(crate::minimax_browser_auth::poll(p)?.map(|session|Credential::Minimax{edition:p.edition.clone(),session})),
+        Self::Codearts(p)=>Ok(crate::codearts_browser_auth::poll(p)?.map(|session|Credential::Codearts{edition:p.edition.clone(),session})),
         Self::Cli(p)=>Ok(p.poll()?.map(|session|Credential::Cli{session})),
     }}
 }
@@ -785,7 +817,7 @@ mod tests {
         for platform in ["claude","codex","gemini","grok","opencode","croli","mimo"] {assert!(supported(platform,"default"));assert!(!supported(platform,"cn"));}
         // ZCode 的 default 兼容旧调用（按 BigModel），bigmodel / zai 是双账号家族
         assert!(supported("zcode","default"));assert!(supported("zcode","bigmodel"));assert!(supported("zcode","zai"));assert!(!supported("zcode","cn"));
-        for platform in ["qoder","trae","minimax"] {assert!(supported(platform,"cn"));assert!(supported(platform,"global"));assert!(!supported(platform,"ai"));}
+        for platform in ["qoder","trae","minimax","codearts"] {assert!(supported(platform,"cn"));assert!(supported(platform,"global"));assert!(!supported(platform,"ai"));}
         assert!(!supported("custom","default"));
     }
     #[test]

@@ -1,4 +1,14 @@
 import type { PlatformId } from "@/types"
+import { customPresetProviderId } from "./connectionIdentity.ts"
+export {
+  connectionDisplayIdentity,
+  connectionDisplayLabel,
+  connectionLogoId,
+  connectionOptionTitle,
+  customPresetProviderId,
+  type ConnectionDisplayIdentity,
+  type ConnectionLabelInput,
+} from "./connectionIdentity.ts"
 
 /**
  * 供应商页的平台目录（Jolu.pen 模块 B 画板 05 / 29）。
@@ -11,7 +21,7 @@ import type { PlatformId } from "@/types"
 export type ModeState = "ready" | "pending" | "none"
 export type QuotaSupportKind = "key-plan" | "extras-aksk" | "extras-session" | "balance" | "console-only"
 export type QuotaExtrasKind = "volcengine" | "tencent" | "stepfun"
-export type ProviderId = PlatformId | "workbuddy-ai" | "trae-cn" | "qoder-cn" | "zcode-bigmodel" | "minimax-global" | "volcengine" | "xiaomi" | "baidu-qianfan" | "tencent-cloud" | "huaweicloud" | "modelscope" | "deepseek" | "kimi" | "minimax" | "stepfun" | "qwen" | "openrouter" | "together" | "fireworks" | "siliconflow" | "groq" | "ollama" | "lmstudio"
+export type ProviderId = PlatformId | "workbuddy-ai" | "trae-cn" | "qoder-cn" | "zcode-bigmodel" | "minimax-global" | "codearts-global" | "volcengine" | "xiaomi" | "baidu-qianfan" | "tencent-cloud" | "huaweicloud" | "modelscope" | "deepseek" | "kimi" | "minimax" | "stepfun" | "qwen" | "openrouter" | "together" | "fireworks" | "siliconflow" | "groq" | "ollama" | "lmstudio"
 
 export interface BaseUrlChoice {
   label: string
@@ -35,6 +45,10 @@ export interface ProviderEntry {
   apiKey: ModeState
   /** 搜索别名（如 doubao / ark / mimo / bailian） */
   keywords?: readonly string[]
+  /** 地域/子域通配域名（如 `ark.*.volces.com`），供自定义连接自动反查品牌图标 */
+  hostPatterns?: readonly string[]
+  /** 历史兼容旧域名（如 `api.minimax.chat`），供旧配置自动反查品牌图标 */
+  legacyHosts?: readonly string[]
   /** API Key 方式的 Base URL：预填值；locked 表示服务限定地址，不开放编辑 */
   baseUrl?: { value: string; locked: boolean }
   baseUrlChoices?: readonly BaseUrlChoice[]
@@ -162,6 +176,13 @@ export const HUAWEICLOUD_PLAN_MODELS: readonly string[] = [
   "deepseek-v4-flash",
 ]
 
+const HUAWEICLOUD_BASE_URL_CHOICES: readonly BaseUrlChoice[] = [
+  { label: "Token Plan · OpenAI 兼容", value: "https://api.modelarts-maas.com/plan/v2", protocol: "openai", presetModels: HUAWEICLOUD_PLAN_MODELS, quotaSupport: "console-only" },
+  { label: "Token Plan · Anthropic 兼容", value: "https://api.modelarts-maas.com/plan/anthropic", protocol: "anthropic", presetModels: HUAWEICLOUD_PLAN_MODELS, quotaSupport: "console-only" },
+  { label: "按量付费 · OpenAI 兼容", value: "https://api.modelarts-maas.com/openai/v1", protocol: "openai" },
+  { label: "按量付费 · Anthropic 兼容", value: "https://api.modelarts-maas.com/anthropic", protocol: "anthropic" },
+]
+
 export const PROVIDERS: readonly ProviderEntry[] = [
   // 自定义供应商（D-11）：只有 API Key 方式，协议与地址由用户填写，不预填 Base URL
   { id: "custom", platformId: "custom", name: "自定义供应商", access: "名称 / Base URL / API Key", subscription: "none", apiKey: "ready" },
@@ -196,6 +217,7 @@ export const PROVIDERS: readonly ProviderEntry[] = [
    */
   { id: "volcengine", platformId: "custom", name: "豆包（火山方舟）", access: "Coding / Agent Plan / 按量 API Key", subscription: "none", apiKey: "ready",
     keywords: ["doubao", "ark", "volces", "字节", "火山引擎"],
+    hostPatterns: ["ark.*.volces.com"],
     baseUrl: { value: "https://ark.cn-beijing.volces.com/api/coding/v3", locked: false },
     baseUrlChoices: [
       { label: "Coding Plan · OpenAI 兼容", value: "https://ark.cn-beijing.volces.com/api/coding/v3", protocol: "openai", presetModels: VOLCENGINE_PLAN_MODELS, noRemoteModels: true, quotaSupport: "extras-aksk" },
@@ -206,6 +228,7 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     ] },
   { id: "xiaomi", platformId: "mimo", name: "小米 MiMo", access: "小米账号登录 / Token Plan / 按量", subscription: "ready", apiKey: "ready",
     keywords: ["mimo", "xiaomimimo", "token-plan", "小米账号"],
+    hostPatterns: ["*.xiaomimimo.com"],
     baseUrl: { value: "https://token-plan-cn.xiaomimimo.com/v1", locked: false },
     baseUrlChoices: [
       { label: "Token Plan 国内 · OpenAI 兼容", value: "https://token-plan-cn.xiaomimimo.com/v1", protocol: "openai", quotaSupport: "key-plan" },
@@ -241,15 +264,14 @@ export const PROVIDERS: readonly ProviderEntry[] = [
       { label: "企业套餐 国际 · OpenAI 兼容", value: "https://tokenhub-intl.tencentmaas.com/plan/v3", protocol: "openai", presetModels: TENCENT_ENTERPRISE_INTL_PLAN_MODELS, noRemoteModels: true, quotaSupport: "extras-aksk" },
       { label: "企业套餐 国际 · Anthropic 兼容", value: "https://tokenhub-intl.tencentmaas.com/plan/anthropic", protocol: "anthropic", presetModels: TENCENT_ENTERPRISE_INTL_PLAN_MODELS, noRemoteModels: true, quotaSupport: "extras-aksk" },
     ] },
-  { id: "huaweicloud", platformId: "custom", name: "华为云 MaaS", access: "Token Plan / 按量 API Key", subscription: "none", apiKey: "ready",
-    keywords: ["huawei", "modelarts", "maas", "贵阳"],
+  { id: "codearts", platformId: "codearts", edition: "cn", name: "华为云码道 国内版", access: "华为云 OAuth / MaaS API Key", subscription: "ready", apiKey: "ready",
+    keywords: ["huawei", "huaweicloud", "modelarts", "maas", "贵阳", "codearts", "码道", "华为", "agent", "pangu", "盘古", "签到"],
     baseUrl: { value: "https://api.modelarts-maas.com/plan/v2", locked: false },
-    baseUrlChoices: [
-      { label: "Token Plan · OpenAI 兼容", value: "https://api.modelarts-maas.com/plan/v2", protocol: "openai", presetModels: HUAWEICLOUD_PLAN_MODELS, quotaSupport: "console-only" },
-      { label: "Token Plan · Anthropic 兼容", value: "https://api.modelarts-maas.com/plan/anthropic", protocol: "anthropic", presetModels: HUAWEICLOUD_PLAN_MODELS, quotaSupport: "console-only" },
-      { label: "按量付费 · OpenAI 兼容", value: "https://api.modelarts-maas.com/openai/v1", protocol: "openai" },
-      { label: "按量付费 · Anthropic 兼容", value: "https://api.modelarts-maas.com/anthropic", protocol: "anthropic" },
-    ] },
+    baseUrlChoices: HUAWEICLOUD_BASE_URL_CHOICES },
+  { id: "codearts-global", platformId: "codearts", edition: "global", name: "华为云码道 国际版", access: "华为云国际站 OAuth / MaaS API Key", subscription: "ready", apiKey: "ready",
+    keywords: ["huawei", "huaweicloud", "modelarts", "maas", "codearts", "码道", "华为", "agent", "international", "global"],
+    baseUrl: { value: "https://api.modelarts-maas.com/plan/v2", locked: false },
+    baseUrlChoices: HUAWEICLOUD_BASE_URL_CHOICES },
   { id: "modelscope", platformId: "custom", name: "魔搭（ModelScope）", access: "API-Inference Token", subscription: "none", apiKey: "ready",
     keywords: ["modelscope", "魔搭", "moda"],
     baseUrl: { value: "https://api-inference.modelscope.cn/v1", locked: false } },
@@ -274,6 +296,7 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     ] },
   { id: "minimax", platformId: "minimax", edition: "cn", name: "MiniMax 国内版", access: "MiniMax Code 账号 / Coding Plan", subscription: "ready", apiKey: "ready",
     keywords: ["minimaxi", "coding-plan", "minimax-code", "签到"],
+    legacyHosts: ["api.minimax.cn", "api.minimax.chat"],
     baseUrl: { value: "https://api.minimaxi.com/v1", locked: false },
     baseUrlChoices: [
       { label: "国内（含 Coding Plan）· OpenAI 兼容", value: "https://api.minimaxi.com/v1", protocol: "openai", quotaSupport: "key-plan" },
@@ -299,6 +322,7 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     ] },
   { id: "qwen", platformId: "custom", name: "Qwen（通义千问）", access: "百炼 / 千问 Token Plan / 按量", subscription: "none", apiKey: "ready",
     keywords: ["bailian", "dashscope", "通义", "百炼", "千问", "alibaba"],
+    hostPatterns: ["token-plan.*.maas.aliyuncs.com"],
     baseUrl: { value: "https://dashscope.aliyuncs.com/compatible-mode/v1", locked: false },
     baseUrlChoices: [
       { label: "百炼 国内按量 · OpenAI 兼容", value: "https://dashscope.aliyuncs.com/compatible-mode/v1", protocol: "openai" },
@@ -350,6 +374,7 @@ const PLATFORM_NAMES: Record<string, string> = {
   workbuddy: "WorkBuddy",
   trae: "Trae",
   minimax: "MiniMax",
+  codearts: "华为云码道 / MaaS",
   // 预设库（DeepSeek、Kimi…）都映射到 custom，汇总行只能给平台级名称
   custom: "自定义供应商",
 }
@@ -400,7 +425,7 @@ export function usagePlatformOptions(): { value: string; label: string }[] {
   return ids.map((value) => ({ value, label: providerName(value) }))
 }
 
-interface ProviderConnection {
+export interface ProviderConnection {
   id?: string
   platformId: string
   edition?: string | null
@@ -425,6 +450,13 @@ export function connectionProviderId(connection: ProviderConnection): ProviderId
     }
     if (connection.baseUrl?.toLowerCase().includes("api.minimax.io")) return "minimax-global"
     if (connection.baseUrl?.toLowerCase().includes("api.minimaxi.com")) return "minimax"
+    return null
+  }
+  if (platformId === "codearts") {
+    if (connection.edition) {
+      return PROVIDERS.find((entry) => entry.platformId === "codearts" && entry.edition === connection.edition)?.id ?? null
+    }
+    if (connection.baseUrl?.trim()) return "codearts"
     return null
   }
   if (!["qoder", "workbuddy", "trae"].includes(platformId)) {
@@ -507,64 +539,6 @@ export function quotaExtrasKindForUrl(baseUrl?: string | null): QuotaExtrasKind 
   } catch {
     return null
   }
-}
-
-const LEGACY_LOGO_URLS: Readonly<Record<string, ProviderId>> = {
-  "https://api.minimax.chat/v1": "minimax",
-  "https://api.minimax.cn/v1": "minimax",
-}
-
-/**
- * `custom` 连接按服务地址反查厂商预设：先匹配精确预设档位 URL，再匹配官方已知域名（如火山其他地域），
- * 自建中转或未知地址保持 `"custom"`。仅用于连接卡片分组、品牌图标与名称展示，不参与后端能力推断。
- */
-export function customPresetProviderId(baseUrl?: string | null): ProviderId {
-  if (!baseUrl?.trim()) return "custom"
-  const target = normalizeBaseUrl(baseUrl)
-  const hit = PROVIDERS.find((entry) => {
-    if (entry.baseUrl && normalizeBaseUrl(entry.baseUrl.value) === target) return true
-    return entry.baseUrlChoices?.some((choice) => normalizeBaseUrl(choice.value) === target) ?? false
-  })
-  if (hit) return hit.id
-  const legacy = LEGACY_LOGO_URLS[target]
-  if (legacy) return legacy
-  try {
-    const host = new URL(baseUrl.trim()).hostname.toLowerCase()
-    if (host.startsWith("ark.") && host.endsWith(".volces.com")) return "volcengine"
-    if (host.endsWith(".xiaomimimo.com")) return "xiaomi"
-    if (host === "qianfan.baidubce.com") return "baidu-qianfan"
-    if (host === "api.lkeap.cloud.tencent.com" || host === "tokenhub.tencentmaas.com" || host === "tokenhub-intl.tencentmaas.com") return "tencent-cloud"
-    if (host === "api.modelarts-maas.com") return "huaweicloud"
-    if (host === "api-inference.modelscope.cn") return "modelscope"
-    if (host === "api.deepseek.com") return "deepseek"
-    if (host === "api.moonshot.cn" || host === "api.moonshot.ai" || host === "api.kimi.com" || host === "api.kimi.ai") return "kimi"
-    if (host === "api.minimaxi.com" || host === "api.minimax.cn" || host === "api.minimax.chat") return "minimax"
-    if (host === "api.minimax.io") return "minimax-global"
-    if (host === "api.stepfun.com" || host === "api.stepfun.ai") return "stepfun"
-    if (
-      host === "dashscope.aliyuncs.com" ||
-      host === "dashscope-intl.aliyuncs.com" ||
-      (host.startsWith("token-plan.") && host.endsWith(".maas.aliyuncs.com")) ||
-      host === "token-plan.maas.qianwenaiapi.com"
-    ) {
-      return "qwen"
-    }
-    if (host === "openrouter.ai") return "openrouter"
-    if (host === "api.together.xyz") return "together"
-    if (host === "api.fireworks.ai") return "fireworks"
-    if (host === "api.siliconflow.cn" || host === "api.siliconflow.com") return "siliconflow"
-    if (host === "api.groq.com") return "groq"
-  } catch {
-    // 非法 URL 保持 custom
-  }
-  return "custom"
-}
-
-export function connectionLogoId(connection: ProviderConnection): ProviderId {
-  if (connection.platformId === "custom" && connection.baseUrl) {
-    return customPresetProviderId(connection.baseUrl)
-  }
-  return connection.platformId as PlatformId
 }
 
 /** 至少一种方式已实现，卡片上的「连接」按钮才可用 */
@@ -721,7 +695,7 @@ export const OPENCODE_SERVICES = [
   {id:"openai-compatible",label:"自定义 OpenAI 兼容服务",mode:"apiKey",baseUrl:"",locked:false},
 ] as const
 
-const CHECKIN_PLATFORMS = new Set<PlatformId>(["minimax", "qoder", "trae", "workbuddy", "zcode"])
+const CHECKIN_PLATFORMS = new Set<PlatformId>(["codearts", "minimax", "qoder", "trae", "workbuddy", "zcode"])
 const LOCAL_PROVIDER_IDS = new Set<ProviderId>(["ollama", "lmstudio"])
 
 const EDITION_SHORT_LABELS: Readonly<Partial<Record<ProviderId, string>>> = {
@@ -729,6 +703,8 @@ const EDITION_SHORT_LABELS: Readonly<Partial<Record<ProviderId, string>>> = {
   zcode: "国际版",
   minimax: "国内版",
   "minimax-global": "国际版",
+  codearts: "国内版",
+  "codearts-global": "国际版",
   "qoder-cn": "国内版",
   qoder: "国际版",
   "trae-cn": "国内版",
@@ -748,7 +724,7 @@ const DIRECTORY_ORDER: readonly string[] = [
   "qwen",
   "tencent-cloud",
   "baidu-qianfan",
-  "huaweicloud",
+  "codearts",
   "stepfun",
   "zcode",
   "gemini",

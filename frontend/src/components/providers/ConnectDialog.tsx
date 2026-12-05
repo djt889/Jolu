@@ -112,7 +112,8 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
   }
 
   const custom = platform === "custom"
-  const multiProtoApi = custom || platform === "zcode" || platform === "mimo" || platform === "minimax"
+  const multiProtoApi = custom || platform === "zcode" || platform === "mimo" || platform === "minimax" || platform === "codearts"
+  const presetApi = custom || platform === "mimo" || platform === "minimax" || platform === "codearts"
   const siblings = providerEditionSiblings(provider)
   const tabs = platform!=="opencode" && showsModeTabs(entry)
   const reason = singleModeReason(entry)
@@ -242,7 +243,7 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
     : Boolean(baseUrl.trim() && !urlError && secret.trim() && model.trim())
       && (platform !== "zcode" || (!fetching && !verifying && (!manualModel || verifyResult?.ok === true))))
 
-  const canPool = kind === "api" || ["claude", "codex", "gemini", "grok", "opencode", "workbuddy", "qoder", "trae", "zcode", "croli", "mimo", "minimax"].includes(platform)
+  const canPool = kind === "api" || ["claude", "codex", "gemini", "grok", "opencode", "workbuddy", "qoder", "trae", "zcode", "croli", "mimo", "minimax", "codearts"].includes(platform)
   const peerCount = actions.connections.filter((c) => {
     if (!c.serve_enabled) return false
     if (provider === "custom") return Boolean(baseUrl.trim() && c.baseUrl && c.baseUrl.replace(/\/+$/, "") === baseUrl.trim().replace(/\/+$/, ""))
@@ -373,7 +374,7 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
 
         {(siblings.length > 1 || tabs) && (
           <div className="flex flex-wrap items-center gap-2.5">
-            {siblings.length > 1 && (
+            {siblings.length > 1 && !(platform === "codearts" && mode === "apiKey") && (
               <Tabs
                 style="segment"
                 value={provider}
@@ -435,7 +436,7 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
               </>
             ) : (
               <>
-                {(custom || platform === "mimo" || platform === "minimax") && (
+                {(custom || platform === "mimo" || platform === "minimax" || platform === "codearts") && (
                   <ProtocolPicker
                     value={protocol}
                     onChange={(next) => {
@@ -595,7 +596,7 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
                   ) : (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-jn-text-3">
                       <span>
-                        {custom
+                        {presetApi
                           ? manualModel
                             ? "手填模型后即可保存，作为接口可达的依据；可切换回列表或点击「获取模型」。"
                             : choiceSkipsRemoteFetch(entry, baseUrl)
@@ -605,12 +606,12 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
                                 : "填写地址与密钥后点击「获取模型」，再从下拉框选择；模型接口不可用时改为手填模型 ID。"
                           : manualModel ? platform === "zcode" ? "模型接口不支持枚举时手动填写；验证当前模型后再保存。" : "模型接口不支持枚举时手动填写；保存时会验证地址与密钥。" : "填写地址与密钥后点击「获取模型」，再从下拉框选择；修改后需重新获取。"}
                       </span>
-                      {custom && !manualModel && models.length > 0 && (
+                      {presetApi && !manualModel && models.length > 0 && (
                         <button type="button" onClick={() => setManualModel(true)} className="font-medium text-jn-primary-ink hover:underline">
                           手动填写模型
                         </button>
                       )}
-                      {custom && manualModel && models.length > 0 && (
+                      {presetApi && manualModel && models.length > 0 && (
                         <button type="button" onClick={() => { setManualModel(false); setModel((cur) => (models.includes(cur) ? cur : "")) }} className="font-medium text-jn-primary-ink hover:underline">
                           从预设列表选择
                         </button>

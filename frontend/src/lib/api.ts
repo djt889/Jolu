@@ -468,6 +468,19 @@ export interface IslandHitRectDto {
   radii: [number, number, number, number]
 }
 
+export interface BotOrbStateDto {
+  active: boolean
+  owner_island: string | null
+}
+
+export interface BotOrbStageInfoDto {
+  work_area: { x: number; y: number; width: number; height: number }
+  window_pos: { x: number; y: number }
+  stage_size: number
+  owner_center: { x: number; y: number } | null
+  fullscreen_busy: boolean
+}
+
 /** 停靠事件带岛 id（本体为 null），各岛只处理自己的 */
 export interface DockChangedEvent {
   island: string | null
@@ -767,6 +780,17 @@ export const api = {
     invoke<void>("set_island_hit_region", { rects, interactive }),
   /** 胶囊形态通知后端展开 / 收起（替代原窗口高度 > 150px 判断首次安装引导） */
   islandSetExpanded: (expanded: boolean) => invoke<void>("island_set_expanded", { expanded }),
+  /** 拔出 / 放出独立 Bot 圆球（传桌面逻辑坐标以无感对齐鼠标） */
+  botOrbDetach: (centerX?: number | null, centerY?: number | null) =>
+    invoke<BotOrbStateDto>("bot_orb_detach", { centerX: centerX ?? null, centerY: centerY ?? null }),
+  /** 召回独立 Bot 圆球并进入 120s 热缓存 */
+  botOrbRecall: () => invoke<BotOrbStateDto>("bot_orb_recall"),
+  /** 查询当前独立 Bot 圆球是否处于离巢态 */
+  botOrbState: () => invoke<BotOrbStateDto>("bot_orb_state"),
+  /** 非阻塞移动独立 Bot 圆球舞台逻辑坐标（用于 60fps 抛投弹跳与任务栏栖息） */
+  botOrbMove: (x: number, y: number) => invoke<void>("bot_orb_move", { x, y }),
+  /** 读取独立 Bot 圆球所在显示器工作区、当前位置、主岛磁吸点与全屏防打扰状态 */
+  botOrbStageInfo: () => invoke<BotOrbStageInfoDto>("bot_orb_stage_info"),
   mainDrag: () => invoke<void>("main_drag"),
   islandTopmost: (on: boolean) => invoke<AppSettings>("island_topmost", { on }),
   setDockEnabled: (on: boolean) => invoke<AppSettings>("set_dock_enabled", { on }),

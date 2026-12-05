@@ -309,7 +309,7 @@ pub fn validate_connection_with(
     model: Option<&str>,
     remote: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
-    if !matches!(platform,"custom"|"opencode"|"ollama"|"mimo"|"minimax") {
+    if !matches!(platform,"custom"|"opencode"|"ollama"|"mimo"|"minimax"|"codearts") {
         return remote();
     }
     if kind != "api" {

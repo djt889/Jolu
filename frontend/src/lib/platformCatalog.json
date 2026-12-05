@@ -229,5 +229,17 @@
       "credits"
     ],
     "limitation": "支持国内版与国际版 MiniMax Code 设备码浏览器登录（含每日签到、M Plan 额度与积分账本），也可使用 Coding Plan（sk-cp-）或按量 API Key。"
+  },
+  {
+    "id": "codearts",
+    "name": "华为云码道 / MaaS",
+    "availability": "available",
+    "capabilities": [
+      "auth_connection",
+      "api_connection",
+      "subscription_quota",
+      "credits"
+    ],
+    "limitation": "支持国内版与国际版华为云 OAuth 登录或只读导入本机 CodeArts 客户端凭据（含每日签到与积分/免费额度），也可使用华为云 MaaS Token Plan 或按量 API Key。"
   }
 ]

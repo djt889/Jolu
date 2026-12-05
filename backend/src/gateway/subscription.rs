@@ -307,7 +307,7 @@ pub(crate) fn capability(conn: &Connection, id: &str) -> Capability {
         result.reason = "可通过 API 接入".into();
         return result;
     }
-    if matches!(platform.as_str(), "grok" | "gemini" | "workbuddy" | "zcode" | "qoder" | "trae" | "croli" | "mimo" | "minimax") {
+    if matches!(platform.as_str(), "grok" | "gemini" | "workbuddy" | "zcode" | "qoder" | "trae" | "croli" | "mimo" | "minimax" | "codearts") {
         let bound = match platform.as_str() {
             "grok" => super::adapter::grok::bound(conn,id).map(|_|()),
             "workbuddy" => super::adapter::workbuddy::bound(conn,id).map(|_|()),
@@ -319,6 +319,7 @@ pub(crate) fn capability(conn: &Connection, id: &str) -> Capability {
             "croli" => super::adapter::croli::bound(conn,id).map(|_|()),
             "mimo" => super::adapter::mimo::bound(conn,id).map(|_|()),
             "minimax" => super::adapter::minimax::bound(conn,id).map(|_|()),
+            "codearts" => super::adapter::codearts::bound(conn,id).map(|_|()),
             _ => super::adapter::gemini_subscription::bound(conn,id).map(|_|()),
         };
         match bound {
@@ -331,6 +332,7 @@ pub(crate) fn capability(conn: &Connection, id: &str) -> Capability {
                 "croli" => "支持 API 调用 · 独立网关 Key 与 P-256 设备签名直连",
                 "mimo" => "支持 API 调用 · 小米 MiMo 账号 Cookie 转发（含 Token Plan 自动回退），真实账号待验收",
                 "minimax" => "支持 API 调用 · MiniMax Code 原生 Anthropic Messages 转发，真实账号待验收",
+                "codearts" => "支持 API 调用 · 华为云码道 SDK-HMAC-SHA256 流式转发与免费权益支持",
                 _ => "支持 API 调用 · Gemini 非流式 generateContent，真实账号待验收",
             }.into(); }
             Err(reason) => { result.state = "needs_auth"; result.reason = reason; }

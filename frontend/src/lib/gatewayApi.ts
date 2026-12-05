@@ -467,7 +467,7 @@ export interface GatewayPortOutcomeDto {
 }
 
 /** 支持通过 `gateway_refresh_models` 向官方上游实时拉取模型清单的订阅平台。 */
-export const LIVE_FETCH_AUTH_PLATFORMS = new Set(["codex", "zcode", "grok", "gemini", "qoder", "trae", "workbuddy", "croli", "mimo", "minimax"])
+export const LIVE_FETCH_AUTH_PLATFORMS = new Set(["codex", "zcode", "grok", "gemini", "qoder", "trae", "workbuddy", "croli", "mimo", "minimax", "codearts"])
 
 export function canLiveFetchModels(platform: string, kind: string): boolean {
   return kind === "api" || LIVE_FETCH_AUTH_PLATFORMS.has(platform)

@@ -5,7 +5,7 @@
  * - 一级页：顶部总控条 + 经典卡片 / 胶囊灵动岛双大活体动效演示卡片 + 底部共享分身摘要条；
  * - 二级页：融合顶栏 + 顶部宽幅沉浸舞台 + 下方 Bento 调音台（胶囊 3 分段，经典极简双栏）。
  */
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { isTauri, resolveIslandLinkage, type AppSettings, type IslandLinkageDto, type IslandStyle } from "@/lib/api"
 import {
   capsuleBotAnyEnabled,
@@ -41,8 +41,8 @@ import {
   TactileToggleTile,
 } from "@/components/island/IslandSettingsControls"
 import { Icon } from "@/icons"
-import { Collapse, TactileButton } from "@/motion"
-import { Banner, Button, PageActions, Select, StatusPill, Switch, type SelectOption } from "@/ui"
+import { Collapse, SlideIndicator, TactileButton, useGlidePill } from "@/motion"
+import { Banner, Button, PageActions, Select, StatusPill, Switch, Tabs, type SelectOption } from "@/ui"
 
 type IslandRoute = "hub" | "capsule" | "classic"
 type CapsuleTab = "appearance" | "flow" | "linkage"
@@ -565,40 +565,18 @@ function CapsuleStudioView({
 
         <span className="hidden flex-1 @[820px]:block" />
 
-        {/* 顶栏三段导航 */}
-        <nav
-          role="tablist"
-          aria-label="胶囊灵动岛设置分组"
-          className="inline-flex h-10 items-center gap-1 rounded-full border border-jn-line bg-jn-surface p-1 shadow-jn-surface"
-        >
-          {(
-            [
-              ["appearance", "palette", "外观与预设"],
-              ["flow", "spark", "流向与互动"],
-              ["linkage", "navProviders", "联动与分身"],
-            ] as const
-          ).map(([id, icon, label]) => {
-            const active = tab === id
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => onSwitchTab(id)}
-                className={cn(
-                  "jn-interactive inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12.5px]",
-                  active
-                    ? "bg-jn-primary font-semibold text-jn-on-primary"
-                    : "font-medium text-jn-text-2 hover:text-jn-text",
-                )}
-              >
-                <Icon name={icon} size="sm" />
-                {label}
-              </button>
-            )
-          })}
-        </nav>
+        {/* 顶栏三段导航（复用全局 Tabs：弹簧滑动胶囊 + 悬停跟随） */}
+        <Tabs
+          value={tab}
+          onChange={onSwitchTab}
+          ariaLabel="胶囊灵动岛设置分组"
+          className="border border-jn-line"
+          items={[
+            { key: "appearance", icon: "palette", label: "外观与预设" },
+            { key: "flow", icon: "spark", label: "流向与互动" },
+            { key: "linkage", icon: "navProviders", label: "联动与分身" },
+          ]}
+        />
 
         <span className="hidden flex-1 @[820px]:block" />
 
@@ -633,6 +611,7 @@ function CapsuleStudioView({
       />
 
       {/* 下方按分段切换的模块化 Bento 调音台 */}
+      <ContentTransition identity={tab}>
       {tab === "appearance" ? (
         <div className="flex flex-col gap-3.5">
           <CapsulePresetCards
@@ -921,6 +900,7 @@ function CapsuleStudioView({
           <IslandClonesTable settings={settings} ready={ready} />
         </div>
       )}
+      </ContentTransition>
     </div>
   )
 }
@@ -1040,27 +1020,13 @@ function ClassicStudioView({
           <div className="grid grid-cols-1 gap-2.5 @[420px]:grid-cols-2">
             <div className="flex flex-col gap-2 rounded-2xl bg-jn-well p-3">
               <span className="text-xs font-semibold text-jn-text">展开卡片大小</span>
-              <div role="radiogroup" aria-label="展开卡片大小" className="grid grid-cols-3 gap-1 rounded-xl bg-jn-surface p-1">
-                {[85, 100, 115].map((val) => {
-                  const on = settings.island_scale === val
-                  return (
-                    <button
-                      key={val}
-                      type="button"
-                      role="radio"
-                      aria-checked={on}
-                      disabled={disabled || savingKey("island_scale")}
-                      onClick={() => onDisplayPatch({ island_scale: val })}
-                      className={cn(
-                        "jn-interactive tnum h-7 cursor-pointer rounded-lg font-mono text-[11.5px] font-semibold",
-                        on ? "bg-jn-primary text-jn-on-primary" : "text-jn-text-2 hover:text-jn-text",
-                      )}
-                    >
-                      {val}%
-                    </button>
-                  )
-                })}
-              </div>
+              <ScaleSegmentedBar
+                ariaLabel="展开卡片大小"
+                values={[85, 100, 115]}
+                value={settings.island_scale}
+                disabled={disabled || savingKey("island_scale")}
+                onChange={(val) => onDisplayPatch({ island_scale: val })}
+              />
             </div>
 
             <div className="flex flex-col gap-2 rounded-2xl bg-jn-well p-3">
@@ -1070,27 +1036,13 @@ function ClassicStudioView({
                   经典专属
                 </span>
               </div>
-              <div role="radiogroup" aria-label="停靠条缩小尺寸" className="grid grid-cols-3 gap-1 rounded-xl bg-jn-surface p-1">
-                {[75, 100, 125].map((val) => {
-                  const on = settings.island_shrink_scale === val
-                  return (
-                    <button
-                      key={val}
-                      type="button"
-                      role="radio"
-                      aria-checked={on}
-                      disabled={disabled || savingKey("island_shrink_scale")}
-                      onClick={() => onDisplayPatch({ island_shrink_scale: val })}
-                      className={cn(
-                        "jn-interactive tnum h-7 cursor-pointer rounded-lg font-mono text-[11.5px] font-semibold",
-                        on ? "bg-jn-primary text-jn-on-primary" : "text-jn-text-2 hover:text-jn-text",
-                      )}
-                    >
-                      {val}%
-                    </button>
-                  )
-                })}
-              </div>
+              <ScaleSegmentedBar
+                ariaLabel="停靠条缩小尺寸"
+                values={[75, 100, 125]}
+                value={settings.island_shrink_scale}
+                disabled={disabled || savingKey("island_shrink_scale")}
+                onChange={(val) => onDisplayPatch({ island_shrink_scale: val })}
+              />
             </div>
           </div>
 
@@ -1178,6 +1130,52 @@ function ClassicStudioView({
       <Collapse open={clonesOpen}>
         <IslandClonesTable settings={settings} ready={ready} />
       </Collapse>
+    </div>
+  )
+}
+
+/** 经典卡片百分比分段选择（统一 SlideIndicator 弹簧滑块 + useGlidePill 悬停跟随） */
+function ScaleSegmentedBar({
+  ariaLabel,
+  values,
+  value,
+  disabled,
+  onChange,
+}: {
+  ariaLabel: string
+  values: readonly number[]
+  value: number
+  disabled: boolean
+  onChange: (next: number) => void
+}) {
+  const groupId = useId()
+  const hoverGlide = useGlidePill({ selector: "button", background: "var(--jn-well)", skipActive: true })
+  return (
+    <div
+      ref={hoverGlide}
+      role="group"
+      aria-label={ariaLabel}
+      className="relative grid grid-cols-3 gap-1 rounded-xl bg-jn-surface p-1"
+    >
+      {values.map((val) => {
+        const on = value === val
+        return (
+          <button
+            key={val}
+            type="button"
+            aria-pressed={on}
+            disabled={disabled}
+            onClick={() => onChange(val)}
+            className={cn(
+              "jn-interactive jn-no-press tnum relative isolate h-7 cursor-pointer rounded-lg font-mono text-[11.5px] font-semibold",
+              on ? "text-jn-on-primary" : "text-jn-text-2 hover:text-jn-text",
+            )}
+          >
+            {on && <SlideIndicator layoutId={`island-scale-${groupId}`} radius={8} className="-z-10 bg-jn-primary" />}
+            {val}%
+          </button>
+        )
+      })}
     </div>
   )
 }

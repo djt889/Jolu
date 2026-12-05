@@ -39,14 +39,14 @@ test("供应商目录保留自定义与现有平台，地区版本独立展示",
     "自定义供应商", "Claude Code", "Codex", "Gemini", "Grok", "OpenCode",
     "ZCode 国内版", "ZCode 国际版",
     "Qoder CN", "Qoder", "WorkBuddy", "WorkBuddy AI",
-    "豆包（火山方舟）", "小米 MiMo", "百度千帆", "腾讯云混元 / TokenHub", "华为云 MaaS", "魔搭（ModelScope）",
+    "豆包（火山方舟）", "小米 MiMo", "百度千帆", "腾讯云混元 / TokenHub", "华为云码道 国内版", "华为云码道 国际版", "魔搭（ModelScope）",
     "DeepSeek", "Kimi（月之暗面）", "MiniMax 国内版", "MiniMax 国际版", "StepFun（阶跃星辰）", "Qwen（通义千问）",
     "OpenRouter", "Together", "Fireworks", "SiliconFlow（硅基流动）", "Groq", "Ollama", "Croli", "LM Studio（本机）",
     "Trae CN", "Trae",
   ])
-  // 预设库（P4.1 + P0 + P1）都映射到 custom 平台（小米 MiMo 与 MiniMax 已升级为独立订阅+API平台）
-  const presets = PROVIDERS.filter((p) => p.id.startsWith("deepseek") || ["volcengine", "baidu-qianfan", "tencent-cloud", "huaweicloud", "modelscope", "kimi", "stepfun", "qwen", "openrouter", "together", "fireworks", "siliconflow", "groq", "lmstudio"].includes(p.id))
-  assert.ok(presets.length >= 15, `预设库应有 15 个以上条目，实际 ${presets.length}`)
+  // 预设库（P4.1 + P0 + P1）都映射到 custom 平台（小米 MiMo、MiniMax、华为云码道/MaaS 已升级为独立订阅+API平台）
+  const presets = PROVIDERS.filter((p) => p.id.startsWith("deepseek") || ["volcengine", "baidu-qianfan", "tencent-cloud", "modelscope", "kimi", "stepfun", "qwen", "openrouter", "together", "fireworks", "siliconflow", "groq", "lmstudio"].includes(p.id))
+  assert.ok(presets.length >= 14, `预设库应有 14 个以上条目，实际 ${presets.length}`)
   for (const p of presets) {
     assert.equal(p.platformId, "custom", `${p.id} 预设必须映射到 custom 平台`)
     assert.equal(p.subscription, "none", `${p.id} 预设没有订阅登录`)
@@ -76,6 +76,7 @@ test("供应商目录保留自定义与现有平台，地区版本独立展示",
     ["zcode-bigmodel", "zcode", "bigmodel"], ["zcode", "zcode", "zai"],
     ["qoder-cn", "qoder", "cn"], ["qoder", "qoder", "global"],
     ["workbuddy", "workbuddy", "cn"], ["workbuddy-ai", "workbuddy", "ai"],
+    ["codearts", "codearts", "cn"], ["codearts-global", "codearts", "global"],
     ["minimax", "minimax", "cn"], ["minimax-global", "minimax", "global"],
     ["trae-cn", "trae", "cn"], ["trae", "trae", "global"],
   ])
@@ -294,7 +295,7 @@ test("每个 platformId 都登记了平台级名称，不靠条目顺序猜版�
   // 提醒补上中文平台名，而不是默默把混合总量标成某一个版本。
   const platforms = [...new Set(PROVIDERS.map((p) => p.platformId))]
   const multi = platforms.filter((id) => PROVIDERS.filter((p) => p.platformId === id).length > 1)
-  assert.deepEqual(multi.sort(), ["custom", "minimax", "qoder", "trae", "workbuddy", "zcode"].sort())
+  assert.deepEqual(multi.sort(), ["codearts", "custom", "minimax", "qoder", "trae", "workbuddy", "zcode"].sort())
   for (const id of multi) {
     const name = providerName(id)
     assert.notEqual(name, id, `${id} 是多条目平台，必须有平台级名称`)
@@ -378,8 +379,10 @@ test("P1 国内云大厂套餐：百度千帆、腾讯云混元/TokenHub、华�
   assert.ok(catalog.presetModelsFor(tencent, "https://api.lkeap.cloud.tencent.com/plan/v3").includes("tc-code-latest"))
   assert.ok(catalog.presetModelsFor(tencent, "https://tokenhub.tencentmaas.com/plan/v3").includes("hy4-preview"))
 
-  const huawei = providerEntry("huaweicloud")
-  assert.equal(huawei.platformId, "custom")
+  const huawei = providerEntry("codearts")
+  assert.equal(huawei.platformId, "codearts")
+  assert.equal(huawei.subscription, "ready")
+  assert.equal(huawei.apiKey, "ready")
   assert.equal(huawei.baseUrl?.value, "https://api.modelarts-maas.com/plan/v2")
   assert.equal(huawei.baseUrlChoices?.length, 4)
   assert.equal(catalog.choiceSkipsRemoteFetch(huawei, "https://api.modelarts-maas.com/plan/v2"), false)
@@ -400,7 +403,7 @@ test("P1 国内云大厂套餐：百度千帆、腾讯云混元/TokenHub、华�
   assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://qianfan.baidubce.com/anthropic/tokenplan/team" }), "baidu-qianfan")
   assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://tokenhub-intl.tencentmaas.com/v1" }), "tencent-cloud")
   assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://api.lkeap.cloud.tencent.com/plan/anthropic" }), "tencent-cloud")
-  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://api.modelarts-maas.com/openai/v1" }), "huaweicloud")
+  assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://api.modelarts-maas.com/openai/v1" }), "codearts")
   assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://api-inference.modelscope.cn/v1" }), "modelscope")
   assert.equal(catalog.connectionLogoId({ platformId: "custom", baseUrl: "https://api.siliconflow.com/v1" }), "siliconflow")
 
@@ -409,7 +412,9 @@ test("P1 国内云大厂套餐：百度千帆、腾讯云混元/TokenHub、华�
   assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://ark.cn-shanghai.volces.com/api/v3" }), "volcengine")
   assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://qianfan.baidubce.com/v2/tokenplan/personal" }), "baidu-qianfan")
   assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://tokenhub.tencentmaas.com/plan/v3" }), "tencent-cloud")
-  assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://api.modelarts-maas.com/plan/v2" }), "huaweicloud")
+  assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://api.modelarts-maas.com/plan/v2" }), "codearts")
+  assert.equal(catalog.connectionProviderId({ platformId: "codearts", baseUrl: "https://api.modelarts-maas.com/plan/v2" }), "codearts")
+  assert.equal(catalog.connectionProviderId({ platformId: "codearts", edition: "global" }), "codearts-global")
   assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://api-inference.modelscope.cn/v1" }), "modelscope")
   assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://api.stepfun.com/step_plan/v1" }), "stepfun")
   assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://api.kimi.com/coding/v1" }), "kimi")
@@ -422,7 +427,7 @@ test("P1 国内云大厂套餐：百度千帆、腾讯云混元/TokenHub、华�
   assert.deepEqual(catalog.entryCapabilityTags(providerEntry("xiaomi")), ["套餐额度", "余额查询"])
   assert.deepEqual(catalog.entryCapabilityTags(providerEntry("tencent-cloud")), ["套餐额度"])
   assert.deepEqual(catalog.entryCapabilityTags(providerEntry("baidu-qianfan")), ["Token Plan"])
-  assert.deepEqual(catalog.entryCapabilityTags(providerEntry("huaweicloud")), ["Token Plan"])
+  assert.deepEqual(catalog.entryCapabilityTags(providerEntry("codearts")), ["Token Plan"])
   assert.deepEqual(catalog.entryCapabilityTags(providerEntry("qwen")), ["Token Plan"])
   assert.deepEqual(catalog.entryCapabilityTags(providerEntry("stepfun")), ["套餐额度", "余额查询"])
   assert.deepEqual(catalog.entryCapabilityTags(providerEntry("kimi")), ["套餐额度", "余额查询"])
@@ -437,8 +442,9 @@ test("融合目录墙：双区同品牌合为一卡，保留原条目用于连�
   const withCustom = catalog.providerDirectoryCards({ includeCustom: true })
   assert.equal(withCustom.length, cards.length + 1)
 
-  // 5 组多版本平台各自合并为 1 张品牌卡
+  // 6 组多版本平台各自合并为 1 张品牌卡
   for (const [key, expectedIds, expectedLabels] of [
+    ["codearts", ["codearts", "codearts-global"], ["国内版", "国际版"]],
     ["minimax", ["minimax", "minimax-global"], ["国内版", "国际版"]],
     ["zcode", ["zcode-bigmodel", "zcode"], ["国内版", "国际版"]],
     ["qoder", ["qoder-cn", "qoder"], ["国内版", "国际版"]],
@@ -466,6 +472,14 @@ test("融合目录墙：双区同品牌合为一卡，保留原条目用于连�
   assert.equal(cards.find((c) => c.key === "lmstudio")?.isLocal, true)
 
   // 搜索可跨合并卡的名称、别名、地区与档位域名命中
+  const huaweiCard = cards.find((c) => c.key === "codearts")
+  assert.equal(huaweiCard?.name, "华为云码道 / MaaS")
+  assert.equal(huaweiCard?.supportsSubscription, true)
+  assert.equal(huaweiCard?.supportsApiKey, true)
+  assert.equal(huaweiCard?.supportsCheckin, true)
+  assert.equal(catalog.matchesDirectoryQuery(huaweiCard, "maas"), true)
+  assert.equal(catalog.matchesDirectoryQuery(huaweiCard, "modelarts"), true)
+  assert.ok(!cards.some((c) => c.key === "huaweicloud"), "华为云 MaaS 已并入华为云码道 / MaaS，不再重复展示")
   const mmCard = cards.find((c) => c.key === "minimax")
   assert.equal(catalog.matchesDirectoryQuery(mmCard, "minimax.io"), true)
   assert.equal(catalog.matchesDirectoryQuery(mmCard, "国际版"), true)
@@ -474,4 +488,53 @@ test("融合目录墙：双区同品牌合为一卡，保留原条目用于连�
   assert.equal(catalog.matchesDirectoryQuery(volcCard, "套餐额度"), true)
   const customCard = withCustom.find((c) => c.key === "custom")
   assert.equal(catalog.matchesDirectoryQuery(customCard, "中转"), true)
+})
+
+test("单一配置源护栏：PROVIDERS 中任意声明了地址的生态都自动同步 customPresetProviderId", () => {
+  for (const entry of PROVIDERS) {
+    if (entry.id === "custom") continue
+    const urls = [entry.baseUrl?.value, ...(entry.baseUrlChoices?.map((c) => c.value) ?? [])].filter(Boolean)
+    for (const url of urls) {
+      const resolved = catalog.customPresetProviderId(url)
+      assert.notEqual(resolved, "custom", `${entry.id} 的地址 ${url} 必须自动反查到对应生态，不能退回 custom`)
+      const resolvedEntry = providerEntry(resolved)
+      assert.ok(
+        resolved === entry.id || (entry.platformId !== "custom" && resolvedEntry.platformId === entry.platformId),
+        `${entry.id} 的地址 ${url} 误匹配到了 ${resolved}`,
+      )
+    }
+  }
+
+  // 自动覆盖官方子域 / 本机回环 / 局域网默认端口（无需手写 if 分支）
+  assert.equal(catalog.customPresetProviderId("https://ollama.com/api"), "ollama")
+  assert.equal(catalog.customPresetProviderId("https://api.ollama.com/v1"), "ollama")
+  assert.equal(catalog.customPresetProviderId("http://localhost:11434/v1"), "ollama")
+  assert.equal(catalog.customPresetProviderId("http://192.168.1.8:11434/v1"), "ollama")
+  assert.equal(catalog.customPresetProviderId("http://localhost:1234/v1"), "lmstudio")
+  assert.equal(catalog.customPresetProviderId("http://192.168.1.8:1234/v1"), "lmstudio")
+  assert.equal(catalog.customPresetProviderId("https://ds.croli.net/v1/chat"), "croli")
+  assert.equal(catalog.customPresetProviderId("https://relay.example.com/v1"), "custom")
+})
+
+test("connectionDisplayIdentity 统一解析灵动岛与托盘的品牌图标及名称", () => {
+  assert.deepEqual(
+    catalog.connectionDisplayIdentity({ platformId: "custom", baseUrl: "http://127.0.0.1:11434/v1" }),
+    { logoId: "ollama", brandName: "Ollama", platformName: "Ollama" },
+  )
+  assert.deepEqual(
+    catalog.connectionDisplayIdentity({ platformId: "custom", baseUrl: "https://api.siliconflow.cn/v1" }),
+    { logoId: "siliconflow", brandName: "SiliconFlow（硅基流动）", platformName: "SiliconFlow（硅基流动）" },
+  )
+  assert.deepEqual(
+    catalog.connectionDisplayIdentity({ platformId: "custom", baseUrl: "https://relay.example.com/v1" }),
+    { logoId: "custom", brandName: null, platformName: "自定义供应商" },
+  )
+  assert.deepEqual(
+    catalog.connectionDisplayIdentity({ platformId: "ollama", baseUrl: "https://proxy.example.com/v1" }),
+    { logoId: "ollama", brandName: "Ollama", platformName: "Ollama" },
+  )
+  assert.deepEqual(
+    catalog.connectionDisplayIdentity({ platformId: "zcode" }, "Zcode"),
+    { logoId: "zcode", brandName: "Zcode", platformName: "Zcode" },
+  )
 })

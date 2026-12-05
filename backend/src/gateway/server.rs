@@ -380,7 +380,7 @@ async fn models(State(deps): State<Arc<ProxyDeps>>) -> Response {
             } else {
                 Vec::new()
             }
-        } else if matches!(entry.platform.as_str(), "codex" | "grok" | "gemini" | "zcode" | "croli" | "mimo" | "minimax") && connected(&entry.status) {
+        } else if matches!(entry.platform.as_str(), "codex" | "grok" | "gemini" | "zcode" | "croli" | "mimo" | "minimax" | "codearts") && connected(&entry.status) {
             fetch_cached_subscription_models(&deps, entry, now).await
         } else if entry.platform == "codex" {
             load_models_json(&deps.db, &entry.connection_id).unwrap_or_else(|| {
@@ -580,6 +580,7 @@ async fn fetch_cached_subscription_models(
         "croli" => crate::gateway::adapter::croli::models(deps, &entry.connection_id).await,
         "mimo" => crate::gateway::adapter::mimo::models(deps, &entry.connection_id).await,
         "minimax" => crate::gateway::adapter::minimax::models(deps, &entry.connection_id).await,
+        "codearts" => crate::gateway::adapter::codearts::models(deps, &entry.connection_id).await,
         _ => crate::gateway::adapter::gemini_subscription::models(deps, &entry.connection_id).await,
     };
     match fetched {

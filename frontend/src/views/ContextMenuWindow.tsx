@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { api, isTauri, listenEvent, resolveIslandLinkage } from "@/lib/api"
 import { EVENTS } from "@/lib/events"
 import { buildIslandConnectionOptions } from "@/lib/islandConnections"
+import { enableIslandFollowActive, selectIslandConnection } from "@/lib/islandConnectionActions"
 import { cloneActions, islandCount, islandIdFromSearch, islandProfile } from "@/lib/islandProfile"
 import { useSettings } from "@/hooks/useSettings"
 import { useConnections } from "@/hooks/useConnections"
@@ -9,7 +10,7 @@ import { cn } from "@/lib/utils"
 import { Icon, type IconName } from "@/icons"
 import { PlatformLogo } from "@/components/brand/PlatformLogo"
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog"
-import type { PlatformId } from "@/types"
+import type { ProviderId } from "@/lib/providerCatalog"
 
 const POSITION_ITEMS: { id: "free" | "top" | "bottom" | "left" | "right"; label: string; icon: IconName }[] = [
   { id: "free", label: "自由悬浮", icon: "appWindow" },
@@ -46,6 +47,7 @@ export function ContextMenuWindow() {
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [destroying, setDestroying] = useState(false)
+  const [orbActive, setOrbActive] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const subRef = useRef<HTMLDivElement>(null)
@@ -53,6 +55,25 @@ export function ContextMenuWindow() {
   const lastFitRef = useRef<{ key: string; height: number } | null>(null)
   const [layout, setLayout] = useState<Awaited<ReturnType<typeof api.menuFit>> | null>(null)
   const [subTop, setSubTop] = useState(6)
+
+  useEffect(() => {
+    if (!isTauri) return
+    let disposed = false
+    let off: (() => void) | undefined
+    void api.botOrbState().then((st) => {
+      if (!disposed) setOrbActive(st.active)
+    }).catch(() => {})
+    void listenEvent(EVENTS.BOT_ORB_STATE, (st) => {
+      if (!disposed) setOrbActive(st.active)
+    }).then((un) => {
+      if (disposed) un()
+      else off = un
+    })
+    return () => {
+      disposed = true
+      off?.()
+    }
+  }, [])
 
   const cancelClose = () => window.clearTimeout(closeTimer.current)
   const closeLater = () => {
@@ -188,7 +209,7 @@ export function ContextMenuWindow() {
     action: () => void,
     options: {
       icon?: IconName
-      platform?: PlatformId
+      platform?: ProviderId
       checked?: boolean
       sub?: "connections" | "position"
       radio?: boolean
@@ -413,6 +434,23 @@ export function ContextMenuWindow() {
           {islandMenu ? (
             <>
               {separator}
+              {settings.island_style === "capsule" &&
+                row(
+                  orbActive ? "召回独立 Bot 圆球" : "放出独立 Bot 圆球",
+                  () => {
+                    void act(async () => {
+                      if (orbActive) await api.botOrbRecall()
+                      else await api.botOrbDetach(null, null)
+                      await api.menuClose()
+                    })
+                  },
+                  {
+                    icon: orbActive ? "dock" : "bot",
+                    accent: true,
+                    badge: orbActive ? "外出中" : "桌宠",
+                    badgeAccent: orbActive,
+                  },
+                )}
               {row("开启分身", command("clone_create"), { icon: "copyPlus", badge: `${total}/8`, disabled: !canCreate })}
               {target && row("以此分身为主", command("clone_promote"), { icon: "crown", accent: true })}
               {canDestroy && row(target ? "销毁此分身" : "销毁灵动岛", () => setDestroying(true), { icon: "delete", danger: true })}
@@ -485,7 +523,7 @@ export function ContextMenuWindow() {
                     "智能跟随活跃 Agent / 账号",
                     () => {
                       void act(async () => {
-                        await api.setIslandLinkage({ ...linkage, follow_active: true })
+                        await enableIslandFollowActive({ cloneId: target, linkage, isTauri: true, api })
                         await api.menuClose()
                       })
                     },
@@ -515,15 +553,12 @@ export function ContextMenuWindow() {
                     item.title,
                     () => {
                       void act(async () => {
-                        if (!target && linkage.follow_active) {
-                          await api.setIslandLinkage({ ...linkage, follow_active: false })
-                        }
-                        await api.setIslandConnection(item.id, target)
+                        await selectIslandConnection({ id: item.id, cloneId: target, linkage, isTauri: true, api })
                         await api.menuClose()
                       })
                     },
                     {
-                      platform: item.platformId,
+                      platform: item.logoId,
                       radio: true,
                       checked: !followActive && item.id === profile.connection_id,
                       accent: !followActive && item.id === profile.connection_id,

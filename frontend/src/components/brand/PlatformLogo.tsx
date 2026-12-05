@@ -138,6 +138,8 @@ const PLATFORM_ALIASES: Partial<Record<ProviderId, ProviderId>> = {
   "workbuddy-ai": "workbuddy",
   "trae-cn": "trae",
   "minimax-global": "minimax",
+  codearts: "huaweicloud",
+  "codearts-global": "huaweicloud",
   mimo: "xiaomi",
   dsh: "deepseek",
 }

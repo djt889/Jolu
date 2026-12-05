@@ -132,6 +132,7 @@ pub fn pool_slug_for(platform: &str, base_url: Option<&str>, fallback: Option<&s
                 ("api.deepseek.com" | "deepseek.com", _) => Some("deepseek"),
                 ("api.moonshot.cn" | "api.moonshot.ai" | "moonshot.cn", _) => Some("kimi"),
                 ("api.minimax.chat" | "api.minimaxi.com", _) => Some("minimax"),
+                ("api.modelarts-maas.com", _) => Some("codearts"),
                 ("api.stepfun.com", _) => Some("stepfun"),
                 ("dashscope.aliyuncs.com" | "dashscope-intl.aliyuncs.com", _) => Some("qwen"),
                 ("openrouter.ai", _) => Some("openrouter"),

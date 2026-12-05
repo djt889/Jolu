@@ -141,11 +141,42 @@ fn moved(previous: Option<(f64, f64)>, next: (f64, f64)) -> bool {
 }
 
 fn should_sample_gaze(settings: &crate::settings::Settings) -> bool {
-    settings.island_style == "capsule" && settings.island_visible && !settings.dnd
+    (settings.island_style == "capsule" && settings.island_visible || super::bot_orb::is_active()) && !settings.dnd
 }
 
 fn should_hit_test(settings: &crate::settings::Settings) -> bool {
-    settings.island_style == "capsule" && settings.island_visible
+    (settings.island_style == "capsule" && settings.island_visible) || super::bot_orb::is_active()
+}
+
+/// 判定窗口当前是否应保持非穿透（接收鼠标事件）。
+///
+/// 关键安全不变量：
+/// - 只要鼠标是从窗口**内部**按下左键开始拖拽（`was_interactive && lbutton_down`），
+///   拖出 40px 胶囊边界期间绝不切回穿透，避免 16ms 轮询提前掐断拉丝拔出；
+/// - 若鼠标是从窗口**外部**按下左键（如操作桌面其他程序），`was_interactive` 为 false，
+///   全程保持穿透，绝不干扰其他程序；
+/// - 一旦物理左键抬起（`lbutton_down == false`），立刻退回精确轮廓判定，绝不残留隐形拦截墙。
+fn should_stay_interactive(
+    was_interactive: bool,
+    lbutton_down: bool,
+    dragging: bool,
+    forced: bool,
+    in_region: bool,
+) -> bool {
+    dragging || forced || in_region || (was_interactive && lbutton_down)
+}
+
+#[cfg(target_os = "windows")]
+fn left_button_down() -> bool {
+    #[link(name = "user32")]
+    extern "system" { fn GetAsyncKeyState(vkey: i32) -> i16; }
+    // 最高位为 1 表示物理鼠标左键当前正被按下
+    unsafe { GetAsyncKeyState(0x01) < 0 }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn left_button_down() -> bool {
+    true
 }
 
 #[cfg(target_os = "windows")]
@@ -231,7 +262,10 @@ pub(crate) fn start(app: tauri::AppHandle) {
                         .lock()
                         .map(|m| m.clone())
                         .unwrap_or_default();
-                    let windows = super::island_windows(&app);
+                    let mut windows = super::island_windows(&app);
+                    if let Some(orb) = super::bot_orb::visible_window(&app) {
+                        windows.push(orb);
+                    }
                     let mut alive_labels = Vec::with_capacity(windows.len());
 
                     for win in windows {
@@ -243,8 +277,15 @@ pub(crate) fn start(app: tauri::AppHandle) {
                         let ly = (pos.1 - f64::from(origin.y)) / scale;
 
                         let region = snapshot.get(&label);
-                        let inside = dragging
-                            || region.is_some_and(|r| r.force_interactive || point_in_region(lx, ly, r));
+                        let lbutton = left_button_down();
+                        // 安全兜底：bot-orb 的 force_interactive 仅在鼠标左键物理按下拖拽期间生效，
+                        // 即使前端漏掉 pointerup，松手瞬间物理键位抬起也会立刻恢复穿透，绝不锁死桌面点击。
+                        let forced = region.is_some_and(|r| {
+                            r.force_interactive && (!super::bot_orb::is_bot_orb_label(&label) || lbutton)
+                        });
+                        let in_region = region.is_some_and(|r| point_in_region(lx, ly, r));
+                        let prev_interactive = states.get(&label).is_some_and(|s| !s.ignoring);
+                        let inside = should_stay_interactive(prev_interactive, lbutton, dragging, forced, in_region);
                         let near = inside
                             || region.is_some_and(|r| point_near_region(lx, ly, r, NEAR_MARGIN_LOGICAL));
                         if near { any_near = true; }

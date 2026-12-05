@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
+import { m, SPRING, type useMotionValue } from "@/motion"
 import { EVENTS } from "@/lib/events"
 import { PlatformLogo } from "@/components/brand/PlatformLogo"
 import { ZcodeBucketQuota } from "@/components/providers/ZcodeBucketQuota"
@@ -175,6 +176,10 @@ export function CapsuleIsland({
   onPanelModeChange,
   onConnectionMenuOpenChange,
   controlPanel,
+  orbDetached = false,
+  onRecallOrb,
+  pullingOrb = false,
+  pullMotion,
 }: {
   data: IslandData
   gateway?: GatewayActivity | null
@@ -187,6 +192,15 @@ export function CapsuleIsland({
   onBotActivity?: (state: { shot: BotShot | null; inactiveMs: number }) => void
   canViewRecap?: boolean
   onOpenRecap?: () => void
+  orbDetached?: boolean
+  onRecallOrb?: () => void
+  pullingOrb?: boolean
+  pullMotion?: {
+    x: ReturnType<typeof useMotionValue<number>>
+    y: ReturnType<typeof useMotionValue<number>>
+    scale: ReturnType<typeof useMotionValue<number>>
+    tetherRef: RefObject<SVGLineElement | null>
+  }
   mini?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -526,6 +540,7 @@ export function CapsuleIsland({
     return { visible: false, width: 40, side, children: null }
   }, [view, dockEdge, approvalUrgent, approvalAlert, data.platform, data.automationWaiting, linkage.automation_bubble, writing, running, drifted, previewBubble])
 
+  const activeLogo = data.logoId
   const attributed = data.activeConnection ?? null
   const plat = (
     <span
@@ -539,7 +554,7 @@ export function CapsuleIsland({
           : undefined
       }
     >
-      <PlatformLogo platform={data.platform} size={13} />
+      <PlatformLogo platform={activeLogo} size={13} />
       {attributed ? attributed.name : data.platformName}
       {attributed?.confidence === "active_config" && (
         <span className="cap-chip-local" title="按采集入库时刻本机生效凭证匹配，非网关中转确证">本机</span>
@@ -585,13 +600,13 @@ export function CapsuleIsland({
     </button>
   ) : dynamicCue && !open ? (
     <span className="cap-switch-cue" data-switch-cue={dynamicCue.kind}>
-      <PlatformLogo platform={data.platform} size={13} />
+      <PlatformLogo platform={activeLogo} size={13} />
       <span className={cn(dynamicCue.kind === "unregistered" ? "cap-o" : "cap-c")}>{dynamicCue.label}</span>
     </span>
   ) : unregisteredLocal ? (
     <>
       <span className="cap-plat">
-        <PlatformLogo platform={data.platform} size={13} />
+        <PlatformLogo platform={activeLogo} size={13} />
         {unregisteredLocal.sourceAgent ?? data.platformName}
       </span>
       <span className="cap-chip-unreg" title="当前生效凭证尚未收录到 Jolu，双击展开可一键收录或选择暂不收录">
@@ -614,7 +629,7 @@ export function CapsuleIsland({
     <RelayRoute relay={relay} />
   ) : data.unavailable ? (
     <>
-      <span className="cap-plat cap-dim"><PlatformLogo platform={data.platform} size={13} />{data.platformName}</span>
+      <span className="cap-plat cap-dim"><PlatformLogo platform={activeLogo} size={13} />{data.platformName}</span>
       <span className="cap-wdot" /><span className="cap-t2">{data.unavailable.title} · 双击查看</span>
     </>
   ) : localOnlyMode ? (
@@ -838,6 +853,7 @@ export function CapsuleIsland({
       edgeTab={view === "edgeTab"}
       dragging={dragging}
       scroll={scroll}
+      overflowVisible={pullingOrb}
       glow={glow}
       reduced={isReduced}
       ariaLabel={`${data.platformName} 灵动岛`}
@@ -862,24 +878,83 @@ export function CapsuleIsland({
         inert={open}
         onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpenChange(true) } }}
       >
-        <Bot
-          certainty={data.writingLevel}
-          size={view === "edgeTab" ? 28 : 32}
-          ringWidth={2}
-          ringGap={view === "edgeTab" ? 1.2 : 1.5}
-          inset={view === "edgeTab" ? 2 : 3}
-          rings={ringsFor(false)}
-          expr={expr}
-          prop={view === "edgeTab" ? "none" : activeProp}
-          shot={shot}
-          reduced={isReduced}
-          pokeable={pokeable}
-          lookAtPhysical={lookAtPhysical}
-          onFacePointerDown={onBotFacePointerDown}
-          suppressPokeClickRef={suppressPokeClickRef}
-          dockEdge={dockEdge}
-          ticker={open || view === "edgeTab" || relay || showTheaterPill ? null : ticker}
-        />
+        {orbDetached ? (
+          <m.button
+            key="orb-recall-socket"
+            type="button"
+            data-orb-socket="true"
+            initial={isReduced ? false : { scale: 0.72, opacity: 0.45 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={SPRING.orbRecall}
+            title="独立小 Bot 外出中 · 点击一键召回回巢"
+            aria-label="召回独立 Bot 圆球"
+            onPointerDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation()
+              onRecallOrb?.()
+            }}
+            className="relative grid shrink-0 cursor-pointer place-items-center rounded-full border border-dashed border-[var(--pn-capsule-green)]/70 bg-white/[0.04] text-[10px] font-semibold text-[var(--pn-capsule-green)] transition-transform hover:scale-105 active:scale-95"
+            style={{ width: view === "edgeTab" ? 28 : 32, height: view === "edgeTab" ? 28 : 32 }}
+          >
+            <span className="size-2 rounded-full bg-[var(--pn-capsule-green)]/80 animate-pulse" />
+          </m.button>
+        ) : (
+          <m.span
+            className="relative inline-flex shrink-0"
+            style={
+              pullMotion
+                ? {
+                    x: pullMotion.x,
+                    y: pullMotion.y,
+                    scale: pullMotion.scale,
+                    zIndex: pullingOrb ? 4 : undefined,
+                    willChange: pullingOrb ? "transform" : undefined,
+                  }
+                : undefined
+            }
+          >
+            {pullingOrb && pullMotion && (
+              <svg
+                aria-hidden
+                width={64}
+                height={64}
+                viewBox="-32 -32 64 64"
+                className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 overflow-visible"
+              >
+                <line
+                  ref={pullMotion.tetherRef}
+                  x1={0}
+                  y1={0}
+                  x2={0}
+                  y2={0}
+                  stroke="var(--pn-capsule-green)"
+                  strokeOpacity={0.45}
+                  strokeWidth={6}
+                  strokeLinecap="round"
+                />
+              </svg>
+            )}
+            <Bot
+              certainty={data.writingLevel}
+              size={view === "edgeTab" ? 28 : 32}
+              ringWidth={2}
+              ringGap={view === "edgeTab" ? 1.2 : 1.5}
+              inset={view === "edgeTab" ? 2 : 3}
+              rings={ringsFor(false)}
+              expr={pullingOrb ? "surprise" : expr}
+              prop={view === "edgeTab" ? "none" : activeProp}
+              shot={shot}
+              reduced={isReduced}
+              pokeable={pokeable}
+              lookAtPhysical={lookAtPhysical}
+              onFacePointerDown={onBotFacePointerDown}
+              suppressPokeClickRef={suppressPokeClickRef}
+              dockEdge={dockEdge}
+              ticker={open || view === "edgeTab" || relay || showTheaterPill || pullingOrb ? null : ticker}
+            />
+          </m.span>
+        )}
         {view === "edgeTab" && writing && <span className="cap-pulse" />}
         <span ref={mainRef} className="cap-main">
           {collapsedMain}
@@ -915,7 +990,7 @@ export function CapsuleIsland({
             <div className="cap-sec cap-hd">
               <div className="cap-id">
                 <div className="cap-nm">
-                  <PlatformLogo platform={data.platform} size={15} />
+                  <PlatformLogo platform={activeLogo} size={15} />
                   {data.platformName}
                   <span className={cn("cap-chip", data.localMetrics ? "" : data.kind === "auth" ? "cap-g" : "cap-b")}>
                     {data.localMetrics ? "本机" : data.kind === "auth" ? "Auth" : "API"}

@@ -242,6 +242,7 @@ pub(crate) async fn gateway_refresh_models(app: tauri::AppHandle, connection_id:
             "croli" => crate::gateway::adapter::croli::models(&deps, &connection_id).await,
             "mimo" => crate::gateway::adapter::mimo::models(&deps, &connection_id).await,
             "minimax" => crate::gateway::adapter::minimax::models(&deps, &connection_id).await,
+            "codearts" => crate::gateway::adapter::codearts::models(&deps, &connection_id).await,
             _ => Err(format!("该平台没有可实时拉取的模型清单（{platform}）")),
         }?
     };
@@ -272,11 +273,11 @@ pub(crate) async fn gateway_refresh_models(app: tauri::AppHandle, connection_id:
 #[tauri::command]
 pub(crate) async fn fetch_remote_models(platform: String, base_url: String, secret: String, protocol: Option<String>) -> Result<Vec<String>, String> {
     // Gemini / Grok / Croli 走各自官方 OpenAI 兼容的 /models（Bearer 鉴权）；自定义供应商按所选协议鉴权
-    if !matches!(platform.as_str(), "claude" | "codex" | "gemini" | "grok" | "croli" | "mimo" | "minimax" | "custom" | "zcode" | "opencode") {
+    if !matches!(platform.as_str(), "claude" | "codex" | "gemini" | "grok" | "croli" | "mimo" | "minimax" | "codearts" | "custom" | "zcode" | "opencode") {
         return Err("不支持的平台".into());
     }
     // 协议只对自定义供应商与多协议 API 平台有效，其他平台忽略传入值
-    let protocol = if matches!(platform.as_str(), "custom" | "zcode" | "opencode" | "mimo" | "minimax") { protocol } else { None };
+    let protocol = if matches!(platform.as_str(), "custom" | "zcode" | "opencode" | "mimo" | "minimax" | "codearts") { protocol } else { None };
     tauri::async_runtime::spawn_blocking(move || connections::fetch_models(&platform, protocol.as_deref(), &base_url, &secret))
         .await
         .map_err(|e| e.to_string())?
@@ -731,6 +732,37 @@ pub(crate) async fn rename_connection(
 pub(crate) async fn read_local_connections(app: tauri::AppHandle, db: State<'_, Db>, platform: String, kind: String, name: Option<String>, edition: Option<String>, serve: Option<bool>, auto_serve: Option<bool>) -> Result<LocalReadSummary, String> {
     if validation::isolated() { return Err("隔离验收环境禁止读取真实凭证".into()); }
     let should_serve = serve.or(auto_serve) == Some(true);
+    if platform == "codearts" {
+        if kind != "auth" {
+            return Err("华为云码道仅支持订阅授权或本机客户端导入".into());
+        }
+        let target_edition = edition.clone();
+        let imported = tauri::async_runtime::spawn_blocking(move || {
+            crate::codearts_local_auth::import_local(target_edition.as_deref())
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        let result = with_database(db.0.clone(), move |conn| {
+            let (_id, is_new) = provider_browser_auth::save_codearts_imported(
+                conn,
+                imported.session,
+                &imported.detection,
+                &imported.models,
+                should_serve,
+            )?;
+            Ok(LocalReadSummary {
+                added: usize::from(is_new),
+                existing: usize::from(!is_new),
+                warnings: vec![],
+            })
+        })
+        .await?;
+        let _ = app.emit(crate::events::CONNECTIONS_CHANGED, ());
+        if should_serve {
+            crate::events::catalog_changed(&app);
+        }
+        return Ok(result);
+    }
     if platform == "croli" {
         if kind != "auth" {
             return Err("Croli 本机登录导入仅支持订阅方式；API Key 请直接填写 csk_ 密钥保存".into());
