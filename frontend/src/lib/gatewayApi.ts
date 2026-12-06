@@ -591,6 +591,8 @@ export const gatewayApi = {
     invoke<WiringPreviewDto>("gateway_wiring_preview", { agent, model: model ?? null, subagentModel: subagentModel ?? null, tiers: tiers ?? null }),
   /** Claude Code 长对话压缩（B5）："" = 272K 时压缩，"full" = 完整窗口，其余为自定义大小（272k / 1M / 400000） */
   longContextSet: (value: string) => invoke<string>("gateway_long_context_set", { value }),
+  /** Claude Code 新会话默认思考强度（effortLevel）："" = 默认不覆盖，或 low / medium / high / xhigh / max */
+  effortLevelSet: (value: string) => invoke<string>("gateway_effort_level_set", { value }),
   /** 接线前的提醒（只读），如 Claude Code 同时设了顶层 model 与 env.ANTHROPIC_MODEL */
   wiringPreflight: (agent: string) => invoke<string[]>("gateway_wiring_preflight", { agent }),
   /** 接受漂移：只清接线记录，不改用户的配置文件 */

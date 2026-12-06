@@ -117,38 +117,42 @@ pub fn models_url_candidates(base_url: &str, protocol: &str) -> Result<Vec<Strin
     Ok(out)
 }
 
-/// 火山方舟 Coding Plan / Agent Plan 内置模型列表（对照 Magpie `presets.go`）。
+/// 火山方舟 Coding Plan / Agent Plan 内置模型列表（对照 Magpie `presets.go` 2026-12-06）。
 /// Coding 的 `/models` 会返回方舟通用大盘而非套餐模型，Agent 的 `/models` 直接 404；按量 `/api/v3` 仍走实时拉取。
 const VOLCENGINE_PLAN_MODELS: &[&str] = &[
     "ark-code-latest",
     "doubao-seed-evolving",
     "doubao-seed-2.1-pro",
     "doubao-seed-2.1-lite",
-    "doubao-seed-2.1-turbo",
     "doubao-seed-2.0-mini",
-    "minimax-m3",
-    "glm-5.3",
+    "glm-5.4",
     "glm-5.3-flash",
+    "glm-5.3",
     "deepseek-v4.1-flash",
+    "deepseek-v4.1-flash-economy",
     "deepseek-v4-flash",
     "deepseek-v4-pro",
-    "kimi-k2.7-code",
-    "kimi-k2.8-preview",
+    "kimi-k3.1-pro",
     "kimi-k3",
+    "kimi-k2.8-preview",
 ];
 
-/// 阿里百炼 / 千问平台 Token Plan 兜底文本模型列表（对照 Magpie `presets.go`）。
+/// 阿里百炼 / 千问平台 / Qwen Cloud Token Plan 兜底文本模型列表（对照 Magpie `presets.go` 2026-12-06）。
 const ALIBABA_PLAN_MODELS: &[&str] = &[
     "auto",
+    "qwen4-max",
+    "qwen4-max-preview",
     "qwen3.8-max",
     "qwen3.8-flash",
     "qwen3.7-max",
     "qwen3.7-plus",
     "qwen3.6-flash",
     "deepseek-v4.1-flash",
+    "deepseek-v4.1-flash-1017",
     "deepseek-v4-pro",
     "deepseek-v4-pro-0813",
     "deepseek-v4-flash-0731",
+    "glm-5.4",
     "glm-5.3",
     "glm-5.2",
 ];
@@ -169,64 +173,56 @@ const QIANFAN_PLAN_MODELS: &[&str] = &[
     "glm-5",
 ];
 
-/// 腾讯云个人 Token Plan（`api.lkeap.cloud.tencent.com/plan*`）内置模型列表。
-const TENCENT_PERSONAL_PLAN_MODELS: &[&str] = &[
+/// 腾讯云 Token Plan 国内站（个人与企业已统一迁至 `tokenhub.tencentmaas.com/plan*`，对照 Magpie `presets.go` 2026-12-06）。
+const TENCENT_CHINA_PLAN_MODELS: &[&str] = &[
     "tc-code-latest",
-    "glm-5.3",
-    "glm-5.3-flash",
-    "glm-5.2",
-    "glm-5.1",
-    "glm-5",
-    "kimi-k3",
-    "kimi-k2.7-code",
-    "deepseek-v4-pro-202606",
-    "deepseek-v4-flash-202605",
-    "minimax-m3",
-    "minimax-m2.7",
-    "hy4-preview",
-    "hy3",
-];
-
-/// 腾讯云企业 Token Plan（国内站 `tokenhub.tencentmaas.com/plan*`）内置模型列表。
-const TENCENT_ENTERPRISE_PLAN_MODELS: &[&str] = &[
     "auto",
-    "hy4-preview",
+    "hy4",
+    "hy4-flash",
+    "hy3",
+    "glm-5.4",
     "glm-5.3",
     "glm-5.3-flash",
+    "glm-5.3-flashx",
     "glm-5.2",
+    "kimi-k3.1-pro",
+    "kimi-k3.1-pro-highspeed",
     "kimi-k3",
     "kimi-k2.7-code",
     "kimi-k2.7-code-highspeed",
     "kimi-k2.6",
-    "minimax-m3",
-    "minimax-m2.7",
+    "deepseek-v4.1-flash-1017",
     "deepseek-v4.1-flash",
     "deepseek-v4-pro",
     "deepseek-v4-pro-0813",
-    "deepseek-v4-flash-0731",
     "deepseek-v4-pro-202606",
-    "deepseek-v4-flash-202605",
+    "minimax-m3.1-flash",
+    "minimax-m3",
     "mimo-v2.6-pro",
     "mimo-v2.6-flash",
 ];
 
-/// 腾讯云企业 Token Plan（国际站 `tokenhub-intl.tencentmaas.com/plan*`）内置模型列表。
+/// 腾讯云企业 Token Plan（国际站 `tokenhub-intl.tencentmaas.com/plan*`）兜底模型列表（对照 Magpie `presets.go` 2026-12-06）。
 const TENCENT_ENTERPRISE_INTL_PLAN_MODELS: &[&str] = &[
     "auto",
-    "hy4-preview",
+    "hy4",
+    "hy4-flash",
     "glm-5.3",
     "glm-5.3-flash",
+    "glm-5.3-flashx",
     "glm-5.2",
+    "kimi-k3.1-pro",
+    "kimi-k3.1-pro-highspeed",
     "kimi-k3",
     "kimi-k2.7-code",
     "kimi-k2.7-code-highspeed",
-    "minimax-m3",
+    "deepseek-v4.1-flash-1017",
     "deepseek-v4.1-flash",
     "deepseek-v4-pro",
     "deepseek-v4-pro-0813",
-    "deepseek-v4-flash-0731",
     "deepseek-v4-pro-202606",
-    "deepseek-v4-flash-202605",
+    "minimax-m3.1-flash",
+    "minimax-m3",
     "mimo-v2.6-pro",
     "mimo-v2.6-flash",
 ];
@@ -266,15 +262,13 @@ fn fixed_plan_models(base_url: &str) -> Option<&'static [&'static str]> {
         {
             Some(QIANFAN_PLAN_MODELS)
         }
-        "api.lkeap.cloud.tencent.com" if under_path(path, "/plan") => Some(TENCENT_PERSONAL_PLAN_MODELS),
-        "tokenhub.tencentmaas.com" if under_path(path, "/plan") => Some(TENCENT_ENTERPRISE_PLAN_MODELS),
-        "tokenhub-intl.tencentmaas.com" if under_path(path, "/plan") => Some(TENCENT_ENTERPRISE_INTL_PLAN_MODELS),
+        "api.lkeap.cloud.tencent.com" if under_path(path, "/plan") => Some(TENCENT_CHINA_PLAN_MODELS),
         _ => None,
     }
 }
 
 /// 优先尝试远端 `/models`、在 404/405 或空列表时回退内置清单的官方套餐端点。
-fn fallback_plan_models(base_url: &str) -> Option<&'static [&'static str]> {
+pub(super) fn fallback_plan_models(base_url: &str) -> Option<&'static [&'static str]> {
     let parsed = reqwest::Url::parse(base_url.trim()).ok()?;
     if parsed.scheme() != "https" {
         return None;
@@ -282,9 +276,12 @@ fn fallback_plan_models(base_url: &str) -> Option<&'static [&'static str]> {
     let host = parsed.host_str()?.to_ascii_lowercase();
     let path = parsed.path().trim_end_matches('/');
     match host.as_str() {
-        "token-plan.cn-beijing.maas.aliyuncs.com" | "token-plan.maas.qianwenaiapi.com" => {
-            Some(ALIBABA_PLAN_MODELS)
-        }
+        "token-plan.cn-beijing.maas.aliyuncs.com"
+        | "token-plan.ap-southeast-1.maas.aliyuncs.com"
+        | "token-plan.maas.qianwenaiapi.com"
+        | "token-plan.maas.qwencloudapi.com" => Some(ALIBABA_PLAN_MODELS),
+        "tokenhub.tencentmaas.com" if under_path(path, "/plan") => Some(TENCENT_CHINA_PLAN_MODELS),
+        "tokenhub-intl.tencentmaas.com" if under_path(path, "/plan") => Some(TENCENT_ENTERPRISE_INTL_PLAN_MODELS),
         "api.modelarts-maas.com" if under_path(path, "/plan") => Some(HUAWEICLOUD_PLAN_MODELS),
         _ => None,
     }

@@ -69,8 +69,9 @@ export function CapsuleWindow() {
   const [botActivity, setBotActivity] = useState<{ shot: BotShot | null; inactiveMs: number }>({ shot: null, inactiveMs: 0 })
   const [quickToast, setQuickToast] = useState<string | null>(null)
   const quickToastTimer = useRef(0)
-  // ---------- I-24 独立 Bot 圆球离巢/回巢状态与零重渲染 GPU 橡皮筋拉丝 ----------
+  // ---------- I-24 独立 Bot 圆球离巢/回巢状态、靠近预扩展与零重渲染 GPU 橡皮筋拉丝 ----------
   const [orbDetached, setOrbDetached] = useState(false)
+  const [orbApproaching, setOrbApproaching] = useState(false)
   const [pullingOrb, setPullingOrb] = useState(false)
   const pullX = useMotionValue(0)
   const pullY = useMotionValue(0)
@@ -106,13 +107,16 @@ export function CapsuleWindow() {
   }, [])
   useEffect(() => () => window.clearTimeout(quickToastTimer.current), [])
 
-  // 同步后端独立 Bot 圆球状态（本岛负责本体或当前所属分身的虚线召回槽）
+  // 同步后端独立 Bot 圆球状态（本岛负责本体或当前所属分身的缩窄与靠近预扩展）
   useEffect(() => {
     if (!isTauri) return
     let disposed = false
     let off: (() => void) | undefined
-    const apply = (state: { active: boolean; owner_island: string | null }) => {
-      if (!disposed) setOrbDetached(state.active && (state.owner_island ?? null) === cloneId)
+    const apply = (state: { active: boolean; owner_island: string | null; approaching?: boolean }) => {
+      if (disposed) return
+      const isMine = state.active && (state.owner_island ?? null) === cloneId
+      setOrbDetached(isMine)
+      setOrbApproaching(isMine && Boolean(state.approaching))
     }
     void api.botOrbState().then(apply).catch(() => {})
     void listenEvent(EVENTS.BOT_ORB_STATE, apply).then((un) => {
@@ -125,8 +129,12 @@ export function CapsuleWindow() {
     }
   }, [cloneId])
 
+  const orbEnabled = Boolean(linkage.bot_orb_enabled)
+  const orbMuted = Boolean(settings.dnd) || !linkage.bot_orb_sound
+
   const detachBotOrb = useCallback((screenX?: number, screenY?: number) => {
-    playOrbPopSound(settings.dnd)
+    if (!orbEnabled) return
+    playOrbPopSound(orbMuted)
     setPullingOrb(false)
     pullX.set(0)
     pullY.set(0)
@@ -144,13 +152,16 @@ export function CapsuleWindow() {
     void api
       .botOrbDetach(screenX ?? null, screenY ?? null)
       .then((st) => {
-        setOrbDetached(st.active && (st.owner_island ?? null) === cloneId)
+        const isMine = st.active && (st.owner_island ?? null) === cloneId
+        setOrbDetached(isMine)
+        setOrbApproaching(isMine && Boolean(st.approaching))
       })
       .catch((err) => showQuickFeedback(`放出圆球失败：${String(err)}`))
-  }, [settings.dnd, cloneId, showQuickFeedback, reportHitRegion])
+  }, [orbEnabled, orbMuted, cloneId, showQuickFeedback, reportHitRegion, pullX, pullY, pullScale])
 
   const recallBotOrb = useCallback(() => {
-    playOrbRecallSound(settings.dnd)
+    playOrbRecallSound(orbMuted)
+    setOrbApproaching(false)
     if (!isTauri) {
       setOrbDetached(false)
       showQuickFeedback("预览：已召回小 Bot 回巢")
@@ -158,9 +169,12 @@ export function CapsuleWindow() {
     }
     void api
       .botOrbRecall()
-      .then(() => setOrbDetached(false))
+      .then(() => {
+        setOrbDetached(false)
+        setOrbApproaching(false)
+      })
       .catch((err) => showQuickFeedback(`召回失败：${String(err)}`))
-  }, [settings.dnd, showQuickFeedback])
+  }, [orbMuted, showQuickFeedback])
 
   // 通知后端展开态变化
   useEffect(() => {
@@ -213,7 +227,7 @@ export function CapsuleWindow() {
   const onBotFacePointerDown = useCallback((event: React.PointerEvent) => {
     if (event.button !== 0 || event.detail > 1) return
     event.stopPropagation()
-    const canPullOut = !orbDetached && mode !== "expanded"
+    const canPullOut = orbEnabled && !orbDetached && mode !== "expanded"
     if (!canPullOut) return
 
     const fallbackEl = event.currentTarget as HTMLElement
@@ -304,7 +318,7 @@ export function CapsuleWindow() {
     window.addEventListener("pointerup", onUp)
     window.addEventListener("pointercancel", onUp)
     window.addEventListener("blur", onUp)
-  }, [orbDetached, mode, detachBotOrb, reportHitRegion, pullX, pullY, pullScale])
+  }, [orbEnabled, orbDetached, mode, detachBotOrb, reportHitRegion, pullX, pullY, pullScale])
 
   useEffect(() => {
     if (mode !== "expanded") {
@@ -362,7 +376,7 @@ export function CapsuleWindow() {
       : dockEdge === "bottom" ? "bottom-0 left-1/2 -translate-x-1/2"
         : dockEdge === "left" ? "left-0 top-1/2 -translate-y-1/2"
           : dockEdge === "right" ? "right-0 top-1/2 -translate-y-1/2"
-            : "top-6 left-1/2 -translate-x-1/2"
+            : "top-1 left-1/2 -translate-x-1/2"
 
   const stageBody = (
     <div
@@ -412,6 +426,7 @@ export function CapsuleWindow() {
               onBotActivity={setBotActivity}
               canViewRecap={theater.canViewRecap && !cloneId}
               orbDetached={orbDetached}
+              orbApproaching={orbApproaching}
               onRecallOrb={recallBotOrb}
               pullingOrb={pullingOrb}
               pullMotion={pullMotion}
@@ -445,7 +460,7 @@ export function CapsuleWindow() {
                   onCollapse={() => collapseExpanded(false)}
                   onFeedback={showQuickFeedback}
                   orbDetached={orbDetached}
-                  onToggleOrb={() => (orbDetached ? recallBotOrb() : detachBotOrb())}
+                  onToggleOrb={orbEnabled || orbDetached ? () => (orbDetached ? recallBotOrb() : detachBotOrb()) : undefined}
                 />
               }
             />

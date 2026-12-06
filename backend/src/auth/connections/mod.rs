@@ -363,7 +363,14 @@ pub fn prepare_new(mut c: NewConnection) -> Result<NewConnection, String> {
     c.protocol = valid_protocol(&c.platform, c.protocol.take())?;
     if c.platform=="zcode" && c.kind=="api" {
         let base=c.base_url.as_deref().unwrap_or("").trim_end_matches('/');
-        let valid=["https://open.bigmodel.cn/api/anthropic","https://open.bigmodel.cn/api/coding/paas/v4","https://api.z.ai/api/anthropic","https://api.z.ai/api/coding/paas/v4"];
+        let valid=[
+            "https://open.bigmodel.cn/api/anthropic",
+            "https://open.bigmodel.cn/api/coding/paas/v4",
+            "https://open.bigmodel.cn/api/paas/v4",
+            "https://api.z.ai/api/anthropic",
+            "https://api.z.ai/api/coding/paas/v4",
+            "https://api.z.ai/api/paas/v4",
+        ];
         if !valid.contains(&base){return Err("请选择 ZCode 官方服务地址".into())}
         c.protocol=Some(if base.ends_with("/anthropic"){"anthropic"}else{"openai"}.into());
     }

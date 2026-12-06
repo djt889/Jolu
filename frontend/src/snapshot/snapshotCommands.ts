@@ -205,6 +205,21 @@ export function routeCommand(cmd: string, args: Args): unknown {
     case "warmup_last_outcome": return DEMO_WARMUP_OUTCOME
     case "otlp_export_usage": return DEMO_OTLP_RESULT
     case "agent_versions": return demoAgentVersions()
+    case "agent_update": {
+      const target = str(args.agent)
+      const hit = demoAgentVersions().find((item) => item.agent === target)
+      return {
+        agent: target,
+        name: hit?.name ?? target,
+        before_version: hit?.version ?? null,
+        after_version: hit?.latest_version ?? hit?.version ?? null,
+        latest_version: hit?.latest_version ?? null,
+        updated: Boolean(hit?.has_update),
+        via: hit?.install_via ?? "npm",
+        command: hit?.update_command ?? "",
+        output: "已模拟完成升级",
+      }
+    }
     case "wsl_probe_agents": return demoWslProbe()
     case "wsl_wiring_state": return demoWslWiringState()
     case "wsl_wire": return "已接入"
@@ -403,6 +418,7 @@ export function routeCommand(cmd: string, args: Args): unknown {
     case "gateway_wiring_preview": return demoWiringPreview("wire")
     case "gateway_wiring_preflight": return []
     case "gateway_wiring_accept": return null
+    case "gateway_effort_level_set": return "已保存，并已更新 Claude Code 的配置"
     case "gateway_escape": return "已还原全部接线并停止模型路由"
     case "gateway_catalog": return demoCatalog()
     case "gateway_pools": return demoPools()

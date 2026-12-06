@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::auth::browser::minimax::{
     self, signed_account_call, site_for, AccountCallErr, Session, Site, EARLY_REFRESH_MS,
 };
-use crate::quota::{self, AccountMetadata, QuotaState, QuotaWindow};
+use crate::quota::{self, AccountMetadata, QuotaState, QuotaWindow, ResetCredits};
 
 const CHECKIN_QUERY: &[(&str, &str)] = &[
     ("device_platform", "web"),
@@ -253,6 +253,52 @@ fn fetch_mplan_windows(site: &Site, access: &str, group_id: &str) -> Vec<QuotaWi
     Vec::new()
 }
 
+/// 解析有效未过期的 M Plan 重置卡数量（对齐 minimax 0.2.13）。
+pub(crate) fn count_live_reset_cards(cards: &[Value], now_ms: i64) -> u64 {
+    cards
+        .iter()
+        .filter(|c| {
+            c.is_object()
+                && c.get("source_type").is_some_and(|v| !v.is_null())
+                && c.get("out_biz_no").is_some_and(|v| !v.is_null())
+                && parse_f64(c.get("expire_time")).is_some_and(|t| (t as i64) > now_ms)
+        })
+        .count() as u64
+}
+
+fn fetch_reset_cards(site: &Site, access: &str, group_id: &str) -> Option<ResetCredits> {
+    let client = quota::client().ok()?;
+    let mut all = Vec::new();
+    for page in 1..=5u32 {
+        let mut req = client
+            .get(format!("{}/backend/account/reset_card/list?page={page}&size=20", site.platform))
+            .header("Accept", "application/json")
+            .header("Authorization", format!("Bearer {access}"));
+        if !group_id.is_empty() {
+            req = req.header("X-Group-Id", group_id);
+        }
+        let resp = req.send().ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let body: Value = resp.json().ok()?;
+        if body.pointer("/base_resp/status_code").and_then(Value::as_i64) != Some(0) {
+            return None;
+        }
+        let cards = body.get("cards").and_then(Value::as_array)?;
+        all.extend(cards.iter().cloned());
+        let total = body.get("total").and_then(Value::as_u64).unwrap_or(0) as usize;
+        if cards.is_empty() || all.len() >= total {
+            break;
+        }
+    }
+    let count = count_live_reset_cards(&all, Utc::now().timestamp_millis());
+    Some(ResetCredits {
+        available_count: Some(count),
+        applicable_available_count: Some(count),
+    })
+}
+
 pub(crate) fn parse_credits_ledger(batches: &[Value], now_ms: i64) -> Option<QuotaWindow> {
     let mut total = 0.0;
     let mut left = 0.0;
@@ -354,9 +400,11 @@ pub(crate) fn authorized_quota_with_refresh(edition: &str, session: &Session) ->
     };
 
     let mut windows = Vec::new();
+    let mut reset_credits = None;
     if membership.has_token_plan == Some(true) {
         if let Some(group) = membership.op_group_id.as_deref() {
             windows.extend(fetch_mplan_windows(site, &current.access_token, group));
+            reset_credits = fetch_reset_cards(site, &current.access_token, group);
         }
     }
     if let Some(cw) = fetch_credits_window(site, &current.access_token, &current.user_id) {
@@ -398,6 +446,7 @@ pub(crate) fn authorized_quota_with_refresh(edition: &str, session: &Session) ->
             None
         },
         subscription_source: "official_api",
+        reset_credits,
         email: current.account.clone(),
         ..AccountMetadata::default()
     });
@@ -412,6 +461,18 @@ pub(crate) fn authorized_quota(edition: &str, session: &Session) -> QuotaState {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn live_reset_cards_count_ignores_expired_and_incomplete_entries() {
+        let now = 1_750_000_000_000i64;
+        let cards = vec![
+            json!({"card_id": "1", "source_type": 1, "out_biz_no": "a", "expire_time": now + 60_000}),
+            json!({"card_id": "2", "source_type": 2, "out_biz_no": "b", "expire_time": now - 1}),
+            json!({"card_id": "3", "source_type": null, "out_biz_no": "c", "expire_time": now + 60_000}),
+            json!({"card_id": "4", "source_type": 1, "out_biz_no": "d", "expire_time": now + 120_000}),
+        ];
+        assert_eq!(count_live_reset_cards(&cards, now), 2);
+    }
 
     #[test]
     fn credits_ledger_aggregates_live_batches_and_ignores_expired() {

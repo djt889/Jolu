@@ -27,6 +27,7 @@ import {
   type BotShot,
 } from "@/lib/botExpression"
 import { carriedDeltaSegment, type CarriedDeltaSource } from "@/lib/carriedDelta"
+import { computeCapsuleWidth, measureUnzoomedWidth } from "@/lib/capsuleMeasure"
 import { quotaRowsFor } from "@/lib/authQuotaRows"
 import { capsuleQuotaChips, CHIP_NAME_MAX_WIDTH, compactQuotaNumber, type CapsuleChipWindow } from "@/lib/capsuleQuotaChips"
 import { islandBucketQuotaView } from "@/lib/islandQuotaBuckets"
@@ -177,6 +178,7 @@ export function CapsuleIsland({
   onConnectionMenuOpenChange,
   controlPanel,
   orbDetached = false,
+  orbApproaching = false,
   onRecallOrb,
   pullingOrb = false,
   pullMotion,
@@ -193,6 +195,8 @@ export function CapsuleIsland({
   canViewRecap?: boolean
   onOpenRecap?: () => void
   orbDetached?: boolean
+  /** 独立 Bot 圆球正被拖回本胶囊附近：提前预扩展胶囊并显出迎接槽位 */
+  orbApproaching?: boolean
   onRecallOrb?: () => void
   pullingOrb?: boolean
   pullMotion?: {
@@ -355,7 +359,14 @@ export function CapsuleIsland({
     const main = mainRef.current, ex = exRef.current
     if (!main || !ex) return
     const measure = () => {
-      setMainW(Math.ceil(main.getBoundingClientRect().width))
+      setMainW(
+        measureUnzoomedWidth({
+          offsetWidth: main.offsetWidth,
+          scrollWidth: main.scrollWidth,
+          rectWidth: main.getBoundingClientRect().width,
+          zoom,
+        }),
+      )
       setExH(Math.ceil(ex.offsetHeight))
     }
     measure()
@@ -363,14 +374,16 @@ export function CapsuleIsland({
     observer.observe(main)
     observer.observe(ex)
     return () => observer.disconnect()
-  }, [])
+  }, [zoom])
 
   const stageMaxH = Math.max(CAP_H, ((isTauri ? window.innerHeight : 660) - 72) / (zoom || 1))
   const fullCardH = exH + 2
   const cardH = Math.max(CAP_H, Math.min(fullCardH, stageMaxH))
   const scroll = view === "card" && fullCardH > stageMaxH
 
-  const capsuleW = Math.max(48, mainW + 60)
+  // Bot 脱离且未靠近时收起左侧空槽让胶囊动态缩窄；拖回靠近时预扩展至原宽度迎接归巢
+  const showBotSlot = !orbDetached || orbApproaching
+  const capsuleW = computeCapsuleWidth(mainW, showBotSlot)
   const edgeTabW = writing ? 52 : 40
   const shellW = view === "card" ? EXPANDED_W : view === "edgeTab" ? edgeTabW : capsuleW
   const shellH = view === "card" ? cardH : view === "edgeTab" ? EDGE_TAB_H : CAP_H
@@ -854,6 +867,7 @@ export function CapsuleIsland({
       dragging={dragging}
       scroll={scroll}
       overflowVisible={pullingOrb}
+      zoom={zoom}
       glow={glow}
       reduced={isReduced}
       ariaLabel={`${data.platformName} 灵动岛`}
@@ -871,6 +885,7 @@ export function CapsuleIsland({
     >
       <div
         className="cap-layer cap-cl cap-toggle"
+        data-orb-compact={view === "capsule" && !showBotSlot ? "true" : undefined}
         role="button"
         tabIndex={open ? -1 : 0}
         aria-expanded={false}
@@ -879,28 +894,34 @@ export function CapsuleIsland({
         onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpenChange(true) } }}
       >
         {orbDetached ? (
-          <m.button
-            key="orb-recall-socket"
-            type="button"
-            data-orb-socket="true"
-            initial={isReduced ? false : { scale: 0.72, opacity: 0.45 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={SPRING.orbRecall}
-            title="独立小 Bot 外出中 · 点击一键召回回巢"
-            aria-label="召回独立 Bot 圆球"
-            onPointerDown={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation()
-              onRecallOrb?.()
-            }}
-            className="relative grid shrink-0 cursor-pointer place-items-center rounded-full border border-dashed border-[var(--pn-capsule-green)]/70 bg-white/[0.04] text-[10px] font-semibold text-[var(--pn-capsule-green)] transition-transform hover:scale-105 active:scale-95"
-            style={{ width: view === "edgeTab" ? 28 : 32, height: view === "edgeTab" ? 28 : 32 }}
-          >
-            <span className="size-2 rounded-full bg-[var(--pn-capsule-green)]/80 animate-pulse" />
-          </m.button>
+          (orbApproaching || view === "edgeTab") ? (
+            <m.button
+              key="orb-recall-socket"
+              type="button"
+              data-orb-socket="true"
+              initial={isReduced ? false : { scale: 0.55, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={SPRING.island}
+              title={orbApproaching ? "松手即可让小 Bot 回归原位" : "独立小 Bot 外出中 · 点击一键召回回巢"}
+              aria-label="召回独立 Bot 圆球"
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation()
+                onRecallOrb?.()
+              }}
+              className="relative grid shrink-0 cursor-pointer place-items-center rounded-full border border-dashed border-[var(--pn-capsule-green)]/85 bg-[var(--pn-capsule-green)]/[0.10] text-[10px] font-semibold text-[var(--pn-capsule-green)] shadow-[0_0_12px_rgba(61,214,140,0.28)] transition-transform hover:scale-105 active:scale-95"
+              style={{ width: view === "edgeTab" ? 28 : 32, height: view === "edgeTab" ? 28 : 32 }}
+            >
+              <span className="size-2 rounded-full bg-[var(--pn-capsule-green)] animate-pulse" />
+            </m.button>
+          ) : null
         ) : (
           <m.span
+            key="capsule-bot-home"
+            initial={isReduced ? false : { scale: 0.65, opacity: 0.4 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={SPRING.orbRecall}
             className="relative inline-flex shrink-0"
             style={
               pullMotion

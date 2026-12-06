@@ -435,6 +435,7 @@ export function ContextMenuWindow() {
             <>
               {separator}
               {settings.island_style === "capsule" &&
+                (linkage.bot_orb_enabled || orbActive) &&
                 row(
                   orbActive ? "召回独立 Bot 圆球" : "放出独立 Bot 圆球",
                   () => {

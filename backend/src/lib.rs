@@ -38,7 +38,7 @@ pub use ops::{cli_requests, tune};
 // ── crate 内部模块路径兼容别名 ──
 pub(crate) use agents::{
     custom as custom_agents, discovery as agent_discovery, hooks as agent_hooks,
-    version as agent_version, wsl_probe, zcode_version,
+    update as agent_update, version as agent_version, wsl_probe, zcode_version,
 };
 pub(crate) use app::island::{clones as island_clones, dock, pointer as island_pointer};
 pub(crate) use app::state::{

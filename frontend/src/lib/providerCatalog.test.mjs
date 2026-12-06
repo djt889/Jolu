@@ -70,7 +70,9 @@ test("供应商目录保留自定义与现有平台，地区版本独立展示",
   assert.equal(ollama.apiKey, "ready")
   assert.deepEqual(ollama.baseUrlChoices.map((choice) => [choice.label, choice.value]), [
     ["本机 · OpenAI 兼容", "http://127.0.0.1:11434/v1"],
+    ["本机 · Anthropic 兼容", "http://127.0.0.1:11434"],
     ["Cloud · OpenAI 兼容", "https://ollama.com/v1"],
+    ["Cloud · Anthropic 兼容", "https://ollama.com"],
   ])
   assert.deepEqual(PROVIDERS.filter(p => p.edition).map(p => [p.id, p.platformId, p.edition]), [
     ["zcode-bigmodel", "zcode", "bigmodel"], ["zcode", "zcode", "zai"],
@@ -241,7 +243,7 @@ test("ZCode 两个版本各有官方地址与鉴权协议",()=>{
   assert.equal(intl.edition,"zai")
   assert.equal(cn.edition,"bigmodel")
   for(const p of [intl,cn]){
-    assert.equal(p.baseUrlChoices.length,2)
+    assert.equal(p.baseUrlChoices.length,3)
     for(const c of p.baseUrlChoices)assert.equal(c.protocol,c.value.endsWith("anthropic")?"anthropic":"openai")
   }
   assert.ok(intl.baseUrlChoices.every(c=>c.value.includes("z.ai")))
@@ -371,13 +373,24 @@ test("P1 国内云大厂套餐：百度千帆、腾讯云混元/TokenHub、华�
 
   const tencent = providerEntry("tencent-cloud")
   assert.equal(tencent.platformId, "custom")
-  assert.equal(tencent.baseUrl?.value, "https://api.lkeap.cloud.tencent.com/plan/v3")
-  assert.equal(tencent.baseUrlChoices?.length, 10)
-  assert.equal(catalog.choiceSkipsRemoteFetch(tencent, "https://api.lkeap.cloud.tencent.com/plan/v3"), true)
-  assert.equal(catalog.choiceSkipsRemoteFetch(tencent, "https://tokenhub.tencentmaas.com/plan/anthropic"), true)
+  assert.equal(tencent.baseUrl?.value, "https://tokenhub.tencentmaas.com/plan/v3")
+  assert.equal(tencent.baseUrlChoices?.length, 8)
+  assert.equal(catalog.choiceSkipsRemoteFetch(tencent, "https://tokenhub.tencentmaas.com/plan/anthropic"), false)
   assert.equal(catalog.choiceSkipsRemoteFetch(tencent, "https://tokenhub.tencentmaas.com/v1"), false)
-  assert.ok(catalog.presetModelsFor(tencent, "https://api.lkeap.cloud.tencent.com/plan/v3").includes("tc-code-latest"))
-  assert.ok(catalog.presetModelsFor(tencent, "https://tokenhub.tencentmaas.com/plan/v3").includes("hy4-preview"))
+  assert.ok(catalog.presetModelsFor(tencent, "https://tokenhub.tencentmaas.com/plan/v3").includes("tc-code-latest"))
+  assert.ok(catalog.presetModelsFor(tencent, "https://tokenhub.tencentmaas.com/plan/v3").includes("hy4"))
+  assert.ok(catalog.presetModelsFor(tencent, "https://tokenhub.tencentmaas.com/plan/v3").includes("glm-5.4"))
+  assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://api.lkeap.cloud.tencent.com/plan/v3" }), "tencent-cloud")
+
+  const volc = providerEntry("volcengine")
+  assert.ok(catalog.presetModelsFor(volc, "https://ark.cn-beijing.volces.com/api/coding/v3").includes("glm-5.4"))
+  assert.ok(catalog.presetModelsFor(volc, "https://ark.cn-beijing.volces.com/api/coding/v3").includes("kimi-k3.1-pro"))
+  assert.ok(!catalog.presetModelsFor(volc, "https://ark.cn-beijing.volces.com/api/coding/v3").includes("minimax-m3"))
+
+  const qwen = providerEntry("qwen")
+  assert.ok(catalog.presetModelsFor(qwen, "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1").includes("qwen4-max"))
+  assert.ok(catalog.presetModelsFor(qwen, "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1").includes("glm-5.4"))
+  assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1" }), "qwen")
 
   const huawei = providerEntry("codearts")
   assert.equal(huawei.platformId, "codearts")

@@ -32,14 +32,19 @@ pub(crate) fn bound(
 }
 
 async fn token_at(deps: &Arc<ProxyDeps>, id: &str, issuer: &str) -> Result<String, String> {
+    token_at_with_force(deps, id, issuer, false).await
+}
+
+async fn token_at_with_force(deps: &Arc<ProxyDeps>, id: &str, issuer: &str, force: bool) -> Result<String, String> {
     let _guard = crate::gateway::subscription::lock(id).await;
     let (secret, mut session) = {
         let conn = deps.db.lock().map_err(|_| "无法读取 Grok 授权")?;
         bound(&conn, id)?
     };
-    if session
-        .expires_at
-        .is_some_and(|at| at <= chrono::Utc::now().timestamp_millis() + 60_000)
+    if force
+        || session
+            .expires_at
+            .is_some_and(|at| at <= chrono::Utc::now().timestamp_millis() + 60_000)
     {
         let refresh = session
             .refresh_token
@@ -163,16 +168,33 @@ pub(crate) async fn forward(
     } else {
         "/chat/completions"
     };
-    super::direct::forward(
-        deps,
+    let resp = super::direct::forward(
+        deps.clone(),
         &target,
-        model.into(),
+        model.clone().into(),
         Method::POST,
         path,
         &HeaderMap::new(),
-        body,
+        body.clone(),
     )
-    .await
+    .await;
+    // 对齐 grok 0.2.12 / 0.2.15 (#1778, #2007)：未到期令牌若被上游提前 401 拒绝，强制续期后重试一次。
+    if resp.status() == StatusCode::UNAUTHORIZED {
+        if let Ok(fresh) = token_at_with_force(&deps, &entry.connection_id, ISSUER, true).await {
+            target.secret = Some(fresh);
+            return super::direct::forward(
+                deps,
+                &target,
+                model.into(),
+                Method::POST,
+                path,
+                &HeaderMap::new(),
+                body,
+            )
+            .await;
+        }
+    }
+    resp
 }
 
 #[cfg(all(test, windows))]

@@ -26,6 +26,9 @@ const HOT_CACHE_SECS: u64 = 120;
 pub(crate) struct BotOrbState {
     pub active: bool,
     pub owner_island: Option<String>,
+    /// 独立圆球正被拖回所属主胶囊附近：通知主胶囊提前预扩展留出左侧 Bot 回归槽位
+    #[serde(default)]
+    pub approaching: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -202,6 +205,7 @@ pub(crate) fn detach(
     let next = BotOrbState {
         active: true,
         owner_island,
+        approaching: false,
     };
     if let Ok(mut guard) = STATE.lock() {
         *guard = next.clone();
@@ -216,6 +220,7 @@ pub(crate) fn recall(app: &tauri::AppHandle) -> Result<BotOrbState, String> {
     let next = BotOrbState {
         active: false,
         owner_island,
+        approaching: false,
     };
     if let Ok(mut guard) = STATE.lock() {
         *guard = next.clone();
@@ -247,6 +252,25 @@ pub(crate) fn recall(app: &tauri::AppHandle) -> Result<BotOrbState, String> {
         });
 
     Ok(next)
+}
+
+/// 同步圆球靠近所属主胶囊的预扩展状态（仅状态翻转时广播，避免拖拽期 IPC 刷屏）。
+pub(crate) fn set_approaching(app: &tauri::AppHandle, approaching: bool) -> BotOrbState {
+    let mut changed = false;
+    let snapshot = if let Ok(mut guard) = STATE.lock() {
+        let target = guard.active && approaching;
+        if guard.approaching != target {
+            guard.approaching = target;
+            changed = true;
+        }
+        guard.clone()
+    } else {
+        BotOrbState::default()
+    };
+    if changed {
+        emit_state(app, &snapshot);
+    }
+    snapshot
 }
 
 /// 同步圆球窗口置顶状态（配合主设置页「灵动岛置顶」开关）。

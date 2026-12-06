@@ -22,6 +22,7 @@ import {
   ORB_RADIUS,
   clampOrbToWorkArea,
   createShakeDetector,
+  isWithinApproachZone,
   isWithinRecallMagnet,
   type OrbEdgePeek,
   type Point2D,
@@ -85,9 +86,11 @@ function formatTimerClock(seconds: number): string {
 export function BotOrbWindow() {
   const [dragging, setDragging] = useState(false)
   const model = useIslandWindowModel({ capsule: true, mode: "collapsed", peek: false, dragging })
-  const { data, settings, gateway, live } = model
+  const { data, settings, linkage, gateway, live } = model
   const reduced = Boolean(settings.reduce_motion)
-  const muted = Boolean(settings.dnd)
+  const muted = Boolean(settings.dnd) || !linkage.bot_orb_sound
+  const touchPlayEnabled = Boolean(linkage.bot_orb_touch_play)
+  const autoHideEnabled = Boolean(linkage.bot_orb_auto_hide)
 
   // ── 互动与微表情状态 ──
   const [accessory, setAccessory] = useState<OrbAccessory>(readStoredAccessory)
@@ -179,6 +182,16 @@ export function BotOrbWindow() {
   const shakeDetectorRef = useRef(createShakeDetector())
   const deckIndexRef = useRef(deckIndex)
   deckIndexRef.current = deckIndex
+  const approachingRef = useRef(false)
+  const wasActiveRef = useRef(true)
+
+  const syncApproaching = useCallback((next: boolean) => {
+    if (approachingRef.current === next) return
+    approachingRef.current = next
+    if (isTauri) {
+      void api.botOrbSetApproaching(next).catch(() => {})
+    }
+  }, [])
 
   const showBubble = useCallback((text: string, durationMs = 2400) => {
     window.clearTimeout(bubbleTimerRef.current)
@@ -234,14 +247,20 @@ export function BotOrbWindow() {
     return () => window.removeEventListener("blur", onBlur)
   }, [wheel.open])
 
-  // 每次独立圆球从热缓存重新弹出时播放 Q 弹入场动画并同步最新位置
+  // 每次独立圆球从热缓存重新弹出时播放 Q 弹入场动画并同步最新位置（仅 active false→true 触发，不因 approaching 抖动）
   useEffect(() => {
     if (!isTauri) return
     let disposed = false
     let off: (() => void) | undefined
     void listenEvent(EVENTS.BOT_ORB_STATE, (st) => {
       if (disposed) return
-      if (st.active) {
+      const justActivated = !wasActiveRef.current && st.active
+      wasActiveRef.current = st.active
+      if (!st.active) {
+        approachingRef.current = false
+        return
+      }
+      if (justActivated) {
         setPopInSeq((s) => s + 1)
         setWheel({ open: false, holding: false, activeId: null })
         setUtility(null)
@@ -286,6 +305,7 @@ export function BotOrbWindow() {
     setWheel({ open: false, holding: false, activeId: null })
     setUtility(null)
     setMagnetHover(false)
+    approachingRef.current = false
     playOrbRecallSound(muted)
     if (!isTauri) {
       setPreviewRecalled(true)
@@ -601,8 +621,8 @@ export function BotOrbWindow() {
           })
         }
 
-        // 摇晕彩蛋检测（1s 内换向 ≥ 4 次）
-        if (shakeDetectorRef.current.push(latestCenter.x, now)) {
+        // 摇晕彩蛋检测（1s 内换向 ≥ 4 次；受「桌宠触摸彩蛋」开关控制）
+        if (touchPlayEnabled && shakeDetectorRef.current.push(latestCenter.x, now)) {
           setDizzy(true)
           setNapping(false)
           showBubble("别摇啦要吐了 😵‍💫", 2800)
@@ -610,8 +630,9 @@ export function BotOrbWindow() {
           dizzyTimerRef.current = window.setTimeout(() => setDizzy(false), 2800)
         }
 
-        // 60px 磁吸回巢预判
+        // 128px 靠近预扩展主胶囊 + 60px 磁吸回巢预判
         const ownerCenter = isTauri ? stageInfoRef.current?.owner_center : PREVIEW_OWNER_CENTER
+        syncApproaching(isWithinApproachZone(latestCenter, ownerCenter))
         setMagnetHover(isWithinRecallMagnet(latestCenter, ownerCenter))
       }
     }
@@ -651,6 +672,7 @@ export function BotOrbWindow() {
           recallToCapsule()
           return
         }
+        syncApproaching(false)
         setMagnetHover(false)
         const area: WorkAreaRect = isTauri
           ? (stageInfoRef.current?.work_area ?? { x: 0, y: 0, width: 1920, height: 1040 })
@@ -670,11 +692,11 @@ export function BotOrbWindow() {
     window.addEventListener("pointerup", onUp)
     window.addEventListener("pointercancel", onUp)
     window.addEventListener("blur", onUp)
-  }, [decks, executeSkill, recallToCapsule, scheduleOrbMove, showBubble, wheel.holding, wheel.open])
+  }, [decks, executeSkill, recallToCapsule, scheduleOrbMove, showBubble, syncApproaching, touchPlayEnabled, wheel.holding, wheel.open])
 
   // 摸头杀检测：在圆球上缓慢轻揉 ≥ 600ms 触发开心弯月眼 + 薄荷波纹
   const onOrbPointerMoveForPet = useCallback(() => {
-    if (dragging || wheel.open || utility !== null || dizzy) return
+    if (!touchPlayEnabled || dragging || wheel.open || utility !== null || dizzy) return
     const now = performance.now()
     const gap = now - lastPetAtRef.current
     lastPetAtRef.current = now
@@ -692,7 +714,7 @@ export function BotOrbWindow() {
     } else if (gap >= 220) {
       petAccumMsRef.current = 0
     }
-  }, [dragging, wheel.open, utility, dizzy, petting, muted, showBubble])
+  }, [touchPlayEnabled, dragging, wheel.open, utility, dizzy, petting, muted, showBubble])
 
   // 连戳 3 次触发 360° 翻滚
   const onOrbClick = useCallback((event: React.MouseEvent) => {
@@ -700,6 +722,7 @@ export function BotOrbWindow() {
       suppressClickRef.current = false
       return
     }
+    if (!touchPlayEnabled) return
     if (event.detail > 1) return
     const now = Date.now()
     tapTimesRef.current = [...tapTimesRef.current.filter((t) => now - t <= 1200), now]
@@ -710,7 +733,7 @@ export function BotOrbWindow() {
       playOrbPopSound(muted)
       showBubble("嘿咻！原地 360° 翻滚 ✨", 2000)
     }
-  }, [muted, showBubble])
+  }, [touchPlayEnabled, muted, showBubble])
 
   // 计算 Bot 实时表情与额度环
   const approvalUrgent = Boolean(
@@ -752,7 +775,8 @@ export function BotOrbWindow() {
     }))
   }, [timerSec, timerTotalSec, data.quotas, data.platform])
 
-  const shouldPeekOffset = !dragging && !wheel.open && utility === null && !hoverOrb && (edgePeek !== null || fullscreenBusy)
+  const shouldPeekOffset =
+    autoHideEnabled && !dragging && !wheel.open && utility === null && !hoverOrb && (edgePeek !== null || fullscreenBusy)
   const peekShiftX = shouldPeekOffset
     ? edgePeek === "left"
       ? -28

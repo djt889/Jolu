@@ -7,6 +7,8 @@
 export const PULL_OUT_START_PX = 14
 export const PULL_OUT_SNAP_PX = 36
 export const PULL_OUT_DAMPING = 0.35
+/** 拖回主胶囊附近时提前预扩展主胶囊左槽的触发半径（逻辑像素） */
+export const APPROACH_EXPAND_PX = 128
 export const MAGNET_RECALL_PX = 60
 
 export const ORB_RADIUS = 34
@@ -65,6 +67,12 @@ export function evaluatePullOut(dx: number, dy: number): PullOutEvaluation {
     rubberY: dy * PULL_OUT_DAMPING,
     progress,
   }
+}
+
+/** 判断圆球中心是否进入主胶囊附近的预扩展感应区（128px 内主胶囊提前伸展开左槽迎接归巢）。 */
+export function isWithinApproachZone(orbCenter: Point2D, ownerCenter: Point2D | null | undefined): boolean {
+  if (!ownerCenter) return false
+  return Math.hypot(orbCenter.x - ownerCenter.x, orbCenter.y - ownerCenter.y) < APPROACH_EXPAND_PX
 }
 
 /** 判断圆球中心是否进入主胶囊左槽的 60px 磁吸捕获区。 */

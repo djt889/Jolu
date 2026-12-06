@@ -112,7 +112,7 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
   }
 
   const custom = platform === "custom"
-  const multiProtoApi = custom || platform === "zcode" || platform === "mimo" || platform === "minimax" || platform === "codearts"
+  const multiProtoApi = custom || platform === "zcode" || platform === "mimo" || platform === "minimax" || platform === "codearts" || platform === "ollama"
   const presetApi = custom || platform === "mimo" || platform === "minimax" || platform === "codearts"
   const siblings = providerEditionSiblings(provider)
   const tabs = platform!=="opencode" && showsModeTabs(entry)
@@ -436,7 +436,7 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
               </>
             ) : (
               <>
-                {(custom || platform === "mimo" || platform === "minimax" || platform === "codearts") && (
+                {(custom || platform === "mimo" || platform === "minimax" || platform === "codearts" || platform === "ollama") && (
                   <ProtocolPicker
                     value={protocol}
                     onChange={(next) => {

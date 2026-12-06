@@ -71,6 +71,9 @@ pub(crate) async fn bot_orb_detach(
     center_x: Option<f64>,
     center_y: Option<f64>,
 ) -> Result<bot_orb::BotOrbState, String> {
+    if !app.state::<Cfg>().0.get().island_linkage.bot_orb_enabled {
+        return Err("已在灵动岛设置中关闭独立 Bot 圆球".into());
+    }
     let owner = island_id_of(&window).ok().flatten();
     bot_orb::detach(&app, owner, center_x, center_y)
 }
@@ -83,6 +86,14 @@ pub(crate) async fn bot_orb_recall(app: tauri::AppHandle) -> Result<bot_orb::Bot
 #[tauri::command]
 pub(crate) fn bot_orb_state() -> bot_orb::BotOrbState {
     bot_orb::current_state()
+}
+
+#[tauri::command]
+pub(crate) fn bot_orb_set_approaching(
+    app: tauri::AppHandle,
+    approaching: bool,
+) -> bot_orb::BotOrbState {
+    bot_orb::set_approaching(&app, approaching)
 }
 
 #[tauri::command]
@@ -251,10 +262,14 @@ pub(crate) fn set_island_linkage(
     let normalized = settings::normalize_island_linkage(linkage);
     let hooks_changed = previous_hooks != normalized.agent_hooks;
     let hooks_enabled = normalized.agent_hooks;
+    let orb_enabled = normalized.bot_orb_enabled;
     let next = app
         .state::<Cfg>()
         .0
         .try_update(|settings| settings.island_linkage = normalized)?;
+    if !orb_enabled {
+        bot_orb::on_islands_hidden(&app);
+    }
     if hooks_changed {
         let data_dir = app.state::<Cfg>().0.dir().to_path_buf();
         if let Ok(exe) = std::env::current_exe() {

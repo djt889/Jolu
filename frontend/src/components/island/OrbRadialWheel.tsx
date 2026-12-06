@@ -12,10 +12,10 @@ import {
 } from "@/lib/botOrbWheel"
 
 const ACTIVE_CIRCLE_FILL: Record<NonNullable<OrbWheelDeck["slots"][number]["accent"]>, string> = {
-  primary: "bg-[#129E63] text-white shadow-[0_0_22px_rgba(18,158,99,0.55)]",
-  info: "bg-[#2295C9] text-white shadow-[0_0_22px_rgba(34,149,201,0.52)]",
-  warn: "bg-[#D98B24] text-white shadow-[0_0_22px_rgba(217,139,36,0.5)]",
-  purple: "bg-[#8862D6] text-white shadow-[0_0_22px_rgba(136,98,214,0.52)]",
+  primary: "bg-[#129E63] text-white shadow-[0_0_16px_rgba(18,158,99,0.42)]",
+  info: "bg-[#2295C9] text-white shadow-[0_0_16px_rgba(34,149,201,0.4)]",
+  warn: "bg-[#D98B24] text-white shadow-[0_0_16px_rgba(217,139,36,0.38)]",
+  purple: "bg-[#8862D6] text-white shadow-[0_0_16px_rgba(136,98,214,0.4)]",
 }
 
 export interface OrbRadialWheelProps {
@@ -91,17 +91,17 @@ export function OrbRadialWheel({
           className="pointer-events-auto absolute inset-0 select-none"
           style={{ width: ORB_STAGE_SIZE, height: ORB_STAGE_SIZE }}
         >
-          {/* 286×286 深炭正圆大底盘 + 中心 112×112 柔和内凹圆环（点空白处即关闭） */}
+          {/* 286×286 深炭正圆大底盘（零外阴影防 300×300 窗边裁切污痕）+ 中心 112×112 柔和内环 */}
           <div
             onClick={(e) => {
               e.stopPropagation()
               if (!holding) onClose()
             }}
-            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-full bg-[#222624]/95 shadow-[0_20px_48px_rgba(0,0,0,0.52)] ring-1 ring-white/[0.08] backdrop-blur-xl"
+            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-full bg-[#222624]/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] ring-1 ring-white/[0.10] backdrop-blur-xl"
             style={{ width: 286, height: 286 }}
           >
             <div
-              className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/[0.045] ring-1 ring-white/[0.05]"
+              className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/[0.04] ring-1 ring-white/[0.05]"
               style={{ width: 112, height: 112 }}
             />
           </div>
@@ -139,7 +139,7 @@ export function OrbRadialWheel({
                     "grid size-[42px] place-items-center rounded-full transition-all duration-150",
                     lit
                       ? litFill
-                      : "bg-[#383D3A] text-white/90 shadow-[0_4px_12px_rgba(0,0,0,0.32)] group-hover:bg-[#464D49] group-hover:text-white",
+                      : "bg-[#383D3A] text-white/90 ring-1 ring-white/[0.07] group-hover:bg-[#464D49] group-hover:text-white",
                   )}
                 >
                   <Icon name={slot.icon} size="md" />
@@ -155,32 +155,6 @@ export function OrbRadialWheel({
               </m.button>
             )
           })}
-
-          {/* 底部极简 3 盘指示圆点（滚轮切盘或轻点直切，不破坏圆形构图） */}
-          <div
-            title="滚动鼠标滚轮或点击切换 3 套技能盘"
-            className="pointer-events-auto absolute bottom-[6px] left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 ring-1 ring-white/10"
-          >
-            {decks.map((d, idx) => (
-              <button
-                key={d.id}
-                type="button"
-                aria-label={d.title}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onDeckChange(idx)
-                }}
-                className={cn(
-                  "cursor-pointer rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold leading-none transition-colors",
-                  idx === deckIndex
-                    ? "bg-[#129E63] text-white"
-                    : "text-white/55 hover:text-white/90",
-                )}
-              >
-                {d.badge}
-              </button>
-            ))}
-          </div>
         </m.div>
       )}
     </Presence>

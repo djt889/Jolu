@@ -338,27 +338,45 @@ pub(crate) fn begin() -> Result<Pending, String> {
     })
 }
 
+pub(crate) enum SignOnErr {
+    Lapsed(String),
+    Other(String),
+}
+
+impl SignOnErr {
+    pub(crate) fn into_message(self) -> String {
+        match self {
+            Self::Lapsed(m) | Self::Other(m) => m,
+        }
+    }
+}
+
+pub(crate) fn is_account_url(url: &Url) -> bool {
+    url.host_str()
+        .is_some_and(|h| h.eq_ignore_ascii_case("account.xiaomi.com"))
+}
+
 /// 使用 `passToken` 沿 MiMo `/user/xiaomi/me → serviceLogin → /sts` 换取 24 小时会话 Cookie。
-pub(crate) fn sign_on_at(
+pub(crate) fn sign_on_at_typed(
     user_id: &str,
     c_user_id: &str,
     pass_token: &str,
     device_id: &str,
     base: &str,
-) -> Result<(HashMap<String, String>, Value), String> {
-    let base_url = Url::parse(base).map_err(|_| "MiMo 服务地址无效".to_string())?;
-    let client = no_redirect_client(25)?;
+) -> Result<(HashMap<String, String>, Value), SignOnErr> {
+    let base_url = Url::parse(base).map_err(|_| SignOnErr::Other("MiMo 服务地址无效".into()))?;
+    let client = no_redirect_client(25).map_err(SignOnErr::Other)?;
     let mut jar = CookieJar::default();
     seed_xiaomi_jar(&mut jar, user_id, pass_token, c_user_id, device_id);
 
     let mut current = Url::parse(&format!("{}/user/xiaomi/me", base.trim_end_matches('/')))
-        .map_err(|_| "MiMo 身份地址无效".to_string())?;
+        .map_err(|_| SignOnErr::Other("MiMo 身份地址无效".into()))?;
     let mut last_status = reqwest::StatusCode::OK;
     let mut last_body = String::new();
 
     for hop in 0..=10 {
         if hop == 10 {
-            return Err("小米 MiMo 登录重定向次数过多".into());
+            return Err(SignOnErr::Other("小米 MiMo 登录重定向次数过多".into()));
         }
         let mut req = client
             .get(current.clone())
@@ -370,7 +388,7 @@ pub(crate) fn sign_on_at(
         }
         let resp = req
             .send()
-            .map_err(|_| "连接小米 MiMo 服务失败，请检查网络或代理".to_string())?;
+            .map_err(|_| SignOnErr::Other("连接小米 MiMo 服务失败，请检查网络或代理".into()))?;
         last_status = resp.status();
         jar.take(resp.headers(), &current);
         let loc = resp
@@ -382,7 +400,7 @@ pub(crate) fn sign_on_at(
             if let Some(location) = loc {
                 let mut next = current
                     .join(&location)
-                    .map_err(|_| "小米 MiMo 重定向地址无效".to_string())?;
+                    .map_err(|_| SignOnErr::Other("小米 MiMo 重定向地址无效".into()))?;
                 if next.scheme() == "http"
                     && base_url.scheme() == "https"
                     && next
@@ -396,30 +414,61 @@ pub(crate) fn sign_on_at(
                 continue;
             }
         }
-        last_body = resp.text().unwrap_or_default();
+        last_body = resp.text().map_err(|_| SignOnErr::Other("读取小米 MiMo 响应失败，请稍后重试".into()))?;
         break;
     }
 
-    let me: Value = serde_json::from_str(&last_body).map_err(|_| {
-        "小米账号登录态已失效，请在供应商页重新使用小米账号授权".to_string()
-    })?;
-    let code = me.get("code").and_then(Value::as_i64);
-    if last_status.as_u16() == 403 || code == Some(403) || code == Some(46109) {
-        return Err("小米 MiMo 暂未向该小米账号所在区域开放服务".into());
+    // 对齐 mimo 0.1.13 (#2071)：仅小米账号页明确拦回或服务端返回 401 时判登录失效；
+    // 5xx 页面或截断响应保留登录态，按临时失败处理。
+    if is_account_url(&current) {
+        let code = last_status.as_u16();
+        if code < 300 || code == 401 || code == 403 {
+            return Err(SignOnErr::Lapsed(
+                "小米账号登录态已失效，请在供应商页重新使用小米账号授权".into(),
+            ));
+        }
+        return Err(SignOnErr::Other(format!(
+            "小米账号服务返回 HTTP {code}，请稍后重试"
+        )));
     }
-    let data = me.get("data").cloned().unwrap_or(Value::Null);
+    let me: Option<Value> = serde_json::from_str(&last_body).ok();
+    let code = me.as_ref().and_then(|v| v.get("code")).and_then(Value::as_i64);
+    if last_status.as_u16() == 403 || code == Some(403) || code == Some(46109) {
+        return Err(SignOnErr::Other("小米 MiMo 暂未向该小米账号所在区域开放服务".into()));
+    }
+    if last_status.as_u16() == 401 || code == Some(401) {
+        return Err(SignOnErr::Lapsed("小米账号登录态已失效，请重新授权".into()));
+    }
+    let data = me
+        .as_ref()
+        .and_then(|v| v.get("data"))
+        .cloned()
+        .unwrap_or(Value::Null);
     let resolved_uid = data
         .get("userId")
         .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_i64().map(|n| n.to_string())))
         .unwrap_or_default();
-    if code != Some(0) || resolved_uid.is_empty() {
-        return Err("小米账号登录态已失效，请重新授权".into());
+    if !last_status.is_success() || code != Some(0) || resolved_uid.is_empty() {
+        return Err(SignOnErr::Other(format!(
+            "小米 MiMo 服务响应异常（HTTP {}），请稍后重试",
+            last_status.as_u16()
+        )));
     }
     let cookies = jar.cookies_for(&base_url);
     if cookies.is_empty() {
-        return Err("小米 MiMo 未返回有效会话 Cookie".into());
+        return Err(SignOnErr::Other("小米 MiMo 未返回有效会话 Cookie".into()));
     }
     Ok((cookies, data))
+}
+
+pub(crate) fn sign_on_at(
+    user_id: &str,
+    c_user_id: &str,
+    pass_token: &str,
+    device_id: &str,
+    base: &str,
+) -> Result<(HashMap<String, String>, Value), String> {
+    sign_on_at_typed(user_id, c_user_id, pass_token, device_id, base).map_err(SignOnErr::into_message)
 }
 
 fn id_from_val(v: Option<&Value>) -> String {
@@ -505,13 +554,13 @@ pub(crate) fn poll(pending: &mut Pending) -> Result<Option<Session>, String> {
     }))
 }
 
-pub(crate) fn refresh_session(session: &Session) -> Result<Session, String> {
+pub(crate) fn refresh_session_typed(session: &Session) -> Result<Session, SignOnErr> {
     let base = if session.base.trim().is_empty() {
         base_of_region(&session.region).unwrap_or_else(|| base_of_region(DEFAULT_REGION).unwrap())
     } else {
         session.base.as_str()
     };
-    let (cookies, _me) = sign_on_at(
+    let (cookies, _me) = sign_on_at_typed(
         &session.user_id,
         &session.c_user_id,
         &session.pass_token,
@@ -519,9 +568,14 @@ pub(crate) fn refresh_session(session: &Session) -> Result<Session, String> {
         base,
     )?;
     let mut next = session.clone();
+    next.base = base.to_string();
     next.cookies = cookies;
     next.expires_at_ms = chrono::Utc::now().timestamp_millis() + RENEW_AFTER_MS;
     Ok(next)
+}
+
+pub(crate) fn refresh_session(session: &Session) -> Result<Session, String> {
+    refresh_session_typed(session).map_err(SignOnErr::into_message)
 }
 
 pub(crate) fn verify_session(session: &Session) -> Result<(), String> {

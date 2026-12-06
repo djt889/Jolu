@@ -717,23 +717,26 @@ mod custom_provider_tests {
         assert_eq!(models("https://gw.test/v1", "anthropic"), "https://gw.test/v1/models");
         assert_eq!(models("https://gw.test/api/v4", "anthropic"), "https://gw.test/api/v4/v1/models");
 
-        // 火山方舟 / 百度千帆 / 腾讯云套餐端点无独立 /models 接口，直接返回内置套餐模型；空密钥仍报错
+        // 火山方舟 / 百度千帆 / 旧版腾讯云 lkeap 套餐端点无独立 /models 接口，直接返回内置套餐模型；空密钥仍报错
         for (plan_base, expected_model) in [
             ("https://ark.cn-beijing.volces.com/api/coding/v3", "doubao-seed-2.1-pro"),
-            ("https://ark.cn-beijing.volces.com/api/coding", "ark-code-latest"),
-            ("https://ark.cn-beijing.volces.com/api/plan/v3", "doubao-seed-2.1-pro"),
+            ("https://ark.cn-beijing.volces.com/api/coding", "glm-5.4"),
+            ("https://ark.cn-beijing.volces.com/api/plan/v3", "kimi-k3.1-pro"),
             ("https://ark.cn-beijing.volces.com/api/plan", "ark-code-latest"),
             ("https://qianfan.baidubce.com/v2/tokenplan/personal", "qianfan-code-latest"),
             ("https://qianfan.baidubce.com/anthropic/tokenplan/team", "deepseek-v4-pro"),
             ("https://api.lkeap.cloud.tencent.com/plan/v3", "tc-code-latest"),
-            ("https://api.lkeap.cloud.tencent.com/plan/anthropic", "hy4-preview"),
-            ("https://tokenhub.tencentmaas.com/plan/v3", "hy4-preview"),
-            ("https://tokenhub-intl.tencentmaas.com/plan/anthropic", "glm-5.3"),
+            ("https://api.lkeap.cloud.tencent.com/plan/anthropic", "hy4"),
         ] {
             let list = fetch_models("custom", Some("openai"), plan_base, "plan-test-key").unwrap();
             assert!(list.iter().any(|m| m == expected_model), "{plan_base}: {list:?}");
             assert!(fetch_models("custom", Some("openai"), plan_base, "  ").is_err());
         }
+        // 新版腾讯 TokenHub / 阿里云国际 / Qwen Cloud 套餐端点优先试远端 /models，失败时回退内置清单
+        assert!(fallback_plan_models("https://tokenhub.tencentmaas.com/plan/v3").unwrap().contains(&"hy4"));
+        assert!(fallback_plan_models("https://tokenhub-intl.tencentmaas.com/plan/anthropic").unwrap().contains(&"glm-5.3-flashx"));
+        assert!(fallback_plan_models("https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1").unwrap().contains(&"qwen4-max"));
+        assert!(fallback_plan_models("https://token-plan.maas.qwencloudapi.com/compatible-mode/v1").unwrap().contains(&"glm-5.4"));
     }
 
     #[test]

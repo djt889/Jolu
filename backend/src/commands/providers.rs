@@ -273,11 +273,11 @@ pub(crate) async fn gateway_refresh_models(app: tauri::AppHandle, connection_id:
 #[tauri::command]
 pub(crate) async fn fetch_remote_models(platform: String, base_url: String, secret: String, protocol: Option<String>) -> Result<Vec<String>, String> {
     // Gemini / Grok / Croli 走各自官方 OpenAI 兼容的 /models（Bearer 鉴权）；自定义供应商按所选协议鉴权
-    if !matches!(platform.as_str(), "claude" | "codex" | "gemini" | "grok" | "croli" | "mimo" | "minimax" | "codearts" | "custom" | "zcode" | "opencode") {
+    if !matches!(platform.as_str(), "claude" | "codex" | "gemini" | "grok" | "croli" | "mimo" | "minimax" | "codearts" | "ollama" | "custom" | "zcode" | "opencode") {
         return Err("不支持的平台".into());
     }
     // 协议只对自定义供应商与多协议 API 平台有效，其他平台忽略传入值
-    let protocol = if matches!(platform.as_str(), "custom" | "zcode" | "opencode" | "mimo" | "minimax" | "codearts") { protocol } else { None };
+    let protocol = if matches!(platform.as_str(), "custom" | "zcode" | "opencode" | "mimo" | "minimax" | "codearts" | "ollama") { protocol } else { None };
     tauri::async_runtime::spawn_blocking(move || connections::fetch_models(&platform, protocol.as_deref(), &base_url, &secret))
         .await
         .map_err(|e| e.to_string())?

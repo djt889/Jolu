@@ -617,7 +617,7 @@ fn preset_urls(preset: &str, plan: &str) -> (Option<&'static str>, Option<&'stat
         ("tencent-cloud", "intl") | ("tencent-tokenhub", _) => (Some("https://tokenhub-intl.tencentmaas.com/v1"), Some("https://tokenhub-intl.tencentmaas.com")),
         ("tencent-cloud", "enterprise") => (Some("https://tokenhub.tencentmaas.com/plan/v3"), Some("https://tokenhub.tencentmaas.com/plan/anthropic")),
         ("tencent-cloud", "enterprise-intl") => (Some("https://tokenhub-intl.tencentmaas.com/plan/v3"), Some("https://tokenhub-intl.tencentmaas.com/plan/anthropic")),
-        ("tencent-cloud" | "tencent-token-plan", _) => (Some("https://api.lkeap.cloud.tencent.com/plan/v3"), Some("https://api.lkeap.cloud.tencent.com/plan/anthropic")),
+        ("tencent-cloud" | "tencent-token-plan", _) => (Some("https://tokenhub.tencentmaas.com/plan/v3"), Some("https://tokenhub.tencentmaas.com/plan/anthropic")),
         ("huaweicloud", "api") => (Some("https://api.modelarts-maas.com/openai/v1"), Some("https://api.modelarts-maas.com/anthropic")),
         ("huaweicloud", _) => (Some("https://api.modelarts-maas.com/plan/v2"), Some("https://api.modelarts-maas.com/plan/anthropic")),
         ("volcengine", "api") => (Some("https://ark.cn-beijing.volces.com/api/v3"), None),

@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import {
+  APPROACH_EXPAND_PX,
   EDGE_PEEK_THRESHOLD,
   MAGNET_RECALL_PX,
   ORB_RADIUS,
@@ -12,9 +13,12 @@ import {
   clampOrbToWorkArea,
   createShakeDetector,
   evaluatePullOut,
+  isWithinApproachZone,
   isWithinRecallMagnet,
   stepOrbPhysics,
 } from "./botOrbPhysics.ts"
+import { DEFAULT_ISLAND_LINKAGE, resolveIslandLinkage } from "./api.ts"
+import { capsuleDefaultLinkagePatch } from "./islandPresets.ts"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const capabilityJson = JSON.parse(
@@ -65,9 +69,18 @@ test("I-24 拔出拉丝阈值：14px 前保持原位，14~36px 0.35x 橡皮筋�
   assert.ok(PULL_OUT_START_PX < PULL_OUT_SNAP_PX)
 })
 
-test("I-24 磁吸回巢距离：< 60px 命中磁吸，>= 60px 保持自由", () => {
-  assert.equal(isWithinRecallMagnet({ x: 500, y: 120 }, { x: 530, y: 150 }), true)
-  assert.equal(isWithinRecallMagnet({ x: 500, y: 120 }, { x: 500 + MAGNET_RECALL_PX, y: 120 }), false)
+test("I-24 靠近预扩展与磁吸回巢两级距离：128px 内触发预扩展，60px 内触发松手回巢", () => {
+  assert.ok(APPROACH_EXPAND_PX > MAGNET_RECALL_PX, "预扩展半径必须大于磁吸捕获半径")
+  // 90px：已进入预扩展圈（主胶囊提前张开左槽），但尚未进入 60px 磁吸捕获圈
+  assert.equal(isWithinApproachZone({ x: 590, y: 120 }, { x: 500, y: 120 }), true)
+  assert.equal(isWithinRecallMagnet({ x: 590, y: 120 }, { x: 500, y: 120 }), false)
+  // 42px：同时命中预扩展与 60px 磁吸回巢
+  assert.equal(isWithinApproachZone({ x: 530, y: 150 }, { x: 500, y: 120 }), true)
+  assert.equal(isWithinRecallMagnet({ x: 530, y: 150 }, { x: 500, y: 120 }), true)
+  // 越界或无主岛坐标均为 false
+  assert.equal(isWithinApproachZone({ x: 500 + APPROACH_EXPAND_PX, y: 120 }, { x: 500, y: 120 }), false)
+  assert.equal(isWithinApproachZone({ x: 500, y: 120 }, null), false)
+  assert.equal(isWithinRecallMagnet({ x: 500 + MAGNET_RECALL_PX, y: 120 }, { x: 500, y: 120 }), false)
   assert.equal(isWithinRecallMagnet({ x: 500, y: 120 }, null), false)
 })
 
@@ -128,4 +141,61 @@ test("I-25 摇晕彩蛋检测：1 秒内左右换向 >= 4 次触发 dizzy，单�
   assert.equal(det.push(145, 1300), false) // rev 2
   assert.equal(det.push(95, 1400), false)  // rev 3
   assert.equal(det.push(150, 1500), true)  // rev 4 -> dizzy!
+})
+
+test("独立 Bot 圆球 4 个核心开关默认值与跨窗口接线护栏", () => {
+  // 默认全部开启，旧配置缺省字段自动补齐为 true
+  assert.equal(DEFAULT_ISLAND_LINKAGE.bot_orb_enabled, true)
+  assert.equal(DEFAULT_ISLAND_LINKAGE.bot_orb_sound, true)
+  assert.equal(DEFAULT_ISLAND_LINKAGE.bot_orb_touch_play, true)
+  assert.equal(DEFAULT_ISLAND_LINKAGE.bot_orb_auto_hide, true)
+
+  const resolvedDefault = resolveIslandLinkage({})
+  assert.equal(resolvedDefault.bot_orb_enabled, true)
+  assert.equal(resolvedDefault.bot_orb_sound, true)
+  assert.equal(resolvedDefault.bot_orb_touch_play, true)
+  assert.equal(resolvedDefault.bot_orb_auto_hide, true)
+
+  const resolvedOff = resolveIslandLinkage({
+    bot_orb_enabled: false,
+    bot_orb_sound: false,
+    bot_orb_touch_play: false,
+    bot_orb_auto_hide: false,
+  })
+  assert.equal(resolvedOff.bot_orb_enabled, false)
+  assert.equal(resolvedOff.bot_orb_sound, false)
+  assert.equal(resolvedOff.bot_orb_touch_play, false)
+  assert.equal(resolvedOff.bot_orb_auto_hide, false)
+
+  const resetPatch = capsuleDefaultLinkagePatch()
+  assert.equal(resetPatch.bot_orb_enabled, true)
+  assert.equal(resetPatch.bot_orb_sound, true)
+  assert.equal(resetPatch.bot_orb_touch_play, true)
+  assert.equal(resetPatch.bot_orb_auto_hide, true)
+
+  // 前后端关键接线护栏
+  const rustCmdSrc = readFileSync(resolve(__dirname, "../../../backend/src/commands/island_window.rs"), "utf8")
+  assert.match(rustCmdSrc, /bot_orb_enabled/, "Rust 命令层必须校验 bot_orb_enabled 并在关闭时自动召回圆球")
+
+  const capsuleSrc = readFileSync(resolve(__dirname, "../views/capsule/CapsuleWindow.tsx"), "utf8")
+  assert.match(capsuleSrc, /bot_orb_enabled/, "主胶囊必须受 bot_orb_enabled 总开关控制")
+  assert.match(capsuleSrc, /bot_orb_sound/, "主胶囊拔出/召回音效必须受 bot_orb_sound 控制")
+
+  const orbSrc = readFileSync(resolve(__dirname, "../views/capsule/BotOrbWindow.tsx"), "utf8")
+  assert.match(orbSrc, /bot_orb_sound/, "独立圆球音效必须受 bot_orb_sound 控制")
+  assert.match(orbSrc, /bot_orb_touch_play/, "独立圆球摸头/摇晕/连戳彩蛋必须受 bot_orb_touch_play 控制")
+  assert.match(orbSrc, /bot_orb_auto_hide/, "独立圆球靠边半隐与全屏防打扰必须受 bot_orb_auto_hide 控制")
+
+  const menuSrc = readFileSync(resolve(__dirname, "../views/ContextMenuWindow.tsx"), "utf8")
+  assert.match(menuSrc, /bot_orb_enabled/, "右键菜单放出圆球入口必须受 bot_orb_enabled 控制")
+
+  const islandViewSrc = readFileSync(resolve(__dirname, "../views/IslandView.tsx"), "utf8")
+  const capsuleStudioSrc = readFileSync(resolve(__dirname, "../views/island/CapsuleStudioView.tsx"), "utf8")
+  const settingsSrc = readFileSync(resolve(__dirname, "../views/island/CapsuleStudioTabs.tsx"), "utf8")
+  assert.match(islandViewSrc, /CapsuleStudioView/, "灵动岛设置页必须挂载胶囊工作台子视图")
+  assert.match(capsuleStudioSrc, /CapsuleFlowTab/, "胶囊工作台必须挂载流向与互动页签")
+  assert.match(settingsSrc, /bot_orb_enabled/, "灵动岛设置页必须暴露 bot_orb_enabled 开关")
+  assert.match(settingsSrc, /bot_orb_sound/, "灵动岛设置页必须暴露 bot_orb_sound 开关")
+  assert.match(settingsSrc, /bot_orb_touch_play/, "灵动岛设置页必须暴露 bot_orb_touch_play 开关")
+  assert.match(settingsSrc, /bot_orb_auto_hide/, "灵动岛设置页必须暴露 bot_orb_auto_hide 开关")
 })

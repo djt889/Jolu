@@ -69,7 +69,9 @@ pub(crate) fn detect_provider(base_url: &str) -> Option<PlanProvider> {
         "api.lkeap.cloud.tencent.com" | "tokenhub.tencentmaas.com" | "tokenhub-intl.tencentmaas.com" if under("/plan") => Some(PlanProvider::TencentPlan),
         "qianfan.baidubce.com" if under("/v2/tokenplan/personal") || under("/v2/tokenplan/team") || under("/anthropic/tokenplan/personal") || under("/anthropic/tokenplan/team") => Some(PlanProvider::QianfanPlan),
         "api.modelarts-maas.com" if under("/plan") => Some(PlanProvider::HuaweiPlan),
-        host if (host.starts_with("token-plan.") && host.ends_with(".maas.aliyuncs.com")) || host == "token-plan.maas.qianwenaiapi.com" => Some(PlanProvider::AlibabaPlan),
+        host if (host.starts_with("token-plan.") && host.ends_with(".maas.aliyuncs.com"))
+            || host == "token-plan.maas.qianwenaiapi.com"
+            || host == "token-plan.maas.qwencloudapi.com" => Some(PlanProvider::AlibabaPlan),
         "api.stepfun.com" | "api.stepfun.ai" if under("/step_plan") => Some(PlanProvider::StepFunPlan),
         _ => None,
     }

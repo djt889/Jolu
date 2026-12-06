@@ -471,6 +471,7 @@ export interface IslandHitRectDto {
 export interface BotOrbStateDto {
   active: boolean
   owner_island: string | null
+  approaching?: boolean
 }
 
 export interface BotOrbStageInfoDto {
@@ -541,6 +542,14 @@ export interface IslandLinkageDto {
   poke_reaction?: boolean
   /** 趣味：傍晚第一次空闲时弹出今日回顾卡与成就 */
   daily_recap?: boolean
+  /** 独立 Bot 圆球：总开关（关闭时禁用拖出并自动召回） */
+  bot_orb_enabled?: boolean
+  /** 独立 Bot 圆球：拔出、回巢、摸头与番茄钟交互音效 */
+  bot_orb_sound?: boolean
+  /** 独立 Bot 圆球：摸头杀、摇晕、连戳翻滚等桌宠触摸彩蛋 */
+  bot_orb_touch_play?: boolean
+  /** 独立 Bot 圆球：贴边半隐与全屏游戏/视频自动避让 */
+  bot_orb_auto_hide?: boolean
 }
 
 export const DEFAULT_ISLAND_LINKAGE: Required<IslandLinkageDto> = {
@@ -562,6 +571,10 @@ export const DEFAULT_ISLAND_LINKAGE: Required<IslandLinkageDto> = {
   milestone_confetti: true,
   poke_reaction: true,
   daily_recap: true,
+  bot_orb_enabled: true,
+  bot_orb_sound: true,
+  bot_orb_touch_play: true,
+  bot_orb_auto_hide: true,
 }
 
 export function resolveIslandLinkage(raw?: IslandLinkageDto | null): Required<IslandLinkageDto> {
@@ -787,6 +800,9 @@ export const api = {
   botOrbRecall: () => invoke<BotOrbStateDto>("bot_orb_recall"),
   /** 查询当前独立 Bot 圆球是否处于离巢态 */
   botOrbState: () => invoke<BotOrbStateDto>("bot_orb_state"),
+  /** 通知主胶囊独立圆球是否进入靠近预扩展区（仅状态翻转时调用） */
+  botOrbSetApproaching: (approaching: boolean) =>
+    invoke<BotOrbStateDto>("bot_orb_set_approaching", { approaching }),
   /** 非阻塞移动独立 Bot 圆球舞台逻辑坐标（用于 60fps 抛投弹跳与任务栏栖息） */
   botOrbMove: (x: number, y: number) => invoke<void>("bot_orb_move", { x, y }),
   /** 读取独立 Bot 圆球所在显示器工作区、当前位置、主岛磁吸点与全屏防打扰状态 */

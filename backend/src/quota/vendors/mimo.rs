@@ -13,10 +13,10 @@ use std::time::Duration;
 use url::Url;
 
 use crate::auth::browser::mimo::{
-    self, cookie_header, seed_xiaomi_jar, CookieJar, Session, ACCOUNT_ORIGIN, APP_VERSION,
-    PLATFORM_ORIGIN, USER_AGENT,
+    self, cookie_header, is_account_url, seed_xiaomi_jar, CookieJar, Session, SignOnErr,
+    ACCOUNT_ORIGIN, APP_VERSION, PLATFORM_ORIGIN, USER_AGENT,
 };
-use crate::quota::{self, AccountMetadata, QuotaState, QuotaWindow};
+use crate::quota::{AccountMetadata, QuotaState, QuotaWindow};
 
 fn tier_name(tier: i64) -> Option<&'static str> {
     match tier {
@@ -69,24 +69,60 @@ fn fetch_mimo_page(
     session: &Session,
     path: &str,
 ) -> Result<Value, QuotaState> {
-    let url = format!("{}{path}", session.base.trim_end_matches('/'));
-    let resp = client
-        .get(&url)
-        .header("Cookie", cookie_header(&session.cookies))
-        .header("User-Agent", USER_AGENT)
-        .header("X-Client-Version", APP_VERSION)
-        .send()
-        .map_err(|e| {
-            if e.is_timeout() {
-                QuotaState::Failed { reason: "小米 MiMo 查询超时（15 秒）".into() }
-            } else {
-                QuotaState::Failed { reason: "连接小米 MiMo 失败，请检查网络或代理".into() }
+    let mut current = Url::parse(&format!("{}{path}", session.base.trim_end_matches('/')))
+        .map_err(|_| QuotaState::Failed { reason: "小米 MiMo 接口地址无效".into() })?;
+    let home = current.host_str().unwrap_or_default().to_ascii_lowercase();
+    let cookie = cookie_header(&session.cookies);
+
+    let (status, text) = (|| -> Result<(reqwest::StatusCode, String), QuotaState> {
+        for hop in 0..=10 {
+            if hop == 10 {
+                return Err(QuotaState::Failed { reason: "小米 MiMo 重定向次数过多".into() });
             }
-        })?;
-    let status = resp.status();
-    let text = resp.text().unwrap_or_default();
-    let parsed: Option<Value> = serde_json::from_str(&text).ok();
-    if status.as_u16() == 401 || (status.is_success() && parsed.as_ref().is_none_or(|v| !v.is_object())) {
+            let mut req = client
+                .get(current.clone())
+                .header("User-Agent", USER_AGENT)
+                .header("X-Client-Version", APP_VERSION);
+            if current.host_str().is_some_and(|h| h.eq_ignore_ascii_case(&home)) {
+                req = req.header("Cookie", &cookie);
+            }
+            let resp = req.send().map_err(|e| {
+                if e.is_timeout() {
+                    QuotaState::Failed { reason: "小米 MiMo 查询超时（15 秒）".into() }
+                } else {
+                    QuotaState::Failed { reason: "连接小米 MiMo 失败，请检查网络或代理".into() }
+                }
+            })?;
+            let status = resp.status();
+            let loc = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            if status.is_redirection() {
+                if let Some(location) = loc {
+                    let next = current
+                        .join(&location)
+                        .map_err(|_| QuotaState::Failed { reason: "小米 MiMo 重定向地址无效".into() })?;
+                    // 对齐 mimo 0.1.13 (#2071)：只有明确重定向回小米登录页才判定会话过期
+                    if is_account_url(&next) {
+                        return Err(QuotaState::Unauthorized {
+                            reason: "小米 MiMo 会话已失效，正在尝试续期或请重新授权".into(),
+                        });
+                    }
+                    current = next;
+                    continue;
+                }
+            }
+            let text = resp
+                .text()
+                .map_err(|_| QuotaState::Failed { reason: "读取小米 MiMo 响应失败，请稍后重试".into() })?;
+            return Ok((status, text));
+        }
+        Err(QuotaState::Failed { reason: "小米 MiMo 重定向次数过多".into() })
+    })()?;
+
+    if status.as_u16() == 401 {
         return Err(QuotaState::Unauthorized {
             reason: "小米 MiMo 会话已失效，正在尝试续期或请重新授权".into(),
         });
@@ -94,8 +130,17 @@ fn fetch_mimo_page(
     if !status.is_success() {
         return Err(QuotaState::Failed { reason: format!("小米 MiMo 返回 HTTP {}", status.as_u16()) });
     }
-    let env = parsed.ok_or_else(|| QuotaState::Failed { reason: "小米 MiMo 响应不是有效 JSON".into() })?;
+    // 对齐 mimo 0.1.13 (#2071)：截断或非 JSON 对象响应属于临时异常，保留登录态不误踢出
+    let env: Value = serde_json::from_str(&text)
+        .ok()
+        .filter(|v: &Value| v.is_object())
+        .ok_or_else(|| QuotaState::Failed { reason: "小米 MiMo 响应不是有效 JSON，请稍后重试".into() })?;
     let code = env.get("code").and_then(Value::as_i64).unwrap_or(0);
+    if code == 401 {
+        return Err(QuotaState::Unauthorized {
+            reason: "小米 MiMo 会话已失效，正在尝试续期或请重新授权".into(),
+        });
+    }
     if code != 0 {
         return Err(QuotaState::Failed { reason: format!("小米 MiMo 接口返回业务码 {code}") });
     }
@@ -272,28 +317,36 @@ fn fetch_token_plan_window(session: &Session) -> Option<(String, Option<String>,
 
 /// 查询小米 MiMo 订阅账号额度（若会话临期或 401，自动用 passToken 续期并返回新会话供调用方落库）。
 pub(crate) fn authorized_quota_with_refresh(session: &Session) -> (QuotaState, Option<Session>) {
-    let client = match quota::client() {
+    let client = match crate::net::blocking_builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+    {
         Ok(c) => c,
-        Err(e) => return (QuotaState::Failed { reason: e }, None),
+        Err(e) => return (QuotaState::Failed { reason: e.to_string() }, None),
+    };
+    let map_refresh_err = |err: SignOnErr| match err {
+        SignOnErr::Lapsed(reason) => QuotaState::Unauthorized { reason },
+        SignOnErr::Other(reason) => QuotaState::Failed { reason },
     };
     let mut current = session.clone();
     let mut renewed: Option<Session> = None;
     let now_ms = Utc::now().timestamp_millis();
     if current.cookies.is_empty() || now_ms >= current.expires_at_ms - 600_000 {
-        match mimo::refresh_session(&current) {
+        match mimo::refresh_session_typed(&current) {
             Ok(next) => {
                 current = next.clone();
                 renewed = Some(next);
             }
-            Err(reason) if current.cookies.is_empty() => {
-                return (QuotaState::Unauthorized { reason }, None);
+            Err(err) if current.cookies.is_empty() => {
+                return (map_refresh_err(err), None);
             }
             Err(_) => {}
         }
     }
     let self_data = match fetch_mimo_page(&client, &current, "/user/xiaomi/subscription/self") {
         Ok(v) => v,
-        Err(QuotaState::Unauthorized { .. }) => match mimo::refresh_session(&current) {
+        Err(QuotaState::Unauthorized { .. }) => match mimo::refresh_session_typed(&current) {
             Ok(next) => {
                 current = next.clone();
                 renewed = Some(next);
@@ -302,7 +355,7 @@ pub(crate) fn authorized_quota_with_refresh(session: &Session) -> (QuotaState, O
                     Err(state) => return (state, renewed),
                 }
             }
-            Err(reason) => return (QuotaState::Unauthorized { reason }, None),
+            Err(err) => return (map_refresh_err(err), None),
         },
         Err(state) => return (state, renewed),
     };

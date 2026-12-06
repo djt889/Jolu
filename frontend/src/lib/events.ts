@@ -122,8 +122,8 @@ export interface EventPayloads {
   "active-account-changed": LocalActiveAccountDto[]
   /** 受控轻量级 Agent Hooks 状态回执变化（4B） */
   "agent-hook-changed": AgentHookAlertDto[]
-  /** 独立 Bot 圆球离巢/回巢状态（I-24） */
-  "bot-orb-state": { active: boolean; owner_island: string | null }
+  /** 独立 Bot 圆球离巢/回巢与靠近预扩展状态（I-24） */
+  "bot-orb-state": { active: boolean; owner_island: string | null; approaching?: boolean }
 }
 
 export type EventName = keyof EventPayloads

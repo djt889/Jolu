@@ -54,37 +54,41 @@ export interface ProviderEntry {
   baseUrlChoices?: readonly BaseUrlChoice[]
 }
 
-/** 火山方舟 Coding Plan / Agent Plan 内置模型清单（对照 Magpie presets.go） */
+/** 火山方舟 Coding Plan / Agent Plan 内置模型清单（对照 Magpie presets.go 2026-12-06） */
 export const VOLCENGINE_PLAN_MODELS: readonly string[] = [
   "ark-code-latest",
   "doubao-seed-evolving",
   "doubao-seed-2.1-pro",
   "doubao-seed-2.1-lite",
-  "doubao-seed-2.1-turbo",
   "doubao-seed-2.0-mini",
-  "minimax-m3",
-  "glm-5.3",
+  "glm-5.4",
   "glm-5.3-flash",
+  "glm-5.3",
   "deepseek-v4.1-flash",
+  "deepseek-v4.1-flash-economy",
   "deepseek-v4-flash",
   "deepseek-v4-pro",
-  "kimi-k2.7-code",
-  "kimi-k2.8-preview",
+  "kimi-k3.1-pro",
   "kimi-k3",
+  "kimi-k2.8-preview",
 ]
 
-/** 阿里百炼 / 千问 AI 平台 Token Plan 兜底文本模型清单（对照 Magpie presets.go） */
+/** 阿里百炼 / 千问 AI 平台 / Qwen Cloud Token Plan 兜底文本模型清单（对照 Magpie presets.go 2026-12-06） */
 export const ALIBABA_PLAN_MODELS: readonly string[] = [
   "auto",
+  "qwen4-max",
+  "qwen4-max-preview",
   "qwen3.8-max",
   "qwen3.8-flash",
   "qwen3.7-max",
   "qwen3.7-plus",
   "qwen3.6-flash",
   "deepseek-v4.1-flash",
+  "deepseek-v4.1-flash-1017",
   "deepseek-v4-pro",
   "deepseek-v4-pro-0813",
   "deepseek-v4-flash-0731",
+  "glm-5.4",
   "glm-5.3",
   "glm-5.2",
 ]
@@ -105,64 +109,58 @@ export const QIANFAN_PLAN_MODELS: readonly string[] = [
   "glm-5",
 ]
 
-/** 腾讯云个人 Token Plan 内置模型清单（对照 Magpie presets.go） */
-export const TENCENT_PERSONAL_PLAN_MODELS: readonly string[] = [
+/** 腾讯云 Token Plan 国内站（个人与企业已统一迁至 tokenhub.tencentmaas.com/plan/*，对照 Magpie presets.go 2026-12-06） */
+export const TENCENT_CHINA_PLAN_MODELS: readonly string[] = [
   "tc-code-latest",
-  "glm-5.3",
-  "glm-5.3-flash",
-  "glm-5.2",
-  "glm-5.1",
-  "glm-5",
-  "kimi-k3",
-  "kimi-k2.7-code",
-  "deepseek-v4-pro-202606",
-  "deepseek-v4-flash-202605",
-  "minimax-m3",
-  "minimax-m2.7",
-  "hy4-preview",
-  "hy3",
-]
-
-/** 腾讯云企业 Token Plan 国内站内置模型清单（对照 Magpie presets.go） */
-export const TENCENT_ENTERPRISE_PLAN_MODELS: readonly string[] = [
   "auto",
-  "hy4-preview",
+  "hy4",
+  "hy4-flash",
+  "hy3",
+  "glm-5.4",
   "glm-5.3",
   "glm-5.3-flash",
+  "glm-5.3-flashx",
   "glm-5.2",
+  "kimi-k3.1-pro",
+  "kimi-k3.1-pro-highspeed",
   "kimi-k3",
   "kimi-k2.7-code",
   "kimi-k2.7-code-highspeed",
   "kimi-k2.6",
-  "minimax-m3",
-  "minimax-m2.7",
+  "deepseek-v4.1-flash-1017",
   "deepseek-v4.1-flash",
   "deepseek-v4-pro",
   "deepseek-v4-pro-0813",
-  "deepseek-v4-flash-0731",
   "deepseek-v4-pro-202606",
-  "deepseek-v4-flash-202605",
+  "minimax-m3.1-flash",
+  "minimax-m3",
   "mimo-v2.6-pro",
   "mimo-v2.6-flash",
 ]
+export const TENCENT_PERSONAL_PLAN_MODELS: readonly string[] = TENCENT_CHINA_PLAN_MODELS
+export const TENCENT_ENTERPRISE_PLAN_MODELS: readonly string[] = TENCENT_CHINA_PLAN_MODELS
 
-/** 腾讯云企业 Token Plan 国际站内置模型清单（对照 Magpie presets.go） */
+/** 腾讯云企业 Token Plan 国际站内置模型清单（对照 Magpie presets.go 2026-12-06） */
 export const TENCENT_ENTERPRISE_INTL_PLAN_MODELS: readonly string[] = [
   "auto",
-  "hy4-preview",
+  "hy4",
+  "hy4-flash",
   "glm-5.3",
   "glm-5.3-flash",
+  "glm-5.3-flashx",
   "glm-5.2",
+  "kimi-k3.1-pro",
+  "kimi-k3.1-pro-highspeed",
   "kimi-k3",
   "kimi-k2.7-code",
   "kimi-k2.7-code-highspeed",
-  "minimax-m3",
+  "deepseek-v4.1-flash-1017",
   "deepseek-v4.1-flash",
   "deepseek-v4-pro",
   "deepseek-v4-pro-0813",
-  "deepseek-v4-flash-0731",
   "deepseek-v4-pro-202606",
-  "deepseek-v4-flash-202605",
+  "minimax-m3.1-flash",
+  "minimax-m3",
   "mimo-v2.6-pro",
   "mimo-v2.6-flash",
 ]
@@ -199,12 +197,14 @@ export const PROVIDERS: readonly ProviderEntry[] = [
    * 导致 z.ai 账号授权后拿不到凭据（连接 secret 为空，网关报「缺少完整授权」）。
    */
   { id: "zcode-bigmodel", platformId: "zcode", edition: "bigmodel", name: "ZCode 国内版", access: "BigModel 账号登录 / API Key", subscription: "ready", apiKey: "ready", baseUrl:{value:"https://open.bigmodel.cn/api/anthropic",locked:true}, baseUrlChoices:[
-    {label:"国内 · Anthropic",value:"https://open.bigmodel.cn/api/anthropic",protocol:"anthropic"},
-    {label:"国内 · OpenAI",value:"https://open.bigmodel.cn/api/coding/paas/v4",protocol:"openai"},
+    {label:"国内 Coding Plan · Anthropic",value:"https://open.bigmodel.cn/api/anthropic",protocol:"anthropic"},
+    {label:"国内 Coding Plan · OpenAI",value:"https://open.bigmodel.cn/api/coding/paas/v4",protocol:"openai"},
+    {label:"国内按量 · OpenAI",value:"https://open.bigmodel.cn/api/paas/v4",protocol:"openai"},
   ] },
   { id: "zcode", platformId: "zcode", edition: "zai", name: "ZCode 国际版", access: "Z.ai 账号登录 / API Key", subscription: "ready", apiKey: "ready", baseUrl:{value:"https://api.z.ai/api/anthropic",locked:true}, baseUrlChoices:[
-    {label:"国际 · Anthropic",value:"https://api.z.ai/api/anthropic",protocol:"anthropic"},
-    {label:"国际 · OpenAI",value:"https://api.z.ai/api/coding/paas/v4",protocol:"openai"},
+    {label:"国际 Coding Plan · Anthropic",value:"https://api.z.ai/api/anthropic",protocol:"anthropic"},
+    {label:"国际 Coding Plan · OpenAI",value:"https://api.z.ai/api/coding/paas/v4",protocol:"openai"},
+    {label:"国际按量 · OpenAI",value:"https://api.z.ai/api/paas/v4",protocol:"openai"},
   ] },
   { id: "qoder-cn", platformId: "qoder", edition: "cn", name: "Qoder CN", access: "账号登录 / 可用模型服务", subscription: "ready", apiKey: "none" },
   { id: "qoder", platformId: "qoder", edition: "global", name: "Qoder", access: "账号登录 / 可用模型服务", subscription: "ready", apiKey: "none" },
@@ -251,18 +251,17 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     ] },
   { id: "tencent-cloud", platformId: "custom", name: "腾讯云混元 / TokenHub", access: "Token Plan / TokenHub 按量", subscription: "none", apiKey: "ready",
     keywords: ["tencent", "hunyuan", "tokenhub", "lkeap", "混元"],
-    baseUrl: { value: "https://api.lkeap.cloud.tencent.com/plan/v3", locked: false },
+    legacyHosts: ["api.lkeap.cloud.tencent.com"],
+    baseUrl: { value: "https://tokenhub.tencentmaas.com/plan/v3", locked: false },
     baseUrlChoices: [
-      { label: "Token Plan 个人 · OpenAI 兼容", value: "https://api.lkeap.cloud.tencent.com/plan/v3", protocol: "openai", presetModels: TENCENT_PERSONAL_PLAN_MODELS, noRemoteModels: true, quotaSupport: "console-only" },
-      { label: "Token Plan 个人 · Anthropic 兼容", value: "https://api.lkeap.cloud.tencent.com/plan/anthropic", protocol: "anthropic", presetModels: TENCENT_PERSONAL_PLAN_MODELS, noRemoteModels: true, quotaSupport: "console-only" },
+      { label: "Token Plan 国内（个人/企业）· OpenAI 兼容", value: "https://tokenhub.tencentmaas.com/plan/v3", protocol: "openai", presetModels: TENCENT_CHINA_PLAN_MODELS, quotaSupport: "extras-aksk" },
+      { label: "Token Plan 国内（个人/企业）· Anthropic 兼容", value: "https://tokenhub.tencentmaas.com/plan/anthropic", protocol: "anthropic", presetModels: TENCENT_CHINA_PLAN_MODELS, quotaSupport: "extras-aksk" },
       { label: "TokenHub 国内按量 · OpenAI 兼容", value: "https://tokenhub.tencentmaas.com/v1", protocol: "openai" },
       { label: "TokenHub 国内按量 · Anthropic 兼容", value: "https://tokenhub.tencentmaas.com", protocol: "anthropic" },
       { label: "TokenHub 国际按量 · OpenAI 兼容", value: "https://tokenhub-intl.tencentmaas.com/v1", protocol: "openai" },
       { label: "TokenHub 国际按量 · Anthropic 兼容", value: "https://tokenhub-intl.tencentmaas.com", protocol: "anthropic" },
-      { label: "企业套餐 国内 · OpenAI 兼容", value: "https://tokenhub.tencentmaas.com/plan/v3", protocol: "openai", presetModels: TENCENT_ENTERPRISE_PLAN_MODELS, noRemoteModels: true, quotaSupport: "extras-aksk" },
-      { label: "企业套餐 国内 · Anthropic 兼容", value: "https://tokenhub.tencentmaas.com/plan/anthropic", protocol: "anthropic", presetModels: TENCENT_ENTERPRISE_PLAN_MODELS, noRemoteModels: true, quotaSupport: "extras-aksk" },
-      { label: "企业套餐 国际 · OpenAI 兼容", value: "https://tokenhub-intl.tencentmaas.com/plan/v3", protocol: "openai", presetModels: TENCENT_ENTERPRISE_INTL_PLAN_MODELS, noRemoteModels: true, quotaSupport: "extras-aksk" },
-      { label: "企业套餐 国际 · Anthropic 兼容", value: "https://tokenhub-intl.tencentmaas.com/plan/anthropic", protocol: "anthropic", presetModels: TENCENT_ENTERPRISE_INTL_PLAN_MODELS, noRemoteModels: true, quotaSupport: "extras-aksk" },
+      { label: "企业套餐 国际 · OpenAI 兼容", value: "https://tokenhub-intl.tencentmaas.com/plan/v3", protocol: "openai", presetModels: TENCENT_ENTERPRISE_INTL_PLAN_MODELS, quotaSupport: "extras-aksk" },
+      { label: "企业套餐 国际 · Anthropic 兼容", value: "https://tokenhub-intl.tencentmaas.com/plan/anthropic", protocol: "anthropic", presetModels: TENCENT_ENTERPRISE_INTL_PLAN_MODELS, quotaSupport: "extras-aksk" },
     ] },
   { id: "codearts", platformId: "codearts", edition: "cn", name: "华为云码道 国内版", access: "华为云 OAuth / MaaS API Key", subscription: "ready", apiKey: "ready",
     keywords: ["huawei", "huaweicloud", "modelarts", "maas", "贵阳", "codearts", "码道", "华为", "agent", "pangu", "盘古", "签到"],
@@ -318,11 +317,13 @@ export const PROVIDERS: readonly ProviderEntry[] = [
       { label: "国内按量 · OpenAI 兼容", value: "https://api.stepfun.com/v1", protocol: "openai", quotaSupport: "balance" },
       { label: "国内按量 · Anthropic 兼容", value: "https://api.stepfun.com", protocol: "anthropic", quotaSupport: "balance" },
       { label: "国际 Step Plan · OpenAI 兼容", value: "https://api.stepfun.ai/step_plan/v1", protocol: "openai", quotaSupport: "extras-session" },
+      { label: "国际 Step Plan · Anthropic 兼容", value: "https://api.stepfun.ai/step_plan", protocol: "anthropic", quotaSupport: "extras-session" },
       { label: "国际按量 · OpenAI 兼容", value: "https://api.stepfun.ai/v1", protocol: "openai", quotaSupport: "balance" },
+      { label: "国际按量 · Anthropic 兼容", value: "https://api.stepfun.ai", protocol: "anthropic", quotaSupport: "balance" },
     ] },
-  { id: "qwen", platformId: "custom", name: "Qwen（通义千问）", access: "百炼 / 千问 Token Plan / 按量", subscription: "none", apiKey: "ready",
-    keywords: ["bailian", "dashscope", "通义", "百炼", "千问", "alibaba"],
-    hostPatterns: ["token-plan.*.maas.aliyuncs.com"],
+  { id: "qwen", platformId: "custom", name: "Qwen（通义千问）", access: "百炼 / 千问 / Qwen Cloud Token Plan / 按量", subscription: "none", apiKey: "ready",
+    keywords: ["bailian", "dashscope", "通义", "百炼", "千问", "alibaba", "qwencloud"],
+    hostPatterns: ["token-plan.*.maas.aliyuncs.com", "*.maas.qwencloudapi.com"],
     baseUrl: { value: "https://dashscope.aliyuncs.com/compatible-mode/v1", locked: false },
     baseUrlChoices: [
       { label: "百炼 国内按量 · OpenAI 兼容", value: "https://dashscope.aliyuncs.com/compatible-mode/v1", protocol: "openai" },
@@ -331,10 +332,19 @@ export const PROVIDERS: readonly ProviderEntry[] = [
       { label: "百炼 Token Plan · Anthropic 兼容", value: "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic", protocol: "anthropic", presetModels: ALIBABA_PLAN_MODELS, quotaSupport: "console-only" },
       { label: "千问平台 Token Plan · OpenAI 兼容", value: "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1", protocol: "openai", presetModels: ALIBABA_PLAN_MODELS, quotaSupport: "console-only" },
       { label: "千问平台 Token Plan · Anthropic 兼容", value: "https://token-plan.maas.qianwenaiapi.com/apps/anthropic", protocol: "anthropic", presetModels: ALIBABA_PLAN_MODELS, quotaSupport: "console-only" },
+      { label: "阿里云国际 Token Plan · OpenAI 兼容", value: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", protocol: "openai", presetModels: ALIBABA_PLAN_MODELS, quotaSupport: "console-only" },
+      { label: "阿里云国际 Token Plan · Anthropic 兼容", value: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic", protocol: "anthropic", presetModels: ALIBABA_PLAN_MODELS, quotaSupport: "console-only" },
+      { label: "Qwen Cloud Token Plan · OpenAI 兼容", value: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", protocol: "openai", presetModels: ALIBABA_PLAN_MODELS, quotaSupport: "console-only" },
+      { label: "Qwen Cloud Token Plan · Anthropic 兼容", value: "https://token-plan.maas.qwencloudapi.com/apps/anthropic", protocol: "anthropic", presetModels: ALIBABA_PLAN_MODELS, quotaSupport: "console-only" },
       { label: "国际 DashScope · OpenAI 兼容", value: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", protocol: "openai" },
       { label: "国际 DashScope · Anthropic 兼容", value: "https://dashscope-intl.aliyuncs.com/apps/anthropic", protocol: "anthropic" },
     ] },
-  { id: "openrouter", platformId: "custom", name: "OpenRouter", access: "名称 / Base URL / API Key", subscription: "none", apiKey: "ready", baseUrl: { value: "https://openrouter.ai/api/v1", locked: false } },
+  { id: "openrouter", platformId: "custom", name: "OpenRouter", access: "OpenAI / Anthropic 兼容 API Key", subscription: "none", apiKey: "ready",
+    baseUrl: { value: "https://openrouter.ai/api/v1", locked: false },
+    baseUrlChoices: [
+      { label: "OpenAI 兼容", value: "https://openrouter.ai/api/v1", protocol: "openai" },
+      { label: "Anthropic 兼容", value: "https://openrouter.ai/api", protocol: "anthropic" },
+    ] },
   { id: "together", platformId: "custom", name: "Together", access: "名称 / Base URL / API Key", subscription: "none", apiKey: "ready", baseUrl: { value: "https://api.together.xyz/v1", locked: false } },
   { id: "fireworks", platformId: "custom", name: "Fireworks", access: "名称 / Base URL / API Key", subscription: "none", apiKey: "ready", baseUrl: { value: "https://api.fireworks.ai/inference/v1", locked: false } },
   { id: "siliconflow", platformId: "custom", name: "SiliconFlow（硅基流动）", access: "国内站 / 国际站 API Key", subscription: "none", apiKey: "ready",
@@ -347,7 +357,9 @@ export const PROVIDERS: readonly ProviderEntry[] = [
   { id: "groq", platformId: "custom", name: "Groq", access: "名称 / Base URL / API Key", subscription: "none", apiKey: "ready", baseUrl: { value: "https://api.groq.com/openai/v1", locked: false } },
   { id: "ollama", platformId: "ollama", name: "Ollama", access: "订阅账号 / API Key", subscription: "ready", apiKey: "ready", baseUrl: { value: "http://127.0.0.1:11434/v1", locked: false }, baseUrlChoices: [
     { label: "本机 · OpenAI 兼容", value: "http://127.0.0.1:11434/v1", protocol: "openai" },
+    { label: "本机 · Anthropic 兼容", value: "http://127.0.0.1:11434", protocol: "anthropic" },
     { label: "Cloud · OpenAI 兼容", value: "https://ollama.com/v1", protocol: "openai" },
+    { label: "Cloud · Anthropic 兼容", value: "https://ollama.com", protocol: "anthropic" },
   ] },
   { id: "croli", platformId: "croli", name: "Croli", access: "浏览器授权 / 本机导入 / API Key", subscription: "ready", apiKey: "ready", baseUrl: { value: "https://ds.croli.net/v1", locked: true } },
   { id: "lmstudio", platformId: "custom", name: "LM Studio（本机）", access: "名称 / Base URL / API Key", subscription: "none", apiKey: "ready", baseUrl: { value: "http://127.0.0.1:1234/v1", locked: false } },
