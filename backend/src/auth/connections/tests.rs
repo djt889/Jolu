@@ -8,7 +8,7 @@ mod manual_models_tests {
     #[test]
     fn new_native_api_connections_pass_local_preparation() {
         for (platform,base,service) in [("zcode","https://open.bigmodel.cn/api/anthropic",None),("opencode","https://opencode.ai/zen/go/v1",Some("opencode-go"))] {
-            let input=NewConnection{platform:platform.into(),kind:"api".into(),name:"synthetic".into(),secret:Some("synthetic-key".into()),base_url:Some(base.into()),model:Some("synthetic".into()),effort:None,context_1m:None,protocol:None,slug_base:None,service:service.map(str::to_owned)};
+            let input=NewConnection{platform:platform.into(),kind:"api".into(),name:"synthetic".into(),secret:Some("synthetic-key".into()),base_url:Some(base.into()),model:Some("synthetic".into()),effort:None,context_1m:None,protocol:None,slug_base:None,service:service.map(str::to_owned),edition:None};
             let prepared=prepare_new(input).unwrap_or_else(|e|panic!("{platform}: {e}"));
             let db = crate::db::open(std::path::Path::new(":memory:")).unwrap();
             add(&db,prepared).unwrap();let rows=list(&db).unwrap();assert_eq!(rows.len(),1);assert_eq!(rows[0].service.as_deref(),service);assert_eq!(rows[0].model.as_deref(),Some("synthetic"));
@@ -96,7 +96,7 @@ mod gateway_tests {
     #[test]
     fn local_registration_is_deduplicated_and_does_not_enable_connections() {
         let db = crate::db::open(std::path::Path::new(":memory:")).unwrap();
-        let input = |key: &str| NewConnection { service: None, platform: "claude".into(), kind: "api".into(), name: "local".into(), secret: Some(key.into()), base_url: Some("https://example.test".into()), model: None, effort: None, context_1m: None, protocol: None , slug_base: None};
+        let input = |key: &str| NewConnection { service: None, platform: "claude".into(), kind: "api".into(), name: "local".into(), secret: Some(key.into()), base_url: Some("https://example.test".into()), model: None, effort: None, context_1m: None, protocol: None , slug_base: None, edition: None};
         let (id, added) = register_local(&db, input("sk-first-1234")).unwrap();
         assert!(added);
         assert!(selectable_creds(&db, &id).is_err());
@@ -122,7 +122,7 @@ mod gateway_tests {
         let id = add(&db, NewConnection { service: None,
             platform: "claude".into(), kind: "api".into(), name: "pause test".into(),
             secret: Some("synthetic-pause-key".into()), base_url: None,
-            model: None, effort: None, context_1m: None, protocol: None, slug_base: None,
+            model: None, effort: None, context_1m: None, protocol: None, slug_base: None, edition: None,
         }).unwrap();
         db.execute("UPDATE connections SET status = 'paused' WHERE id = ?1", [&id]).unwrap();
         touch_sync(&db, &id).unwrap();
@@ -144,7 +144,7 @@ mod gateway_tests {
         let id = add(&db, NewConnection { service: None,
             platform: "codex".into(), kind: "api".into(), name: "saved connection".into(),
             secret: Some("synthetic-preserved-key".into()), base_url: Some("https://example.test".into()),
-            model: None, effort: None, context_1m: None, protocol: None, slug_base: None,
+            model: None, effort: None, context_1m: None, protocol: None, slug_base: None, edition: None,
         }).unwrap();
         set_paused(&db, &id, true).unwrap();
         assert!(query_creds(&db, &id).is_err());
@@ -164,7 +164,7 @@ mod gateway_tests {
     fn official_native_keys_require_explicit_credentials_and_supported_platform() {
         let input=|platform: &str, kind: &str, secret: Option<&str>| NewConnection { service: None,
             platform:platform.into(), kind:kind.into(), name:"official test".into(),
-            secret:secret.map(str::to_string),base_url:None,model:None,effort:None,context_1m:None,protocol:None, slug_base: None,
+            secret:secret.map(str::to_string),base_url:None,model:None,effort:None,context_1m:None,protocol:None, slug_base: None, edition: None,
         };
         for platform in ["gemini","grok"] {
             assert!(prepare_new(input(platform,"api",Some("synthetic-key"))).is_ok());
@@ -179,7 +179,7 @@ mod gateway_tests {
         let connection = |base: &str| NewConnection { service: None,
             platform: "claude".into(), kind: "api".into(), name: "HTTP gateway test".into(),
             secret: Some("synthetic-test-key".into()), base_url: Some(base.into()),
-            model: None, effort: None, context_1m: None, protocol: None, slug_base: None,
+            model: None, effort: None, context_1m: None, protocol: None, slug_base: None, edition: None,
         };
         for base in ["http://api.example.com", "http://192.168.1.2:8080", "http://localhost:8000", "https://api.example.com", "HTTP://api.example.com"] {
             assert!(prepare_new(connection(base)).is_ok(), "should accept {base}");
@@ -210,6 +210,7 @@ mod rename_tests {
             context_1m: None,
             protocol: None,
             slug_base: None,
+            edition: None,
         }
     }
 
@@ -229,6 +230,7 @@ mod rename_tests {
             context_1m: None,
             protocol: Some("openai".into()),
             slug_base: Some("Claude Code 上游".into()),
+            edition: None,
         })
         .unwrap();
         let row = &list(&db).unwrap()[0];
@@ -276,7 +278,7 @@ mod rename_tests {
             model: None,
             effort: None,
             context_1m: None,
-            protocol: None, slug_base: None,
+            protocol: None, slug_base: None, edition: None,
         };
         // 用户填了名称：覆盖自动生成名，并去首尾空白
         let renamed = with_custom_name(vec![input("Claude API Key")], Some("  我的连接  ".into())).unwrap();
@@ -294,7 +296,7 @@ mod rename_tests {
     fn local_subscription_names_ignore_frontend_custom_names() {
         let input = NewConnection { service: None, platform: "claude".into(), kind: "auth".into(),
             name: "Claude 官方订阅".into(), secret: None, base_url: None, model: None,
-            effort: None, context_1m: None, protocol: None , slug_base: None};
+            effort: None, context_1m: None, protocol: None , slug_base: None, edition: None};
         let output = with_custom_name(vec![input], Some("前端任意名称".into())).unwrap();
         assert_eq!(output[0].name, "Claude 官方订阅");
     }
@@ -309,7 +311,7 @@ mod query_result_tests {
         let id = add(&db, NewConnection {
             service: None, platform: "claude".into(), kind: "api".into(), name: "query result".into(),
             secret: Some("synthetic-old-key".into()), base_url: Some("https://gateway.example.test".into()),
-            model: None, effort: None, context_1m: None, protocol: None, slug_base: None,
+            model: None, effort: None, context_1m: None, protocol: None, slug_base: None, edition: None,
         }).unwrap();
         let expected = query_creds(&db, &id).unwrap().unwrap();
         (db, id, expected)
@@ -379,7 +381,7 @@ mod removal_reference_tests {
         add(db, NewConnection {
             service: None, platform: "claude".into(), kind: "api".into(), name: name.into(),
             secret: Some("synthetic-removal-key".into()), base_url: None,
-            model: None, effort: None, context_1m: None, protocol: None, slug_base: None,
+            model: None, effort: None, context_1m: None, protocol: None, slug_base: None, edition: None,
         }).unwrap()
     }
 
@@ -474,7 +476,7 @@ mod local_sync_tests {
             model: None,
             effort: None,
             context_1m: None,
-            protocol: None, slug_base: None,
+            protocol: None, slug_base: None, edition: None,
         }
     }
 
@@ -579,7 +581,7 @@ mod custom_provider_tests {
             model: Some("gpt-4.1-mini".into()),
             effort: None,
             context_1m: None,
-            protocol: protocol.map(Into::into), slug_base: None,
+            protocol: protocol.map(Into::into), slug_base: None, edition: None,
         }
     }
 
@@ -594,7 +596,7 @@ mod custom_provider_tests {
             model: Some("gpt-oss:120b".into()),
             effort: None,
             context_1m: None,
-            protocol: Some("openai".into()), slug_base: None,
+            protocol: Some("openai".into()), slug_base: None, edition: None,
         }).unwrap();
         assert_eq!(prepared.platform, "ollama");
         assert_eq!(prepared.base_url.as_deref(), Some("https://ollama.com/v1"));
@@ -889,7 +891,7 @@ mod account_email_tests {
     #[test]
     fn account_email_survives_rename_pause_and_dto_has_no_secret() {
         let db = crate::db::open(std::path::Path::new(":memory:")).unwrap();
-        let id = add(&db, NewConnection { service: None, platform:"codex".into(), kind:"auth".into(), name:"Work".into(), secret:Some("synthetic-identity-only".into()), base_url:None, model:None, effort:None, context_1m:None, protocol:None , slug_base: None}).unwrap();
+        let id = add(&db, NewConnection { service: None, platform:"codex".into(), kind:"auth".into(), name:"Work".into(), secret:Some("synthetic-identity-only".into()), base_url:None, model:None, effort:None, context_1m:None, protocol:None , slug_base: None, edition: None}).unwrap();
         db.execute("UPDATE connections SET account_email='person@example.test', name='Renamed' WHERE id=?1", [&id]).unwrap();
         set_paused(&db, &id, true).unwrap();
         let rows = list(&db).unwrap();
@@ -908,17 +910,17 @@ mod account_email_tests {
     fn serve_enabled_requires_capable_platform_and_roundtrips() {
         let db = crate::db::open(std::path::Path::new(":memory:")).unwrap();
         // API 连接可开
-        let api_id = add(&db, NewConnection { service: None, platform:"claude".into(), kind:"api".into(), name:"Kimi Key".into(), secret:Some("synthetic-key".into()), base_url:Some("https://api.moonshot.cn/anthropic".into()), model:None, effort:None, context_1m:None, protocol:Some("anthropic".into()) , slug_base: None}).unwrap();
+        let api_id = add(&db, NewConnection { service: None, platform:"claude".into(), kind:"api".into(), name:"Kimi Key".into(), secret:Some("synthetic-key".into()), base_url:Some("https://api.moonshot.cn/anthropic".into()), model:None, effort:None, context_1m:None, protocol:Some("anthropic".into()) , slug_base: None, edition: None}).unwrap();
         assert!(list(&db).unwrap()[0].serve_enabled == false, "新连接默认不对外服务");
         set_serve(&db, &api_id, true).unwrap();
         assert!(list(&db).unwrap()[0].serve_enabled);
         set_serve(&db, &api_id, false).unwrap();
         assert!(!list(&db).unwrap()[0].serve_enabled);
         // claude / codex 订阅可开
-        let claude_id = add(&db, NewConnection { service: None, platform:"claude".into(), kind:"auth".into(), name:"Claude 官方".into(), secret:Some("synthetic-auth".into()), base_url:None, model:None, effort:None, context_1m:None, protocol:None , slug_base: None}).unwrap();
+        let claude_id = add(&db, NewConnection { service: None, platform:"claude".into(), kind:"auth".into(), name:"Claude 官方".into(), secret:Some("synthetic-auth".into()), base_url:None, model:None, effort:None, context_1m:None, protocol:None , slug_base: None, edition: None}).unwrap();
         set_serve(&db, &claude_id, true).unwrap();
         // 所有官方订阅都可选择；未就绪状态另行展示，不锁死来源开关。
-        let gemini_id = add(&db, NewConnection { service: None, platform:"gemini".into(), kind:"auth".into(), name:"Gemini 订阅".into(), secret:Some("synthetic-auth".into()), base_url:None, model:None, effort:None, context_1m:None, protocol:None , slug_base: None}).unwrap();
+        let gemini_id = add(&db, NewConnection { service: None, platform:"gemini".into(), kind:"auth".into(), name:"Gemini 订阅".into(), secret:Some("synthetic-auth".into()), base_url:None, model:None, effort:None, context_1m:None, protocol:None , slug_base: None, edition: None}).unwrap();
         set_serve(&db, &gemini_id, true).unwrap();
         for platform in ["grok", "opencode", "workbuddy", "qoder", "trae", "zcode"] {
             db.execute("INSERT INTO connections(id,platform,kind,name,secret,created_ms,slug) VALUES(?1,?1,'auth',?1,'synthetic-only',1,?1)", [platform]).unwrap();
@@ -971,5 +973,62 @@ mod current_local_tests {
         assert_eq!(find_current_local(&db, &local).unwrap().as_deref(), Some("second-gateway"));
         local.secret="official-key".into();local.base_url=Some("https://api.openai.com/v1/".into());
         assert_eq!(find_current_local(&db, &local).unwrap().as_deref(), Some("official"));
+    }
+}
+
+#[cfg(test)]
+mod api_edition_tests {
+    use super::*;
+
+    fn api_input(platform: &str, name: &str, base_url: &str, edition: Option<&str>) -> NewConnection {
+        NewConnection {
+            service: None,
+            platform: platform.into(),
+            kind: "api".into(),
+            name: name.into(),
+            secret: Some("synthetic-edition-key".into()),
+            base_url: Some(base_url.into()),
+            model: Some("glm-5.3".into()),
+            effort: None,
+            context_1m: None,
+            protocol: Some("openai".into()),
+            slug_base: None,
+            edition: edition.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn infers_and_persists_edition_for_dual_edition_api_connections() {
+        let db = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+
+        let cases = [
+            ("codearts", "码道国内", "https://api.modelarts-maas.com/plan/v2", None, Some("cn")),
+            ("codearts", "码道国际", "https://api-ap-southeast-1.modelarts-maas.com/v2", None, Some("global")),
+            ("codearts", "码道代理国际", "https://proxy.example.test/v1", Some("global"), Some("global")),
+            ("minimax", "MM代理国际", "https://proxy.example.test/v1", Some("global"), Some("global")),
+            ("zcode", "ZCode国际", "https://api.z.ai/api/anthropic", None, Some("zai")),
+            ("zcode", "ZCode国内", "https://open.bigmodel.cn/api/anthropic", None, Some("bigmodel")),
+        ];
+
+        for (platform, name, url, explicit, expected) in cases {
+            let prepared = prepare_new(api_input(platform, name, url, explicit)).unwrap();
+            assert_eq!(prepared.edition.as_deref(), expected, "{name}");
+            let id = add(&db, prepared).unwrap();
+            let listed = list(&db).unwrap().into_iter().find(|c| c.id == id).unwrap();
+            assert_eq!(listed.edition.as_deref(), expected, "listed {name}");
+        }
+
+        // 官方域名优先于误传的 edition（例如官方国际站地址不会被写成 cn）
+        let conflict = prepare_new(api_input(
+            "codearts",
+            "码道国际校正",
+            "https://api-ap-southeast-1.modelarts-maas.com/v2",
+            Some("cn"),
+        ))
+        .unwrap();
+        assert_eq!(conflict.edition.as_deref(), Some("global"));
+
+        // 自定义代理填了非法版本应被拒绝
+        assert!(prepare_new(api_input("codearts", "无效版本", "https://proxy.example.test/v1", Some("mars"))).is_err());
     }
 }

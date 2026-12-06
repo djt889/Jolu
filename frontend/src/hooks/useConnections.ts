@@ -154,6 +154,7 @@ export function useConnections() {
     async (input: {
       service?: string | null
       protocol?: "openai" | "anthropic" | null
+      edition?: string | null
       platform: string
       kind: "auth" | "api"
       name: string

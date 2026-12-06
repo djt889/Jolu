@@ -504,7 +504,7 @@ export const PROVIDERS: Readonly<Partial<Record<PlatformId, ProviderDescriptor>>
         source: "华为云 OAuth 授权 / 本机客户端导入",
         api: {
           title: "华为云 MaaS",
-          source: "api.modelarts-maas.com",
+          source: "api.modelarts-maas.com / api-ap-southeast-1.modelarts-maas.com",
           reason: "华为云 MaaS Token Plan / 按量付费通过 API Key 推理，余量需在华为云控制台查看。",
         },
         loadingReason: "正在查询华为云码道积分与每日免费额度…",

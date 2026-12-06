@@ -122,6 +122,9 @@ pub struct NewConnection {
     /// 这种重复词。只影响新建时分配，已有连接的 slug 永不改写。
     #[serde(default)]
     pub slug_base: Option<String>,
+    /// 供应商版本 / 账号家族（如 `cn` / `global` / `bigmodel` / `zai`），仅部分多版本平台使用。
+    #[serde(default)]
+    pub edition: Option<String>,
 }
 
 /// 脱敏：保留可识别的前缀与末 4 位，中间固定 4 个星号。
@@ -156,18 +159,107 @@ pub fn relative(ms: i64, now: i64) -> String {
     }
 }
 
+pub fn infer_api_edition(platform: &str, base_url: Option<&str>) -> Option<&'static str> {
+    let raw = base_url.map(str::trim).filter(|s| !s.is_empty())?;
+    let host = reqwest::Url::parse(raw)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))?;
+    match platform {
+        "zcode" => match host.as_str() {
+            "open.bigmodel.cn" | "bigmodel.cn" => Some("bigmodel"),
+            "api.z.ai" => Some("zai"),
+            _ => None,
+        },
+        "minimax" => match host.as_str() {
+            "api.minimaxi.com" | "api.minimax.cn" | "api.minimax.chat" => Some("cn"),
+            "api.minimax.io" => Some("global"),
+            _ => None,
+        },
+        "codearts" => {
+            if host == "api.modelarts-maas.com" {
+                Some("cn")
+            } else if host.starts_with("api-") && host.ends_with(".modelarts-maas.com") {
+                Some("global")
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn normalize_connection_edition(
+    platform: &str,
+    kind: &str,
+    edition: Option<String>,
+    base_url: Option<&str>,
+) -> Result<Option<String>, String> {
+    let cleaned = edition
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && s != "default");
+    if kind == "api" {
+        if let Some(inferred) = infer_api_edition(platform, base_url) {
+            return Ok(Some(inferred.to_string()));
+        }
+        if let Some(ed) = cleaned {
+            let valid = matches!(
+                (platform, ed.as_str()),
+                ("codearts" | "minimax", "cn" | "global") | ("zcode", "bigmodel" | "zai")
+            );
+            if valid {
+                return Ok(Some(ed));
+            }
+            if matches!(platform, "codearts" | "minimax" | "zcode") {
+                return Err("不支持的供应商版本".into());
+            }
+        }
+        return Ok(None);
+    }
+    if kind == "auth" {
+        if let Some(ed) = cleaned {
+            let valid = matches!(
+                (platform, ed.as_str()),
+                ("codearts" | "minimax" | "qoder" | "trae", "cn" | "global")
+                    | ("workbuddy", "cn" | "ai")
+                    | ("zcode", "bigmodel" | "zai")
+            );
+            if valid {
+                return Ok(Some(ed));
+            }
+            if matches!(platform, "codearts" | "minimax" | "qoder" | "trae" | "workbuddy" | "zcode") {
+                return Err("不支持的供应商版本".into());
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub fn row_to_dto(r: &rusqlite::Row, now: i64) -> rusqlite::Result<ConnectionDto> {
     let last: Option<i64> = r.get("last_sync_ms")?;
     let platform: String = r.get("platform")?;
     let kind: String = r.get("kind")?;
     let base_url = normalized_base(&platform, &kind, r.get("base_url")?);
-    let id:String=r.get("id")?;
-    let edition=match id.as_str() {
-        "monitor:native:qoder:cn"|"monitor:native:workbuddy:main"|"monitor:native:trae:cn"=>Some("cn".into()),
-        "monitor:native:qoder:global"|"monitor:native:trae:ide"=>Some("global".into()),
-        "monitor:native:workbuddy:ai"=>Some("ai".into()),
-        _ if kind=="auth"=>crate::provider_browser_auth::edition_for(&id,&platform,r.get::<_,Option<String>>("secret")?.as_deref()),
-        _=>None,
+    let id: String = r.get("id")?;
+    let stored_edition: Option<String> = r
+        .get::<_, Option<String>>("edition")
+        .ok()
+        .flatten()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let edition = match id.as_str() {
+        "monitor:native:qoder:cn" | "monitor:native:workbuddy:main" | "monitor:native:trae:cn" => Some("cn".into()),
+        "monitor:native:qoder:global" | "monitor:native:trae:ide" => Some("global".into()),
+        "monitor:native:workbuddy:ai" => Some("ai".into()),
+        _ if kind == "auth" => crate::provider_browser_auth::edition_for(
+            &id,
+            &platform,
+            r.get::<_, Option<String>>("secret")?.as_deref(),
+        )
+        .or(stored_edition),
+        _ if kind == "api" => infer_api_edition(&platform, base_url.as_deref())
+            .map(str::to_string)
+            .or(stored_edition),
+        _ => None,
     };
     Ok(ConnectionDto {
         edition,
@@ -310,7 +402,7 @@ pub fn list_with_account_lookup(
 ) -> rusqlite::Result<Vec<ConnectionDto>> {
     let now = chrono::Local::now().timestamp_millis();
     let mut stmt = conn.prepare(
-        "SELECT id, platform, kind, name, label, masked, status, last_sync_ms, base_url, model, effort, context_1m, protocol, service, account_email, serve_enabled, secret, slug, pool_slug, pool_rank, auto_checkin, unredacted, start_channel, billing_mode, price_multiplier, budget_daily_usd, budget_monthly_usd, budget_action, quota_extras
+        "SELECT id, platform, kind, name, label, masked, status, last_sync_ms, base_url, model, effort, context_1m, protocol, service, account_email, serve_enabled, secret, slug, pool_slug, pool_rank, auto_checkin, unredacted, start_channel, billing_mode, price_multiplier, budget_daily_usd, budget_monthly_usd, budget_action, quota_extras, edition
          FROM connections ORDER BY created_ms ASC",
     )?;
     let rows = stmt
@@ -411,6 +503,7 @@ pub fn prepare_new(mut c: NewConnection) -> Result<NewConnection, String> {
         c.model = None; c.effort = None; c.context_1m = None;
     }
     c.base_url = normalized_base(&c.platform, &c.kind, c.base_url);
+    c.edition = normalize_connection_edition(&c.platform, &c.kind, c.edition.take(), c.base_url.as_deref())?;
     Ok(c)
 }
 
@@ -475,9 +568,9 @@ pub fn add_with_options(
     let result = (|| -> Result<(), String> {
     conn.execute(
         "INSERT INTO connections
-           (id, platform, kind, name, label, secret, masked, base_url, model, effort, context_1m, status, last_sync_ms, created_ms, protocol, service, account_email, slug, pool_slug, models_json, account_fp)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'connected', ?12, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
-        params![id, c.platform, c.kind, c.name, label, c.secret, masked, base, c.model, c.effort, c.context_1m, now, c.protocol, c.service, account_email, slug, pool_slug, models_json, account_fp],
+           (id, platform, kind, name, label, secret, masked, base_url, model, effort, context_1m, status, last_sync_ms, created_ms, protocol, service, account_email, slug, pool_slug, models_json, account_fp, edition)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'connected', ?12, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+        params![id, c.platform, c.kind, c.name, label, c.secret, masked, base, c.model, c.effort, c.context_1m, now, c.protocol, c.service, account_email, slug, pool_slug, models_json, account_fp, c.edition],
     ).map_err(|e| e.to_string())?;
     if c.kind == "auth" {
         crate::auth_snapshot::capture(conn, &id, &c.platform, c.secret.as_deref().unwrap_or_default())?;

@@ -267,6 +267,7 @@ pub(crate) fn enroll_from_locals(
                 context_1m: None,
                 protocol: None,
                 slug_base: None,
+                edition: None,
             }],
             None,
         )?;
@@ -343,6 +344,7 @@ pub(crate) fn enroll_from_locals(
         context_1m: None,
         protocol: plan.protocol,
         slug_base: Some(plan.slug_base),
+        edition: None,
     };
 
     let tx = conn.transaction().map_err(|e| e.to_string())?;

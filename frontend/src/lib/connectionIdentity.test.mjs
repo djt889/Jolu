@@ -38,6 +38,8 @@ test("通配域名与历史旧域名全部声明在 PROVIDERS 条目上，provid
   assert.equal(customPresetProviderId("http://localhost:11434/v1"), "ollama")
   assert.equal(customPresetProviderId("http://192.168.1.8:11434/v1"), "ollama")
   assert.equal(customPresetProviderId("http://localhost:1234/v1"), "lmstudio")
+  assert.equal(customPresetProviderId("https://api-ap-southeast-1.modelarts-maas.com/v2"), "codearts-global")
+  assert.equal(customPresetProviderId("https://api-ap-southeast-3.modelarts-maas.com/openai/v1"), "codearts-global")
   assert.equal(customPresetProviderId("https://relay.example.com/v1"), "custom")
 
   // PROVIDERS 内每条带地址的生态全部可自动反查

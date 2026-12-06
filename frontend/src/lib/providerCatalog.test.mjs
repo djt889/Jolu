@@ -427,7 +427,16 @@ test("P1 国内云大厂套餐：百度千帆、腾讯云混元/TokenHub、华�
   assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://tokenhub.tencentmaas.com/plan/v3" }), "tencent-cloud")
   assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://api.modelarts-maas.com/plan/v2" }), "codearts")
   assert.equal(catalog.connectionProviderId({ platformId: "codearts", baseUrl: "https://api.modelarts-maas.com/plan/v2" }), "codearts")
+  assert.equal(catalog.connectionProviderId({ platformId: "codearts", baseUrl: "https://api-ap-southeast-1.modelarts-maas.com/v2" }), "codearts-global")
+  assert.equal(catalog.connectionProviderId({ platformId: "codearts", baseUrl: "https://proxy.example.test/v1", edition: "global" }), "codearts-global")
   assert.equal(catalog.connectionProviderId({ platformId: "codearts", edition: "global" }), "codearts-global")
+  assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://api-ap-southeast-3.modelarts-maas.com/v2" }), "codearts-global")
+  assert.equal(catalog.connectionProviderId({ platformId: "zcode", edition: "zai" }), "zcode")
+  assert.equal(catalog.connectionProviderId({ platformId: "zcode", edition: "bigmodel" }), "zcode-bigmodel")
+  assert.equal(catalog.connectionProviderId({ platformId: "zcode", edition: "main" }), "zcode-bigmodel")
+  assert.equal(catalog.connectionProviderId({ platformId: "zcode", baseUrl: "https://api.z.ai/api/anthropic" }), "zcode")
+  assert.equal(catalog.connectionProviderId({ platformId: "zcode", baseUrl: "https://open.bigmodel.cn/api/anthropic" }), "zcode-bigmodel")
+  assert.equal(catalog.connectionProviderId({ platformId: "minimax", baseUrl: "https://proxy.example.test/v1", edition: "global" }), "minimax-global")
   assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://api-inference.modelscope.cn/v1" }), "modelscope")
   assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://api.stepfun.com/step_plan/v1" }), "stepfun")
   assert.equal(catalog.connectionProviderId({ platformId: "custom", baseUrl: "https://api.kimi.com/coding/v1" }), "kimi")
@@ -550,4 +559,23 @@ test("connectionDisplayIdentity 统一解析灵动岛与托盘的品牌图标及
     catalog.connectionDisplayIdentity({ platformId: "zcode" }, "Zcode"),
     { logoId: "zcode", brandName: "Zcode", platformName: "Zcode" },
   )
+})
+
+test("华为云码道国际版提供国际站独立端点，切换版本时同族保留当前连接方式", () => {
+  const cn = providerEntry("codearts")
+  const global = providerEntry("codearts-global")
+  assert.equal(global.baseUrlChoices?.length, 3)
+  assert.ok(global.baseUrlChoices?.every((c) => c.value.startsWith("https://api-ap-southeast-1.modelarts-maas.com/")))
+  assert.ok(global.hostPatterns?.includes("api-*.modelarts-maas.com"))
+
+  assert.equal(catalog.modeAfterPlatformSwitch(cn, global, "apiKey"), "apiKey")
+  assert.equal(catalog.modeAfterPlatformSwitch(cn, global, "subscription"), "subscription")
+  assert.equal(catalog.modeAfterPlatformSwitch(providerEntry("minimax"), providerEntry("minimax-global"), "apiKey"), "apiKey")
+  assert.equal(catalog.modeAfterPlatformSwitch(providerEntry("minimax"), providerEntry("minimax-global"), "subscription"), "subscription")
+  assert.equal(catalog.modeAfterPlatformSwitch(providerEntry("zcode-bigmodel"), providerEntry("zcode"), "apiKey"), "apiKey")
+  assert.equal(catalog.modeAfterPlatformSwitch(providerEntry("zcode-bigmodel"), providerEntry("zcode"), "subscription"), "subscription")
+
+  // 跨平台切换回到目标默认方式；OpenCode 默认进入 API Key
+  assert.equal(catalog.modeAfterPlatformSwitch(cn, providerEntry("claude"), "apiKey"), "subscription")
+  assert.equal(catalog.modeAfterPlatformSwitch(cn, providerEntry("opencode"), "subscription"), "apiKey")
 })

@@ -7,7 +7,7 @@ import { Check, ChevronDown, CircleAlert, CircleCheck, Eye, EyeOff, LoaderCircle
 import { api, isTauri, type LoginDetectionDto } from "@/lib/api"
 import { canLiveFetchModels, gatewayApi } from "@/lib/gatewayApi"
 import { cn } from "@/lib/utils"
-import { useGlidePill } from "@/motion"
+import { Collapse, useGlidePill } from "@/motion"
 import {
   API_PROTOCOLS,
   canEnterManualModel,
@@ -17,6 +17,7 @@ import {
   defaultMode,
   fallsBackToManualModel,
   filterModels,
+  modeAfterPlatformSwitch,
   modelFetchErrorText,
   presetModelsFor,
   providerEditionSiblings,
@@ -47,7 +48,7 @@ import {
 export interface ConnectActions {
   connections: readonly Connection[]
   readLocal: (platform: string, kind: "auth" | "api", name?: string, edition?: string, serve?: boolean) => Promise<{ added: number; existing: number; warnings?: string[] }>
-  add: (input: { platform: string; kind: "auth" | "api"; name: string; secret?: string | null; base_url?: string | null; model?: string | null; service?: string | null; protocol?: ApiProtocol | null; serve?: boolean; models?: string[] | null }) => Promise<void>
+  add: (input: { platform: string; kind: "auth" | "api"; name: string; secret?: string | null; base_url?: string | null; model?: string | null; service?: string | null; protocol?: ApiProtocol | null; edition?: string | null; serve?: boolean; models?: string[] | null }) => Promise<void>
 }
 
 /**
@@ -131,7 +132,7 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
     ++loginRequest.current
     setDetecting(false)
     browser.cancel()
-    setMode(next==="opencode"?"apiKey":defaultMode(nextEntry))
+    setMode(modeAfterPlatformSwitch(entry, nextEntry, mode))
     setService("opencode-go")
     setName("")
     setDetection(null)
@@ -287,6 +288,7 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
           base_url: baseUrl.trim(),
           model: trimmedModel,
           protocol: multiProtoApi ? protocol : null,
+          edition: entry.edition ?? null,
           serve: shouldServe,
           models: savedModels,
         })
@@ -333,11 +335,74 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
       }}
       preventClose={saving}
       width="lg"
+      panelClassName="h-[min(660px,calc(100dvh-100px))]"
       title={custom ? "新建自定义供应商连接" : mode === "subscription" ? "新建订阅连接" : "新建 API Key 连接"}
       description={
         mode === "subscription"
           ? "读取官方客户端的当前登录，或在浏览器授权页切换账号；验证通过后即可保存。"
           : "填写地址与密钥后获取模型，再从列表选择；保存时后端会验证。"
+      }
+      subheader={
+        <fieldset disabled={saving} className="flex min-w-0 flex-col gap-3 border-0 p-0">
+          <div className="flex h-10 items-center gap-2.5">
+            <span className="grid size-8 place-items-center rounded-[10px] bg-jn-well"><PlatformLogo platform={provider} size={20} /></span>
+            <span className="text-sm font-semibold text-jn-text">{entry.name}</span>
+            <span className="flex-1" />
+            {!tabs && !custom && <Tag>{mode === "subscription" ? "当前仅订阅" : "当前仅 API Key"}</Tag>}
+            <PlatformSwitcher
+              current={provider}
+              onPick={(next) => {
+                if (savingRef.current) return
+                if (next === provider) return
+                if (hasDraft) setPendingPlatform(next)
+                else switchPlatform(next)
+              }}
+            />
+          </div>
+          <Collapse open={Boolean(pendingPlatform)}>
+            {pendingPlatform && (
+              <div role="alert" className="flex items-center gap-3 rounded-[14px] border border-jn-line bg-jn-well px-4 py-2.5 text-xs text-jn-text">
+                <span className="min-w-0 flex-1">更换为 {providerEntry(pendingPlatform).name} 会清空已填写的内容与检测结果。</span>
+                <Button size="sm" kind="ghost" disabled={saving} onClick={() => setPendingPlatform(null)}>继续填写</Button>
+                <Button size="sm" kind="soft" disabled={saving} onClick={() => switchPlatform(pendingPlatform)}>更换平台</Button>
+              </div>
+            )}
+          </Collapse>
+          {(siblings.length > 1 || tabs) && (
+            <div className="flex flex-wrap items-center gap-2.5">
+              {siblings.length > 1 && (
+                <Tabs
+                  style="segment"
+                  value={provider}
+                  onChange={(next) => {
+                    if (savingRef.current || next === provider) return
+                    if (hasDraft) setPendingPlatform(next)
+                    else switchPlatform(next)
+                  }}
+                  items={siblings.map((sibling) => ({ key: sibling.id, label: sibling.label }))}
+                />
+              )}
+              {tabs && (
+                <Tabs
+                  style="segment"
+                  value={mode}
+                  onChange={(value) => {
+                    if (!savingRef.current && value !== mode) {
+                      invalidateModels()
+                      setMode(value)
+                      setError(null)
+                    }
+                  }}
+                  items={[
+                    { key: "subscription", label: "订阅" },
+                    { key: "apiKey", label: "API Key" },
+                  ]}
+                />
+              )}
+            </div>
+          )}
+          {!tabs && reason && <p className="text-xs text-jn-text-3">{reason}</p>}
+        </fieldset>
       }
       actions={
         <>
@@ -349,63 +414,6 @@ export function ConnectDialog({ platform: initialPlatform, actions, onClose, onS
       }
     >
       <fieldset disabled={saving} className="flex min-w-0 flex-col gap-3.5 border-0 p-0">
-        <div className="flex h-10 items-center gap-2.5">
-          <span className="grid size-8 place-items-center rounded-[10px] bg-jn-well"><PlatformLogo platform={provider} size={20} /></span>
-          <span className="text-sm font-semibold text-jn-text">{entry.name}</span>
-          <span className="flex-1" />
-          {!tabs && !custom && <Tag>{mode === "subscription" ? "当前仅订阅" : "当前仅 API Key"}</Tag>}
-          <PlatformSwitcher
-            current={provider}
-            onPick={(next) => {
-              if (savingRef.current) return
-              if (next === provider) return
-              if (hasDraft) setPendingPlatform(next)
-              else switchPlatform(next)
-            }}
-          />
-        </div>
-        {pendingPlatform && (
-          <div role="alert" className="flex items-center gap-3 rounded-[14px] border border-jn-line bg-jn-well px-4 py-2.5 text-xs text-jn-text">
-            <span className="min-w-0 flex-1">更换为 {providerEntry(pendingPlatform).name} 会清空已填写的内容与检测结果。</span>
-            <Button size="sm" kind="ghost" disabled={saving} onClick={() => setPendingPlatform(null)}>继续填写</Button>
-            <Button size="sm" kind="soft" disabled={saving} onClick={() => switchPlatform(pendingPlatform)}>更换平台</Button>
-          </div>
-        )}
-
-        {(siblings.length > 1 || tabs) && (
-          <div className="flex flex-wrap items-center gap-2.5">
-            {siblings.length > 1 && !(platform === "codearts" && mode === "apiKey") && (
-              <Tabs
-                style="segment"
-                value={provider}
-                onChange={(next) => {
-                  if (savingRef.current || next === provider) return
-                  if (hasDraft) setPendingPlatform(next)
-                  else switchPlatform(next)
-                }}
-                items={siblings.map((sibling) => ({ key: sibling.id, label: sibling.label }))}
-              />
-            )}
-            {tabs && (
-              <Tabs
-                style="segment"
-                value={mode}
-                onChange={(value) => {
-                  if (!savingRef.current && value !== mode) {
-                    invalidateModels()
-                    setMode(value)
-                    setError(null)
-                  }
-                }}
-                items={[
-                  { key: "subscription", label: "订阅" },
-                  { key: "apiKey", label: "API Key" },
-                ]}
-              />
-            )}
-          </div>
-        )}
-        {!tabs && reason && <p className="text-xs text-jn-text-3">{reason}</p>}
 
             {mode === "subscription" ? (
               <Field label="账号" hint={actualDetection?.found ? "账号来自本机登录或官方授权，保存时自动识别。" : "读取本地登录或完成浏览器授权后显示账号。"}>

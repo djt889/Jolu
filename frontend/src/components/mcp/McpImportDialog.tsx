@@ -125,6 +125,7 @@ export function McpImportDialog({
           : "正在扫描已验证 Agent 的 MCP 配置文件…"
       }
       width="md"
+      placement="top"
       actions={
         <div className="flex w-full items-center justify-between gap-3">
           <span className="text-xs font-medium text-jn-text-3">
@@ -162,7 +163,7 @@ export function McpImportDialog({
             没有发现新的外部 MCP 条目（或均已由 Jolu 管理）。
           </div>
         ) : (
-          <div className="flex max-h-[380px] flex-col gap-2.5 overflow-y-auto pr-0.5">
+          <div className="jn-scroll flex max-h-[380px] min-h-[200px] flex-col gap-2.5 overflow-y-auto pr-0.5 [scrollbar-gutter:stable]">
             {candidates.map((cand) => (
               <CandidateRow
                 key={cand.id}

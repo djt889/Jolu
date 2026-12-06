@@ -6,6 +6,7 @@ import { useSettings } from "@/hooks/useSettings"
 import { useToast } from "@/components/ui/Toast"
 import { useLatestGate } from "@/hooks/useLatestGate"
 import { Icon } from "@/icons"
+import { Collapse } from "@/motion"
 import { Button, Checkbox, ConfirmDialog, Dialog, FormField, IconButton, Input, Select, StatusPill, Switch, Tabs, Tag } from "@/ui"
 import { cn } from "@/lib/utils"
 import {
@@ -163,6 +164,7 @@ export function AccessPanel({ port, shared, busy, onSharedChange, run, models }:
             onOpenChange={(open) => { if (!open && !busy) { setIssuing(false); setIssued(null) } }}
             preventClose={busy}
             width="md"
+            placement="top"
             title="签发客户端 Key"
             description="局域网设备接入时使用；本机回环访问不需要 Key。"
             footerStart={issued ? KEY_ONCE_NOTICE : `留空即不限 · ${TOKENS_LIMIT_NOTICE}`}
@@ -216,18 +218,20 @@ export function AccessPanel({ port, shared, busy, onSharedChange, run, models }:
                   只读（只能查询，例如读取模型列表）
                 </label>
               </div>
-              {issued && (
-                <div className="flex flex-col gap-2 rounded-[16px] border border-jn-primary-soft bg-jn-primary-wash p-3.5" data-issued-key>
-                  <span className="flex items-center gap-1.5 text-xs font-semibold text-jn-primary-ink">
-                    <Icon name="success" size="sm" />
-                    已签发「{issued.name}」
-                  </span>
-                  <div className="flex items-center gap-2 rounded-xl bg-jn-surface px-3 py-2">
-                    <code className="min-w-0 flex-1 break-all font-mono text-xs font-medium text-jn-text">{issued.key}</code>
-                    <Button kind="soft" size="sm" icon="copy" onClick={() => copyKey(issued.key)}>{copied ? "已复制" : "复制 Key"}</Button>
+              <Collapse open={Boolean(issued)}>
+                {issued && (
+                  <div className="flex flex-col gap-2 rounded-[16px] border border-jn-primary-soft bg-jn-primary-wash p-3.5" data-issued-key>
+                    <span className="flex items-center gap-1.5 text-xs font-semibold text-jn-primary-ink">
+                      <Icon name="success" size="sm" />
+                      已签发「{issued.name}」
+                    </span>
+                    <div className="flex items-center gap-2 rounded-xl bg-jn-surface px-3 py-2">
+                      <code className="min-w-0 flex-1 break-all font-mono text-xs font-medium text-jn-text">{issued.key}</code>
+                      <Button kind="soft" size="sm" icon="copy" onClick={() => copyKey(issued.key)}>{copied ? "已复制" : "复制 Key"}</Button>
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
+              </Collapse>
             </div>
           </Dialog>
 

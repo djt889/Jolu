@@ -230,8 +230,43 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
       onOpenChange={(next) => { if (!next && !applying) onClose() }}
       preventClose={applying}
       width="lg"
+      panelClassName="h-[min(620px,calc(100dvh-100px))]"
       title="从本机导入"
       description="按来源整理 Magpie、CC Switch、Claude Code、Codex 的配置草稿；密钥只显示掩码，不改写来源文件。"
+      subheader={
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {phase === "ready" && tabs.length > 1 ? (
+            <Tabs
+              style="segment"
+              value={effectiveTab}
+              onChange={setActiveTab}
+              items={tabs.map((tab) => ({
+                key: tab.key,
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    {tab.key !== "all" && <ImportSourceIcon source={tab.key} size={14} />}
+                    <span>{tab.label}</span>
+                    <span className="tnum font-mono text-[10.5px] opacity-75">{tab.count}</span>
+                  </span>
+                ),
+              }))}
+            />
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-medium text-jn-text-3">扫描来源：</span>
+              {SOURCE_PATHS.map((src) => (
+                <Tag key={src.source} className="gap-1">
+                  <ImportSourceIcon source={src.source} size={12} />
+                  <span>{src.label}</span>
+                </Tag>
+              ))}
+            </div>
+          )}
+          <Button kind="ghost" size="sm" icon="refresh" disabled={applying || magpieBusy || phase === "scanning"} onClick={load}>
+            重新扫描
+          </Button>
+        </div>
+      }
       footerStart={formatSelectionFooter(groups, selected, total)}
       actions={
         <>
@@ -242,40 +277,6 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      {/* 第 1 行：来源分类页签 + 重新扫描 */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {phase === "ready" && tabs.length > 1 ? (
-          <Tabs
-            style="segment"
-            value={effectiveTab}
-            onChange={setActiveTab}
-            items={tabs.map((tab) => ({
-              key: tab.key,
-              label: (
-                <span className="inline-flex items-center gap-1.5">
-                  {tab.key !== "all" && <ImportSourceIcon source={tab.key} size={14} />}
-                  <span>{tab.label}</span>
-                  <span className="tnum font-mono text-[10.5px] opacity-75">{tab.count}</span>
-                </span>
-              ),
-            }))}
-          />
-        ) : (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs font-medium text-jn-text-3">扫描来源：</span>
-            {SOURCE_PATHS.map((src) => (
-              <Tag key={src.source} className="gap-1">
-                <ImportSourceIcon source={src.source} size={12} />
-                <span>{src.label}</span>
-              </Tag>
-            ))}
-          </div>
-        )}
-        <Button kind="ghost" size="sm" icon="refresh" disabled={applying || magpieBusy || phase === "scanning"} onClick={load}>
-          重新扫描
-        </Button>
-      </div>
-
       {/* 第 2 行：当前范围批量勾选 + Magpie 便携目录/备份入口 */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
         {phase === "ready" && visibleTotal > 0 ? (

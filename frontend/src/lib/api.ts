@@ -922,6 +922,8 @@ export const api = {
     context_1m?: boolean | null
     /** 自定义供应商必填：openai / anthropic */
     protocol?: "openai" | "anthropic" | null
+    /** 多版本平台的版本标识（如 cn / global / bigmodel / zai） */
+    edition?: string | null
     /** 保存后直接加入模型池并入同厂商自动轮替 */
     serve?: boolean
     /** 新建时已拉取的模型清单，直接随保存落库 */

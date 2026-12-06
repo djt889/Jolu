@@ -181,6 +181,13 @@ const HUAWEICLOUD_BASE_URL_CHOICES: readonly BaseUrlChoice[] = [
   { label: "按量付费 · Anthropic 兼容", value: "https://api.modelarts-maas.com/anthropic", protocol: "anthropic" },
 ]
 
+/** 华为云国际站 ModelArts MaaS（ap-southeast-1）官方推理端点（support.huaweicloud.com） */
+const HUAWEICLOUD_GLOBAL_BASE_URL_CHOICES: readonly BaseUrlChoice[] = [
+  { label: "国际站（ap-southeast-1）· OpenAI 兼容（v2）", value: "https://api-ap-southeast-1.modelarts-maas.com/v2", protocol: "openai" },
+  { label: "国际站（ap-southeast-1）· OpenAI 兼容（v1）", value: "https://api-ap-southeast-1.modelarts-maas.com/openai/v1", protocol: "openai" },
+  { label: "国际站（ap-southeast-1）· Anthropic 兼容", value: "https://api-ap-southeast-1.modelarts-maas.com/anthropic", protocol: "anthropic" },
+]
+
 export const PROVIDERS: readonly ProviderEntry[] = [
   // 自定义供应商（D-11）：只有 API Key 方式，协议与地址由用户填写，不预填 Base URL
   { id: "custom", platformId: "custom", name: "自定义供应商", access: "名称 / Base URL / API Key", subscription: "none", apiKey: "ready" },
@@ -268,9 +275,10 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     baseUrl: { value: "https://api.modelarts-maas.com/plan/v2", locked: false },
     baseUrlChoices: HUAWEICLOUD_BASE_URL_CHOICES },
   { id: "codearts-global", platformId: "codearts", edition: "global", name: "华为云码道 国际版", access: "华为云国际站 OAuth / MaaS API Key", subscription: "ready", apiKey: "ready",
-    keywords: ["huawei", "huaweicloud", "modelarts", "maas", "codearts", "码道", "华为", "agent", "international", "global"],
-    baseUrl: { value: "https://api.modelarts-maas.com/plan/v2", locked: false },
-    baseUrlChoices: HUAWEICLOUD_BASE_URL_CHOICES },
+    keywords: ["huawei", "huaweicloud", "modelarts", "maas", "codearts", "码道", "华为", "agent", "international", "global", "ap-southeast-1"],
+    hostPatterns: ["api-*.modelarts-maas.com"],
+    baseUrl: { value: "https://api-ap-southeast-1.modelarts-maas.com/v2", locked: false },
+    baseUrlChoices: HUAWEICLOUD_GLOBAL_BASE_URL_CHOICES },
   { id: "modelscope", platformId: "custom", name: "魔搭（ModelScope）", access: "API-Inference Token", subscription: "none", apiKey: "ready",
     keywords: ["modelscope", "魔搭", "moda"],
     baseUrl: { value: "https://api-inference.modelscope.cn/v1", locked: false } },
@@ -450,24 +458,45 @@ const NATIVE_EDITIONS: Readonly<Record<string, string>> = {
   "monitor:native:trae:cn": "cn", "monitor:native:trae:ide": "global",
 }
 
+function urlHost(baseUrl?: string | null): string | null {
+  const raw = baseUrl?.trim()
+  if (!raw) return null
+  try {
+    return new URL(raw).hostname.toLowerCase()
+  } catch {
+    return null
+  }
+}
+
 /** 平台族用于统计，供应商版本仅用于连接展示；未知区域不能默认归到任一版本。 */
 export function connectionProviderId(connection: ProviderConnection): ProviderId | null {
   const { platformId, id } = connection
+  const host = urlHost(connection.baseUrl)
   if (platformId === "custom") {
     return customPresetProviderId(connection.baseUrl)
+  }
+  if (platformId === "zcode") {
+    if (connection.edition) {
+      if (connection.edition === "main") return "zcode-bigmodel"
+      return PROVIDERS.find((entry) => entry.platformId === "zcode" && entry.edition === connection.edition)?.id ?? null
+    }
+    if (host === "api.z.ai") return "zcode"
+    if (host === "open.bigmodel.cn" || host === "bigmodel.cn") return "zcode-bigmodel"
+    return "zcode-bigmodel"
   }
   if (platformId === "minimax") {
     if (connection.edition) {
       return PROVIDERS.find((entry) => entry.platformId === "minimax" && entry.edition === connection.edition)?.id ?? null
     }
-    if (connection.baseUrl?.toLowerCase().includes("api.minimax.io")) return "minimax-global"
-    if (connection.baseUrl?.toLowerCase().includes("api.minimaxi.com")) return "minimax"
+    if (host === "api.minimax.io") return "minimax-global"
+    if (host === "api.minimaxi.com" || host === "api.minimax.cn" || host === "api.minimax.chat") return "minimax"
     return null
   }
   if (platformId === "codearts") {
     if (connection.edition) {
       return PROVIDERS.find((entry) => entry.platformId === "codearts" && entry.edition === connection.edition)?.id ?? null
     }
+    if (host && host.startsWith("api-") && host.endsWith(".modelarts-maas.com")) return "codearts-global"
     if (connection.baseUrl?.trim()) return "codearts"
     return null
   }
@@ -567,6 +596,21 @@ export type ConnectMode = "subscription" | "apiKey"
 
 export function defaultMode(entry: ProviderEntry): ConnectMode {
   return entry.subscription === "ready" ? "subscription" : "apiKey"
+}
+
+/** 切换同平台的不同版本（国内版 ↔ 国际版）时保留当前连接方式，跨平台才切回目标默认方式 */
+export function modeAfterPlatformSwitch(
+  current: ProviderEntry,
+  next: ProviderEntry,
+  currentMode: ConnectMode,
+): ConnectMode {
+  if (next.id === "opencode") return "apiKey"
+  const sameFamily = current.platformId !== "custom" && current.platformId === next.platformId
+  if (sameFamily) {
+    if (currentMode === "apiKey" && next.apiKey === "ready") return "apiKey"
+    if (currentMode === "subscription" && next.subscription === "ready") return "subscription"
+  }
+  return defaultMode(next)
 }
 
 /** 只提供一种方式时，向用户解释另一种为什么不在（画板 13「条件说明」） */

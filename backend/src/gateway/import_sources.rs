@@ -270,6 +270,7 @@ pub(crate) fn commit_api_draft(
             context_1m: None,
             protocol: Some(draft.protocol.into()),
             slug_base: Some(draft.name.clone()),
+            edition: None,
         },
         auto_serve,
         fetched_models,

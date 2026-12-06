@@ -179,6 +179,7 @@ pub(crate) fn commit(conn: &Connection, ready: HandoverReady, serve: bool) -> Re
                 context_1m: None,
                 protocol: Some(protocol.into()),
                 slug_base: Some(slug_base),
+                edition: None,
             })?;
             let id = crate::connections::add_with_options(conn, prepared, serve, fetched_models.as_deref())?;
             Ok(format!("{name}（{id}）"))
